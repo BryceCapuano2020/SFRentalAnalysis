@@ -1,7 +1,9 @@
-// UI verification harness. Assumes a Vite dev server is already running in mock
-// mode (VITE_MOCK=1). Screenshots Dashboard + Listings into verification/,
-// asserts ECharts canvases rendered at non-zero size, and fails on any
-// console/page error. Usage: node scripts/verify-ui.mjs [baseUrl]
+// UI verification harness. Drives a running Vite/nginx server (mock OR real API)
+// and screenshots Dashboard + Listings into verification/. Two modes:
+//   default        seeded/populated — asserts charts + tables rendered with rows.
+//   VERIFY_EMPTY=1 empty DB — asserts the app renders graceful "no data" states
+//                  (no crashes, no console errors) before any scrape/seed.
+// Usage: [VERIFY_EMPTY=1] node scripts/verify-ui.mjs [baseUrl]
 
 import { chromium } from 'playwright';
 import { mkdirSync } from 'node:fs';
@@ -9,6 +11,8 @@ import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 
 const BASE = process.argv[2] || 'http://localhost:5173';
+const EMPTY = process.env.VERIFY_EMPTY === '1';
+const SUFFIX = EMPTY ? '-empty' : '';
 const OUT = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'verification');
 mkdirSync(OUT, { recursive: true });
 
@@ -18,15 +22,12 @@ async function launch() {
   try {
     return await chromium.launch();
   } catch {
-    // fallback to system Chrome if bundled Chromium is unavailable.
     return await chromium.launch({ channel: 'chrome' });
   }
 }
 
 async function canvasSizes(page) {
-  return page.$$eval('canvas', (cs) =>
-    cs.map((c) => ({ w: c.width, h: c.height })),
-  );
+  return page.$$eval('canvas', (cs) => cs.map((c) => ({ w: c.width, h: c.height })));
 }
 
 async function run() {
@@ -38,33 +39,47 @@ async function run() {
   });
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
 
-  // Dashboard
+  // --- Dashboard ---
   await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
   await page.waitForSelector('canvas', { timeout: 15000 });
   await page.waitForTimeout(1200); // let ECharts finish drawing
   const dashCanvas = await canvasSizes(page);
-  await page.screenshot({ path: `${OUT}/dashboard.png`, fullPage: true });
-
-  const tableRows = await page.$$eval('table tbody tr', (r) => r.length);
   const canvasCount = dashCanvas.filter((c) => c.w > 0 && c.h > 0).length;
+  const tableRows = await page.$$eval('table tbody tr', (r) => r.length);
+  const freshness = (await page.$eval('.updated', (el) => el.textContent)) || '';
+  await page.screenshot({ path: `${OUT}/dashboard${SUFFIX}.png`, fullPage: true });
 
-  // Listings
+  // --- Listings ---
   await page.goto(`${BASE}/listings`, { waitUntil: 'networkidle' });
-  await page.waitForSelector('table tbody tr', { timeout: 15000 });
+  if (EMPTY) {
+    await page.waitForSelector('.state', { timeout: 15000 }); // "No data…" gate
+  } else {
+    await page.waitForSelector('table tbody tr', { timeout: 15000 });
+  }
   await page.waitForTimeout(400);
   const listRows = await page.$$eval('table tbody tr', (r) => r.length);
-  await page.screenshot({ path: `${OUT}/listings.png`, fullPage: true });
+  const emptyState = await page.$('.state');
+  await page.screenshot({ path: `${OUT}/listings${SUFFIX}.png`, fullPage: true });
 
   await browser.close();
 
-  const assertions = [
-    [canvasCount >= 5, `expected >=5 rendered chart canvases, got ${canvasCount}`],
-    [tableRows > 0, `dashboard comparison table empty (${tableRows} rows)`],
-    [listRows > 0, `listings table empty (${listRows} rows)`],
-    [errors.length === 0, `console/page errors:\n  ${errors.join('\n  ')}`],
-  ];
+  const assertions = EMPTY
+    ? [
+        [freshness.includes('No scrape runs yet'),
+          `expected "No scrape runs yet" freshness, got "${freshness.trim()}"`],
+        [!!emptyState, 'expected a graceful empty-state on listings'],
+        [errors.length === 0, `console/page errors:\n  ${errors.join('\n  ')}`],
+      ]
+    : [
+        [canvasCount >= 5, `expected >=5 rendered chart canvases, got ${canvasCount}`],
+        [tableRows > 0, `dashboard comparison table empty (${tableRows} rows)`],
+        [listRows > 0, `listings table empty (${listRows} rows)`],
+        [errors.length === 0, `console/page errors:\n  ${errors.join('\n  ')}`],
+      ];
 
+  console.log(`Mode: ${EMPTY ? 'EMPTY' : 'SEEDED'}  (${BASE})`);
   console.log(`Dashboard: ${canvasCount} charts, ${tableRows} comparison rows`);
+  console.log(`Freshness: "${freshness.trim()}"`);
   console.log(`Listings: ${listRows} rows`);
   console.log(`Errors: ${errors.length}`);
 

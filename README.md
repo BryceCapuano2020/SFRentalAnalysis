@@ -1,0 +1,80 @@
+# SF Rental Analysis
+
+Craigslist SF rental market tracker: a polite scraper + two-stage scam gate
+(M1), a read-only FastAPI analytics API (M2), and a React/Vite/ECharts dashboard
+(M3). See [`DESIGN.md`](DESIGN.md) for the full spec.
+
+## Stack
+
+| Service   | What                                  | URL                   |
+|-----------|---------------------------------------|-----------------------|
+| `db`      | Postgres 16 + PostGIS                 | localhost:5432        |
+| `api`     | Analytics API (read-only)             | http://localhost:8000 |
+| `web`     | Dashboard (nginx, proxies `/api`)     | http://localhost:8080 |
+| `scraper` | Scrape loop (every ~2h)               | —                     |
+
+## Quickstart
+
+```sh
+cp .env.example .env          # set ANTHROPIC_API_KEY (only the scraper needs it)
+
+docker compose up -d --build  # or: make up
+docker compose run --rm api python -m sfrentals.runner migrate   # schema + neighborhoods
+make seed-demo ARGS=--wipe    # synthetic demo data (see below)
+```
+
+Then browse **http://localhost:8080**. Before any data is loaded the dashboard
+renders a graceful "no data yet" state rather than erroring.
+
+### Demo data vs. real scrapes
+
+- **`make seed-demo`** — idempotent, clearly-synthetic data: ~8 weeks of listings
+  across several neighborhoods (beds 0–3) with lifecycle/delistings, price history
+  + cuts, reposts, scam rejections and a run per cycle, so every chart shows a
+  meaningful shape. Refuses to run if listings already exist unless `--force`;
+  `make seed-demo ARGS=--wipe` replaces existing data. Never mixed silently with
+  real scrapes.
+- **`make scrape-once`** — one real scrape cycle against Craigslist (needs
+  `ANTHROPIC_API_KEY`). The scheduler runs this every ~2h automatically.
+
+## Local development
+
+```sh
+make db-up migrate            # Postgres + schema
+make api                      # API on :8000 (uvicorn --reload)
+make web                      # Vite dev server on :5173 (proxies /api → :8000)
+```
+
+The frontend hits the real API by default; set `VITE_MOCK=1` to run the UI
+standalone against generated mock data (no backend).
+
+## Make targets
+
+| Target        | Does                                                        |
+|---------------|-------------------------------------------------------------|
+| `up` / `down` | Full stack via compose (`web` on :8080)                     |
+| `db-up`       | Start the db container                                      |
+| `migrate`     | Apply migrations + seed neighborhoods                       |
+| `seed-demo`   | Seed synthetic demo data (`ARGS=--wipe` to replace)         |
+| `scrape-once` | Run one real scrape cycle                                   |
+| `api` / `web` | Local dev servers (:8000 / :5173)                           |
+| `test`        | Backend pytest + frontend vitest + production build         |
+| `verify-ui`   | Playwright UI pass (`EMPTY=1` for the empty-DB state)       |
+
+## Testing & verification
+
+```sh
+make test                     # 50 backend + 22 frontend + build; fails on any error
+```
+
+`make test` runs the db-backed backend tests, which **truncate** the mutable
+tables — re-run `make seed-demo` afterwards to restore demo data.
+
+End-to-end UI verification (Playwright screenshots + console-error gate) against a
+running server:
+
+```sh
+make web &                    # or point BASE at the :8080 web container
+make verify-ui                # seeded state → verification/dashboard.png, listings.png
+make verify-ui EMPTY=1        # empty-DB state → *-empty.png
+```

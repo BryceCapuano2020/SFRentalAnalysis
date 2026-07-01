@@ -14,8 +14,12 @@ const LABEL: Record<RunStatus, string> = {
 
 export function LastUpdated() {
   const { data, isLoading } = useLastRun();
-  if (isLoading || !data) {
+  if (isLoading) {
     return <div className="updated">Checking freshness…</div>;
+  }
+  // 200 null (or a failed poll) before the first scrape — show, don't error.
+  if (!data) {
+    return <div className="updated">No scrape runs yet</div>;
   }
   const stamp = data.finished_at ?? data.started_at;
   return (

@@ -40,6 +40,6 @@ export const httpClient: ApiClient = {
   priceCuts: (f) => get<PriceCutsResponse>('/stats/price-cuts', f),
   scamRate: (f) => get<ScamRateResponse>('/stats/scam-rate', f),
   listings: (f: ListingsFilter) => get<Paginated<Listing>>('/listings', f),
-  lastRun: () => get<LastRun>('/meta/last-run'),
+  lastRun: () => get<LastRun | null>('/meta/last-run'),
   neighborhoods: () => get<Neighborhood[]>('/meta/neighborhoods'),
 };

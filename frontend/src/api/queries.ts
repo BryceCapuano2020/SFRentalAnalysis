@@ -27,12 +27,14 @@ import type {
 
 const STALE = 60_000;
 
-export function useLastRun(): UseQueryResult<LastRun> {
+export function useLastRun(): UseQueryResult<LastRun | null> {
   const qc = useQueryClient();
   const q = useQuery({
     queryKey: ['last-run'],
+    // null (no runs yet) is a valid empty state, not an error → no retry-spin.
     queryFn: () => api.lastRun(),
     refetchInterval: 60_000,
+    retry: false,
   });
   // invalidate data views whenever a new scrape run lands.
   useEffect(() => {

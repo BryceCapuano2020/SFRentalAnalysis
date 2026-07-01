@@ -164,6 +164,6 @@ export interface ApiClient {
   priceCuts(f: Pick<StatsFilter, 'window'>): Promise<PriceCutsResponse>;
   scamRate(f: Pick<StatsFilter, 'window'>): Promise<ScamRateResponse>;
   listings(f: ListingsFilter): Promise<Paginated<Listing>>;
-  lastRun(): Promise<LastRun>;
+  lastRun(): Promise<LastRun | null>;
   neighborhoods(): Promise<Neighborhood[]>;
 }

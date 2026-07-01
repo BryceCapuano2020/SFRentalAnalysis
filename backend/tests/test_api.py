@@ -248,9 +248,10 @@ def test_last_run_returns_latest(db):
     assert r["finished_at"] is not None
 
 
-def test_last_run_404_when_empty(db):
+def test_last_run_null_when_empty(db):
     db.commit()
-    assert client.get("/api/meta/last-run").status_code == 404
+    r = client.get("/api/meta/last-run")
+    assert r.status_code == 200 and r.json() is None
 
 
 def test_meta_neighborhoods_dropdown(db):
