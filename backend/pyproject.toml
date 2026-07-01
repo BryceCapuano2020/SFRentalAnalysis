@@ -6,7 +6,7 @@ requires-python = ">=3.12"
 dynamic = ["dependencies"]
 
 [tool.setuptools]
-packages = ["sfrentals"]
+packages = ["sfrentals", "sfrentals.api", "sfrentals.api.routes"]
 
 [tool.setuptools.package-data]
 sfrentals = ["migrations/*.sql", "geo/*.geojson"]

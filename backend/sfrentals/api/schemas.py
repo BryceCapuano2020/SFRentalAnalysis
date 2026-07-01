@@ -1,0 +1,127 @@
+"""Response models mirroring the frontend contract (frontend/src/api/types.ts).
+Field names/shapes must match exactly — the UI is the source of truth."""
+from __future__ import annotations
+
+from datetime import date, datetime
+
+from pydantic import BaseModel
+
+RunStatus = str  # 'running' | 'ok' | 'blocked' | 'error' (stored verbatim)
+
+
+class TrendPoint(BaseModel):
+    day: date
+    p25: int
+    median: int
+    p75: int
+    n: int
+
+
+class TrendSeries(BaseModel):
+    beds: int
+    points: list[TrendPoint]
+
+
+class TrendsResponse(BaseModel):
+    series: list[TrendSeries]
+
+
+class NeighborhoodStat(BaseModel):
+    neighborhood_id: int
+    name: str
+    median_rent: int | None
+    median_ppsf: float | None
+    inventory: int
+    wow_change: float | None
+
+
+class VelocityBucket(BaseModel):
+    label: str
+    count: int
+
+
+class VelocityResponse(BaseModel):
+    median_dom: int | None
+    distribution: list[VelocityBucket]
+
+
+class HistogramBucket(BaseModel):
+    min: int
+    max: int
+    count: int
+
+
+class DistributionResponse(BaseModel):
+    buckets: list[HistogramBucket]
+
+
+class InventoryCount(BaseModel):
+    beds: int
+    count: int
+
+
+class InventoryResponse(BaseModel):
+    counts: list[InventoryCount]
+
+
+class ScamRatePoint(BaseModel):
+    day: date
+    rejected_rule: int
+    rejected_llm: int
+    accepted: int
+    scam_rate: float
+
+
+class ScamRateResponse(BaseModel):
+    points: list[ScamRatePoint]
+    overall_rate: float
+
+
+class PriceCutPoint(BaseModel):
+    day: date
+    reposts: int
+    price_cuts: int
+
+
+class PriceCutsResponse(BaseModel):
+    events: list[PriceCutPoint]
+    avg_cut_pct: float | None
+
+
+class Listing(BaseModel):
+    cl_post_id: int
+    title: str
+    price: int | None
+    beds: int | None
+    baths: float | None
+    sqft: int | None
+    neighborhood: str | None
+    posted_at: datetime | None
+    first_seen: datetime
+    days_on_market: int | None
+    url: str
+
+
+class ListingsResponse(BaseModel):
+    data: list[Listing]
+    page: int
+    total: int
+
+
+class LastRun(BaseModel):
+    id: int
+    started_at: datetime
+    finished_at: datetime | None
+    status: RunStatus
+    pages_fetched: int
+    new_count: int
+    delisted_count: int
+    rejected_rule: int
+    rejected_llm: int
+    parse_errors: int
+    error: str | None
+
+
+class Neighborhood(BaseModel):
+    id: int
+    name: str

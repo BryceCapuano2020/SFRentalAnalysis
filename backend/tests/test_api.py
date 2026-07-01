@@ -1,0 +1,263 @@
+"""API endpoint tests against the compose `db` service (auto-skipped if down).
+Seeds synthetic listings/price-history/rejections/runs spanning weeks so trends,
+WoW, velocity, scam-rate, price-cuts and the pagination envelope have exact
+assertions."""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+import psycopg
+import pytest
+from fastapi.testclient import TestClient
+
+from sfrentals.api.app import app
+from sfrentals.config import settings
+
+pytestmark = pytest.mark.db
+
+client = TestClient(app)
+
+
+def ts(days_ago: float) -> datetime:
+    return datetime.now(timezone.utc) - timedelta(days=days_ago)
+
+
+def hoods(db) -> list[int]:
+    return [r[0] for r in db.execute(
+        "SELECT id FROM neighborhoods ORDER BY id LIMIT 3")]
+
+
+def ins(db, pid, hood, *, price=3000, beds=1, sqft=650, seen=1.0,
+        delisted=None, posted=None, repost_group=None):
+    """Insert a listing with explicit lifecycle timestamps."""
+    db.execute(
+        """
+        INSERT INTO listings (cl_post_id, subarea, title, url, price, beds,
+            baths, sqft, neighborhood_id, first_seen, last_seen, delisted_at,
+            posted_at, repost_group_id)
+        VALUES (%s, 'sfc', %s, %s, %s, %s, 1.0, %s, %s, %s, now(), %s, %s, %s)
+        """,
+        (pid, f"Listing {pid}", f"https://cl/{pid}", price, beds, sqft, hood,
+         ts(seen), ts(delisted) if delisted is not None else None,
+         ts(posted) if posted is not None else None, repost_group),
+    )
+
+
+def refresh_matviews() -> None:
+    """Plain (non-concurrent) refresh on an autocommit conn — CONCURRENTLY
+    cannot run in a transaction; plain always works and needs no prior state."""
+    with psycopg.connect(settings.database_url, autocommit=True) as c:
+        for mv in ("mv_price_trends", "mv_neighborhood_stats"):
+            c.execute(f"REFRESH MATERIALIZED VIEW {mv}")
+
+
+# --- trends ---------------------------------------------------------------
+
+def test_trends_percentiles_beds_and_window(db):
+    h = hoods(db)[0]
+    # beds=1, one day, known prices → exact percentile_cont (linear interp).
+    for i, price in enumerate((3000, 3200, 3400)):
+        ins(db, 10 + i, h, price=price, beds=1, seen=5)
+    ins(db, 20, h, price=9000, beds=2, seen=5)          # other beds
+    ins(db, 30, h, price=3000, beds=1, seen=200)        # outside 90d window
+    db.commit()
+
+    r = client.get("/api/stats/trends", params={"beds": 1, "window": "90d"}).json()
+    assert len(r["series"]) == 1
+    s = r["series"][0]
+    assert s["beds"] == 1
+    assert len(s["points"]) == 1              # old listing excluded by window
+    p = s["points"][0]
+    assert (p["p25"], p["median"], p["p75"], p["n"]) == (3100, 3200, 3300, 3)
+
+
+def test_trends_all_beds_gives_series_per_bed(db):
+    h = hoods(db)[0]
+    ins(db, 1, h, price=3000, beds=0, seen=2)
+    ins(db, 2, h, price=3000, beds=1, seen=2)
+    ins(db, 3, h, price=3000, beds=2, seen=2)
+    db.commit()
+    r = client.get("/api/stats/trends").json()
+    assert sorted(s["beds"] for s in r["series"]) == [0, 1, 2]
+
+
+# --- neighborhoods (matview snapshot + WoW) -------------------------------
+
+def test_neighborhood_stats_snapshot_and_wow(db):
+    h = hoods(db)[1]
+    ins(db, 1, h, price=2000, beds=1, sqft=1000, seen=10)  # last week
+    ins(db, 2, h, price=3000, beds=1, sqft=1000, seen=3)   # this week
+    db.commit()
+    refresh_matviews()
+
+    rows = client.get("/api/stats/neighborhoods").json()
+    row = next(r for r in rows if r["neighborhood_id"] == h)
+    assert row["inventory"] == 2
+    assert row["median_rent"] == 2500          # median of {2000, 3000}
+    assert row["median_ppsf"] is not None
+    assert row["wow_change"] == 0.5            # (3000-2000)/2000
+
+
+# --- velocity -------------------------------------------------------------
+
+def test_velocity_median_and_buckets(db):
+    h = hoods(db)[0]
+    for i, dom in enumerate((5, 10, 20, 40, 80)):
+        ins(db, 100 + i, h, seen=130, delisted=130 - dom)
+    db.commit()
+    r = client.get("/api/stats/velocity").json()
+    assert r["median_dom"] == 20              # middle of {5,10,20,40,80}
+    counts = {b["label"]: b["count"] for b in r["distribution"]}
+    assert counts == {"0-7d": 1, "8-14d": 1, "15-30d": 1,
+                      "31-60d": 1, "61-90d": 1, "90d+": 0}
+
+
+# --- distribution ---------------------------------------------------------
+
+def test_distribution_buckets_cover_all(db):
+    h = hoods(db)[0]
+    prices = [1000, 1500, 2000, 2500, 3000]
+    for i, p in enumerate(prices):
+        ins(db, 200 + i, h, price=p, seen=2)
+    db.commit()
+    r = client.get("/api/stats/distribution").json()
+    assert len(r["buckets"]) == 12
+    assert r["buckets"][0]["min"] == 1000
+    assert r["buckets"][-1]["max"] == 3000
+    assert sum(b["count"] for b in r["buckets"]) == len(prices)
+
+
+# --- inventory ------------------------------------------------------------
+
+def test_inventory_active_by_beds(db):
+    h = hoods(db)[0]
+    ins(db, 1, h, beds=1, seen=1)
+    ins(db, 2, h, beds=1, seen=1)
+    ins(db, 3, h, beds=2, seen=1)
+    ins(db, 4, h, beds=2, seen=5, delisted=1)   # delisted → excluded
+    db.commit()
+    r = client.get("/api/stats/inventory").json()
+    assert {c["beds"]: c["count"] for c in r["counts"]} == {1: 2, 2: 1}
+
+
+# --- scam-rate ------------------------------------------------------------
+
+def test_scam_rate_per_day_and_overall(db):
+    h = hoods(db)[0]
+    # day -2: 2 rule + 1 llm rejected, 7 accepted → rate 3/10
+    for i in range(7):
+        ins(db, 300 + i, h, seen=2)
+    # day -5: 1 rule rejected, 9 accepted → rate 1/10
+    for i in range(9):
+        ins(db, 400 + i, h, seen=5)
+    for pid, stage, days in [(1, "rule", 2), (2, "rule", 2), (3, "llm", 2),
+                             (4, "rule", 5)]:
+        db.execute(
+            "INSERT INTO rejected_listings (cl_post_id, stage, reason_code, "
+            "rejected_at) VALUES (%s, %s, 'x', %s)", (pid, stage, ts(days)))
+    db.commit()
+
+    r = client.get("/api/stats/scam-rate").json()
+    by_day = {p["day"]: p for p in r["points"]}
+    d2 = by_day[ts(2).date().isoformat()]
+    assert (d2["rejected_rule"], d2["rejected_llm"], d2["accepted"]) == (2, 1, 7)
+    assert d2["scam_rate"] == 0.3
+    d5 = by_day[ts(5).date().isoformat()]
+    assert (d5["rejected_rule"], d5["rejected_llm"], d5["accepted"]) == (1, 0, 9)
+    assert d5["scam_rate"] == 0.1
+    assert r["overall_rate"] == 0.2           # 4 / 20
+
+
+# --- price-cuts -----------------------------------------------------------
+
+def test_price_cuts_reposts_and_avg(db):
+    import uuid
+    h = hoods(db)[0]
+    grp = uuid.uuid4()
+    ins(db, 1, h, seen=10, delisted=6, repost_group=grp)     # original
+    ins(db, 2, h, seen=3, repost_group=grp)                  # relist (event day -3)
+    # two price cuts observed day -3: 10% and 20%
+    for pid, drops in [(1, [(3000, 8), (2700, 3)]), (2, [(1000, 8), (800, 3)])]:
+        for price, days in drops:
+            db.execute(
+                "INSERT INTO price_history (cl_post_id, price, observed_at) "
+                "VALUES (%s, %s, %s)", (pid, price, ts(days)))
+    db.commit()
+
+    r = client.get("/api/stats/price-cuts").json()
+    ev = {e["day"]: e for e in r["events"]}
+    day3 = ts(3).date().isoformat()
+    assert ev[day3]["reposts"] == 1
+    assert ev[day3]["price_cuts"] == 2
+    assert r["avg_cut_pct"] == 15.0           # mean(10, 20)
+
+
+# --- listings envelope ----------------------------------------------------
+
+def test_listings_pagination_and_flatten(db):
+    h = hoods(db)[0]
+    for i in range(30):
+        ins(db, 500 + i, h, price=2000 + i, seen=1)
+    db.commit()
+    r = client.get("/api/listings").json()
+    assert r["total"] == 30 and r["page"] == 1 and len(r["data"]) == 25
+    row = r["data"][0]
+    assert row["neighborhood"] is not None          # flattened name
+    assert isinstance(row["days_on_market"], int)
+    r2 = client.get("/api/listings", params={"page": 2}).json()
+    assert len(r2["data"]) == 5
+
+
+def test_listings_sort_and_filters(db):
+    h = hoods(db)
+    ins(db, 1, h[0], price=2000, beds=1, sqft=500, seen=1)
+    ins(db, 2, h[0], price=5000, beds=2, sqft=900, seen=1)
+    ins(db, 3, h[1], price=3000, beds=1, sqft=700, seen=5, delisted=1)
+    db.commit()
+
+    desc = client.get("/api/listings", params={"sort": "-price"}).json()["data"]
+    assert [d["price"] for d in desc] == [5000, 3000, 2000]
+
+    active = client.get("/api/listings", params={"active": "true"}).json()
+    assert active["total"] == 2
+
+    byhood = client.get("/api/listings", params={"hood": h[1]}).json()
+    assert byhood["total"] == 1 and byhood["data"][0]["cl_post_id"] == 3
+
+    priced = client.get(
+        "/api/listings", params={"min_price": 2500, "max_price": 4000}).json()
+    assert priced["total"] == 1 and priced["data"][0]["cl_post_id"] == 3
+
+
+def test_listings_rejects_bad_sort(db):
+    assert client.get("/api/listings", params={"sort": "bogus"}).status_code == 422
+
+
+# --- meta -----------------------------------------------------------------
+
+def test_last_run_returns_latest(db):
+    db.execute(
+        "INSERT INTO scrape_runs (started_at, finished_at, status, pages_fetched, "
+        "new_count) VALUES (%s, %s, 'ok', 4, 100)", (ts(1), ts(1)))
+    db.execute(
+        "INSERT INTO scrape_runs (started_at, finished_at, status, pages_fetched, "
+        "new_count) VALUES (%s, %s, 'blocked', 6, 42)", (ts(0.1), ts(0.05)))
+    db.commit()
+    r = client.get("/api/meta/last-run").json()
+    assert r["status"] == "blocked" and r["pages_fetched"] == 6 and r["new_count"] == 42
+    assert r["finished_at"] is not None
+
+
+def test_last_run_404_when_empty(db):
+    db.commit()
+    assert client.get("/api/meta/last-run").status_code == 404
+
+
+def test_meta_neighborhoods_dropdown(db):
+    r = client.get("/api/meta/neighborhoods").json()
+    assert len(r) > 0
+    assert all("id" in n and "name" in n for n in r)
+
+
+def test_health():
+    assert client.get("/health").json() == {"status": "ok"}

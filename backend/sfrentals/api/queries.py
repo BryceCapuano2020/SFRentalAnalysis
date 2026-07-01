@@ -1,0 +1,337 @@
+"""SQL-first analytics. Percentiles via percentile_cont; the neighborhood
+snapshot reads M1's mv_neighborhood_stats matview (refreshed post-scrape), all
+other endpoints run direct aggregates over base tables for filter flexibility
+and true cross-neighborhood percentiles (correct where a matview grouped by
+neighborhood cannot aggregate). Active listing = delisted_at IS NULL."""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+import psycopg
+
+WINDOW_DAYS = {"30d": 30, "90d": 90, "180d": 180, "365d": 365}
+
+# days-on-market in whole days from first_seen to delisted (or now, if active).
+_DOM = "extract(epoch from (coalesce(l.delisted_at, now()) - l.first_seen)) / 86400.0"
+
+_SORT_COLS = {
+    "price": "l.price",
+    "beds": "l.beds",
+    "sqft": "l.sqft",
+    "posted": "l.posted_at",
+    "dom": "days_on_market",
+}
+
+
+def since_of(window: str | None) -> datetime | None:
+    """Window param → cutoff timestamp; None (omitted) = all history."""
+    if not window:
+        return None
+    return datetime.now(timezone.utc) - timedelta(days=WINDOW_DAYS[window])
+
+
+# --- stats -----------------------------------------------------------------
+
+def trends(conn: psycopg.Connection, hood: int | None, beds: int | None,
+           since: datetime | None) -> dict:
+    rows = conn.execute(
+        """
+        SELECT beds, date_trunc('day', first_seen)::date AS day,
+               percentile_cont(0.25) WITHIN GROUP (ORDER BY price) AS p25,
+               percentile_cont(0.50) WITHIN GROUP (ORDER BY price) AS median,
+               percentile_cont(0.75) WITHIN GROUP (ORDER BY price) AS p75,
+               count(*) AS n
+        FROM listings
+        WHERE price IS NOT NULL AND beds IS NOT NULL
+          AND (%(hood)s::int IS NULL OR neighborhood_id = %(hood)s)
+          AND (%(beds)s::int IS NULL OR beds = %(beds)s)
+          AND (%(since)s::timestamptz IS NULL OR first_seen >= %(since)s)
+        GROUP BY beds, date_trunc('day', first_seen)::date
+        ORDER BY beds, day
+        """,
+        {"hood": hood, "beds": beds, "since": since},
+    ).fetchall()
+    series: dict[int, list[dict]] = {}
+    for b, day, p25, median, p75, n in rows:
+        series.setdefault(b, []).append(
+            {"day": day, "p25": round(p25), "median": round(median),
+             "p75": round(p75), "n": n}
+        )
+    return {"series": [{"beds": b, "points": pts} for b, pts in sorted(series.items())]}
+
+
+def neighborhood_stats(conn: psycopg.Connection) -> list[dict]:
+    rows = conn.execute(
+        """
+        WITH wow AS (
+          SELECT neighborhood_id,
+            percentile_cont(0.5) WITHIN GROUP (ORDER BY price)
+              FILTER (WHERE first_seen >= now() - interval '7 days') AS this_week,
+            percentile_cont(0.5) WITHIN GROUP (ORDER BY price)
+              FILTER (WHERE first_seen >= now() - interval '14 days'
+                      AND first_seen < now() - interval '7 days') AS last_week
+          FROM listings
+          WHERE price IS NOT NULL AND neighborhood_id IS NOT NULL
+          GROUP BY neighborhood_id
+        )
+        SELECT n.id, n.name,
+               round(s.median_rent)::int AS median_rent,
+               round(s.median_ppsf::numeric, 2)::float AS median_ppsf,
+               s.inventory,
+               CASE WHEN w.last_week > 0
+                 THEN round(((w.this_week - w.last_week) / w.last_week)::numeric, 4)::float
+               END AS wow_change
+        FROM mv_neighborhood_stats s
+        JOIN neighborhoods n ON n.id = s.neighborhood_id
+        LEFT JOIN wow w ON w.neighborhood_id = s.neighborhood_id
+        ORDER BY n.name
+        """
+    ).fetchall()
+    return [
+        {"neighborhood_id": nid, "name": name, "median_rent": mr,
+         "median_ppsf": pp, "inventory": inv, "wow_change": wow}
+        for nid, name, mr, pp, inv, wow in rows
+    ]
+
+
+def velocity(conn: psycopg.Connection, hood: int | None, beds: int | None,
+             since: datetime | None) -> dict:
+    row = conn.execute(
+        """
+        WITH d AS (
+          SELECT extract(epoch from (delisted_at - first_seen)) / 86400.0 AS dom
+          FROM listings
+          WHERE delisted_at IS NOT NULL
+            AND (%(hood)s::int IS NULL OR neighborhood_id = %(hood)s)
+            AND (%(beds)s::int IS NULL OR beds = %(beds)s)
+            AND (%(since)s::timestamptz IS NULL OR delisted_at >= %(since)s)
+        )
+        SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY dom) AS median_dom,
+               count(*) FILTER (WHERE dom <= 7),
+               count(*) FILTER (WHERE dom > 7  AND dom <= 14),
+               count(*) FILTER (WHERE dom > 14 AND dom <= 30),
+               count(*) FILTER (WHERE dom > 30 AND dom <= 60),
+               count(*) FILTER (WHERE dom > 60 AND dom <= 90),
+               count(*) FILTER (WHERE dom > 90)
+        FROM d
+        """,
+        {"hood": hood, "beds": beds, "since": since},
+    ).fetchone()
+    labels = ["0-7d", "8-14d", "15-30d", "31-60d", "61-90d", "90d+"]
+    median = round(row[0]) if row[0] is not None else None
+    distribution = [{"label": lb, "count": c} for lb, c in zip(labels, row[1:])]
+    return {"median_dom": median, "distribution": distribution}
+
+
+def distribution(conn: psycopg.Connection, hood: int | None, beds: int | None,
+                 since: datetime | None, n_buckets: int = 12) -> dict:
+    prices = [
+        r[0] for r in conn.execute(
+            """
+            SELECT price FROM listings
+            WHERE price IS NOT NULL
+              AND (%(hood)s::int IS NULL OR neighborhood_id = %(hood)s)
+              AND (%(beds)s::int IS NULL OR beds = %(beds)s)
+              AND (%(since)s::timestamptz IS NULL OR first_seen >= %(since)s)
+            """,
+            {"hood": hood, "beds": beds, "since": since},
+        )
+    ]
+    if not prices:
+        return {"buckets": []}
+    lo, hi = min(prices), max(prices)
+    if hi == lo:
+        return {"buckets": [{"min": lo, "max": lo, "count": len(prices)}]}
+    width = (hi - lo) / n_buckets
+    buckets = []
+    for i in range(n_buckets):
+        bmin, bmax = lo + i * width, lo + (i + 1) * width
+        # right-open bins except the last, which includes the max value.
+        in_bin = ((lambda p: bmin <= p <= bmax) if i == n_buckets - 1
+                  else (lambda p: bmin <= p < bmax))
+        count = sum(1 for p in prices if in_bin(p))
+        buckets.append({"min": round(bmin), "max": round(bmax), "count": count})
+    return {"buckets": buckets}
+
+
+def inventory(conn: psycopg.Connection, hood: int | None) -> dict:
+    rows = conn.execute(
+        """
+        SELECT beds, count(*) FROM listings
+        WHERE delisted_at IS NULL AND beds IS NOT NULL
+          AND (%(hood)s::int IS NULL OR neighborhood_id = %(hood)s)
+        GROUP BY beds ORDER BY beds
+        """,
+        {"hood": hood},
+    ).fetchall()
+    return {"counts": [{"beds": b, "count": c} for b, c in rows]}
+
+
+def scam_rate(conn: psycopg.Connection, since: datetime | None) -> dict:
+    rows = conn.execute(
+        """
+        WITH rej AS (
+          SELECT date_trunc('day', rejected_at)::date AS day,
+                 count(*) FILTER (WHERE stage = 'rule') AS rr,
+                 count(*) FILTER (WHERE stage = 'llm') AS rl
+          FROM rejected_listings
+          WHERE (%(since)s::timestamptz IS NULL OR rejected_at >= %(since)s)
+          GROUP BY 1
+        ),
+        acc AS (
+          SELECT date_trunc('day', first_seen)::date AS day, count(*) AS a
+          FROM listings
+          WHERE (%(since)s::timestamptz IS NULL OR first_seen >= %(since)s)
+          GROUP BY 1
+        )
+        SELECT COALESCE(rej.day, acc.day) AS day,
+               COALESCE(rej.rr, 0), COALESCE(rej.rl, 0), COALESCE(acc.a, 0)
+        FROM rej FULL OUTER JOIN acc ON rej.day = acc.day
+        ORDER BY 1
+        """,
+        {"since": since},
+    ).fetchall()
+    points, tot_rej, tot_all = [], 0, 0
+    for day, rr, rl, a in rows:
+        rej = rr + rl
+        denom = rej + a
+        points.append({
+            "day": day, "rejected_rule": rr, "rejected_llm": rl, "accepted": a,
+            "scam_rate": round(rej / denom, 4) if denom else 0.0,
+        })
+        tot_rej += rej
+        tot_all += denom
+    overall = round(tot_rej / tot_all, 4) if tot_all else 0.0
+    return {"points": points, "overall_rate": overall}
+
+
+def price_cuts(conn: psycopg.Connection, since: datetime | None) -> dict:
+    events = conn.execute(
+        """
+        WITH reposts AS (
+          SELECT date_trunc('day', first_seen)::date AS day, count(*) AS reposts
+          FROM (
+            SELECT first_seen,
+                   row_number() OVER (PARTITION BY repost_group_id
+                                      ORDER BY first_seen, cl_post_id) AS rn
+            FROM listings WHERE repost_group_id IS NOT NULL
+          ) r
+          WHERE rn > 1 AND (%(since)s::timestamptz IS NULL OR first_seen >= %(since)s)
+          GROUP BY 1
+        ),
+        cuts AS (
+          SELECT date_trunc('day', observed_at)::date AS day, count(*) AS price_cuts
+          FROM (
+            SELECT observed_at, price,
+                   lag(price) OVER (PARTITION BY cl_post_id
+                                    ORDER BY observed_at, id) AS prev
+            FROM price_history
+          ) p
+          WHERE prev IS NOT NULL AND price < prev
+            AND (%(since)s::timestamptz IS NULL OR observed_at >= %(since)s)
+          GROUP BY 1
+        )
+        SELECT COALESCE(reposts.day, cuts.day) AS day,
+               COALESCE(reposts.reposts, 0), COALESCE(cuts.price_cuts, 0)
+        FROM reposts FULL OUTER JOIN cuts ON reposts.day = cuts.day
+        ORDER BY 1
+        """,
+        {"since": since},
+    ).fetchall()
+    avg = conn.execute(
+        """
+        SELECT avg((prev - price)::numeric / prev * 100)
+        FROM (
+          SELECT observed_at, price,
+                 lag(price) OVER (PARTITION BY cl_post_id
+                                  ORDER BY observed_at, id) AS prev
+          FROM price_history
+        ) p
+        WHERE prev IS NOT NULL AND price < prev
+          AND (%(since)s::timestamptz IS NULL OR observed_at >= %(since)s)
+        """,
+        {"since": since},
+    ).fetchone()[0]
+    return {
+        "events": [{"day": d, "reposts": rp, "price_cuts": pc} for d, rp, pc in events],
+        "avg_cut_pct": round(float(avg), 1) if avg is not None else None,
+    }
+
+
+# --- listings --------------------------------------------------------------
+
+def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
+             min_price: int | None, max_price: int | None, min_sqft: int | None,
+             active: bool | None, sort: str | None, page: int,
+             page_size: int = 25) -> dict:
+    where, params = ["TRUE"], {}
+    if hood is not None:
+        where.append("l.neighborhood_id = %(hood)s"); params["hood"] = hood
+    if beds is not None:
+        where.append("l.beds = %(beds)s"); params["beds"] = beds
+    if min_price is not None:
+        where.append("l.price >= %(min_price)s"); params["min_price"] = min_price
+    if max_price is not None:
+        where.append("l.price <= %(max_price)s"); params["max_price"] = max_price
+    if min_sqft is not None:
+        where.append("l.sqft >= %(min_sqft)s"); params["min_sqft"] = min_sqft
+    if active is True:
+        where.append("l.delisted_at IS NULL")
+    elif active is False:
+        where.append("l.delisted_at IS NOT NULL")
+    clause = " AND ".join(where)
+
+    total = conn.execute(
+        f"SELECT count(*) FROM listings l WHERE {clause}", params
+    ).fetchone()[0]
+
+    order = "l.first_seen DESC"
+    if sort:
+        desc = sort.startswith("-")
+        col = _SORT_COLS[sort[1:] if desc else sort]
+        order = f"{col} {'DESC' if desc else 'ASC'} NULLS LAST"
+
+    params |= {"limit": page_size, "offset": (page - 1) * page_size}
+    rows = conn.execute(
+        f"""
+        SELECT l.cl_post_id, l.title, l.price, l.beds, l.baths::float, l.sqft,
+               n.name AS neighborhood, l.posted_at, l.first_seen,
+               round({_DOM})::int AS days_on_market, l.url
+        FROM listings l
+        LEFT JOIN neighborhoods n ON n.id = l.neighborhood_id
+        WHERE {clause}
+        ORDER BY {order}, l.cl_post_id
+        LIMIT %(limit)s OFFSET %(offset)s
+        """,
+        params,
+    ).fetchall()
+    data = [
+        {"cl_post_id": r[0], "title": r[1], "price": r[2], "beds": r[3],
+         "baths": r[4], "sqft": r[5], "neighborhood": r[6], "posted_at": r[7],
+         "first_seen": r[8], "days_on_market": r[9], "url": r[10]}
+        for r in rows
+    ]
+    return {"data": data, "page": page, "total": total}
+
+
+# --- meta ------------------------------------------------------------------
+
+def last_run(conn: psycopg.Connection) -> dict | None:
+    row = conn.execute(
+        """
+        SELECT id, started_at, finished_at, status, pages_fetched, new_count,
+               delisted_count, rejected_rule, rejected_llm, parse_errors, error
+        FROM scrape_runs ORDER BY started_at DESC, id DESC LIMIT 1
+        """
+    ).fetchone()
+    if row is None:
+        return None
+    keys = ("id", "started_at", "finished_at", "status", "pages_fetched",
+            "new_count", "delisted_count", "rejected_rule", "rejected_llm",
+            "parse_errors", "error")
+    return dict(zip(keys, row))
+
+
+def neighborhoods(conn: psycopg.Connection) -> list[dict]:
+    rows = conn.execute("SELECT id, name FROM neighborhoods ORDER BY name").fetchall()
+    return [{"id": i, "name": n} for i, n in rows]

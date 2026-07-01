@@ -1,0 +1,36 @@
+"""Paginated clean-listing browser under /api/listings."""
+from __future__ import annotations
+
+from typing import Literal
+
+import psycopg
+from fastapi import APIRouter, Depends, Query
+
+from .. import queries as q
+from ..deps import get_conn
+from ..schemas import ListingsResponse
+
+router = APIRouter()
+
+Sort = Literal[
+    "price", "-price", "beds", "-beds", "sqft", "-sqft",
+    "posted", "-posted", "dom", "-dom",
+]
+
+
+@router.get("/listings", response_model=ListingsResponse)
+def listings(
+    hood: int | None = None,
+    beds: int | None = None,
+    min_price: int | None = None,
+    max_price: int | None = None,
+    min_sqft: int | None = None,
+    active: bool | None = None,
+    sort: Sort | None = None,
+    page: int = Query(1, ge=1),
+    conn: psycopg.Connection = Depends(get_conn),
+):
+    return q.listings(
+        conn, hood=hood, beds=beds, min_price=min_price, max_price=max_price,
+        min_sqft=min_sqft, active=active, sort=sort, page=page,
+    )

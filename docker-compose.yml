@@ -1,4 +1,4 @@
-# M1 stack: db + scraper. api/web are added in later milestones.
+# Stack: db + scraper (M1) + api (M2). frontend/web is added in a later milestone.
 services:
   db:
     image: postgis/postgis:16-3.4
@@ -25,6 +25,19 @@ services:
     env_file: .env
     environment:
       DATABASE_URL: postgresql://sfrentals:sfrentals@db:5432/sfrentals
+
+  # Read-only analytics API. Shares the backend image; scraper owns schema/refresh.
+  api:
+    build: ./backend
+    restart: unless-stopped
+    command: ["uvicorn", "sfrentals.api.app:app", "--host", "0.0.0.0", "--port", "8000"]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://sfrentals:sfrentals@db:5432/sfrentals
+    ports:
+      - "8000:8000"
 
 volumes:
   pgdata:

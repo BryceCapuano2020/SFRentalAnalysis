@@ -1,0 +1,64 @@
+"""Analytics endpoints under /api/stats."""
+from __future__ import annotations
+
+from typing import Literal
+
+import psycopg
+from fastapi import APIRouter, Depends
+
+from .. import queries as q
+from ..deps import get_conn
+from ..schemas import (
+    DistributionResponse,
+    InventoryResponse,
+    NeighborhoodStat,
+    PriceCutsResponse,
+    ScamRateResponse,
+    TrendsResponse,
+    VelocityResponse,
+)
+
+router = APIRouter()
+
+Window = Literal["30d", "90d", "180d", "365d"]
+
+
+@router.get("/trends", response_model=TrendsResponse)
+def trends(hood: int | None = None, beds: int | None = None,
+           window: Window | None = None, conn: psycopg.Connection = Depends(get_conn)):
+    return q.trends(conn, hood, beds, q.since_of(window))
+
+
+@router.get("/neighborhoods", response_model=list[NeighborhoodStat])
+def neighborhood_stats(conn: psycopg.Connection = Depends(get_conn)):
+    return q.neighborhood_stats(conn)
+
+
+@router.get("/velocity", response_model=VelocityResponse)
+def velocity(hood: int | None = None, beds: int | None = None,
+             window: Window | None = None, conn: psycopg.Connection = Depends(get_conn)):
+    return q.velocity(conn, hood, beds, q.since_of(window))
+
+
+@router.get("/distribution", response_model=DistributionResponse)
+def distribution(hood: int | None = None, beds: int | None = None,
+                 window: Window | None = None,
+                 conn: psycopg.Connection = Depends(get_conn)):
+    return q.distribution(conn, hood, beds, q.since_of(window))
+
+
+@router.get("/inventory", response_model=InventoryResponse)
+def inventory(hood: int | None = None, conn: psycopg.Connection = Depends(get_conn)):
+    return q.inventory(conn, hood)
+
+
+@router.get("/scam-rate", response_model=ScamRateResponse)
+def scam_rate(window: Window | None = None,
+              conn: psycopg.Connection = Depends(get_conn)):
+    return q.scam_rate(conn, q.since_of(window))
+
+
+@router.get("/price-cuts", response_model=PriceCutsResponse)
+def price_cuts(window: Window | None = None,
+               conn: psycopg.Connection = Depends(get_conn)):
+    return q.price_cuts(conn, q.since_of(window))
