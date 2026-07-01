@@ -115,6 +115,7 @@ export function Dashboard() {
           <AsyncState
             isLoading={inventory.isLoading}
             isError={inventory.isError}
+            isEmpty={!inventory.data?.counts.length}
           >
             {inventory.data && (
               <Chart option={inventoryOption(inventory.data)} height={300} />
@@ -140,6 +141,7 @@ export function Dashboard() {
           <AsyncState
             isLoading={distribution.isLoading}
             isError={distribution.isError}
+            isEmpty={!distribution.data?.buckets.length}
           >
             {distribution.data && (
               <Chart
@@ -158,6 +160,7 @@ export function Dashboard() {
           <AsyncState
             isLoading={velocity.isLoading}
             isError={velocity.isError}
+            isEmpty={!velocity.data?.distribution.some((d) => d.count > 0)}
           >
             {velocity.data && (
               <Chart option={velocityOption(velocity.data)} height={260} />

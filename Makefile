@@ -1,5 +1,5 @@
 .PHONY: help db-up db-down migrate scrape-once seed-demo api web up down \
-        test test-backend test-frontend verify-ui
+        test test-backend test-frontend verify-ui stress-ui
 
 help:
 	@echo "db-up         Start the Postgres/PostGIS container"
@@ -12,6 +12,7 @@ help:
 	@echo "up / down     Bring the full stack (db+api+web) up / down (web on :8080)"
 	@echo "test          Backend pytest + frontend vitest + production build"
 	@echo "verify-ui     Playwright UI pass (seeded; EMPTY=1 for empty-state)"
+	@echo "stress-ui     Adversarial UI stress pass (STRESS_NO_OUTAGE=1 skips outage)"
 
 db-up:
 	docker compose up -d db
@@ -58,3 +59,9 @@ test: test-backend test-frontend
 # `make verify-ui EMPTY=1` asserts the empty-DB state instead.
 verify-ui:
 	cd frontend && VERIFY_EMPTY=$(EMPTY) node scripts/verify-ui.mjs $(BASE)
+
+# Adversarial UI stress pass: filter matrix, rapid interaction, listings edge
+# cases, URL history, an induced API outage + recovery, extreme viewports, soak.
+# Bounces the `api` container; `STRESS_NO_OUTAGE=1` skips that scenario.
+stress-ui:
+	cd frontend && STRESS_NO_OUTAGE=$(STRESS_NO_OUTAGE) node scripts/stress-ui.mjs $(BASE)
