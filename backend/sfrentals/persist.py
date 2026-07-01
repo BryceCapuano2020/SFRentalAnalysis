@@ -1,0 +1,190 @@
+"""Database writes for the pipeline: diff, upsert, price history, rejected
+ledger, repost chaining, lifecycle, and scrape_runs (DESIGN §4 steps 5-10)."""
+from __future__ import annotations
+
+import json
+import uuid
+from datetime import datetime, timedelta, timezone
+
+import psycopg
+import structlog
+
+from .config import settings
+from .models import ParsedListing, Verdict
+from .scraper import repost
+
+log = structlog.get_logger(__name__)
+
+REPOST_LOOKBACK = timedelta(days=90)
+
+
+# --- DIFF (step 2) ---------------------------------------------------------
+
+def known_ids(conn: psycopg.Connection) -> tuple[set[int], set[int]]:
+    """Return (listing ids, rejected ids). New = index ids minus their union."""
+    listings = {r[0] for r in conn.execute("SELECT cl_post_id FROM listings")}
+    rejected = {r[0] for r in conn.execute("SELECT cl_post_id FROM rejected_listings")}
+    return listings, rejected
+
+
+def touch_seen(conn: psycopg.Connection, ids: list[int]) -> None:
+    """Mark already-known listings present this cycle (no re-fetch needed)."""
+    if not ids:
+        return
+    conn.execute(
+        "UPDATE listings SET last_seen = now(), miss_count = 0, delisted_at = NULL "
+        "WHERE cl_post_id = ANY(%s)",
+        (ids,),
+    )
+
+
+# --- REJECTED LEDGER (step 5) ---------------------------------------------
+
+def record_rejected(conn: psycopg.Connection, post_id: int, verdict: Verdict) -> None:
+    """Write a content-free ledger row (idempotent)."""
+    conn.execute(
+        "INSERT INTO rejected_listings (cl_post_id, stage, reason_code) "
+        "VALUES (%s, %s, %s) ON CONFLICT (cl_post_id) DO NOTHING",
+        (post_id, verdict.stage, verdict.reason_code),
+    )
+
+
+# --- REPOST CHAINING (step 7) ---------------------------------------------
+
+def match_repost_group(conn: psycopg.Connection, signature: str | None) -> uuid.UUID | None:
+    """Find a recent (<=90d) delisted listing whose signature matches; return
+    its repost_group_id (minting one if absent). None when no match."""
+    if not signature:
+        return None
+    geohash = signature.split(":")[0]
+    since = datetime.now(timezone.utc) - REPOST_LOOKBACK
+    rows = conn.execute(
+        "SELECT cl_post_id, signature, repost_group_id FROM listings "
+        "WHERE delisted_at IS NOT NULL AND delisted_at >= %s "
+        "AND signature LIKE %s",
+        (since, f"{geohash}:%"),
+    ).fetchall()
+    for post_id, cand_sig, group_id in rows:
+        if repost.matches(signature, cand_sig):
+            if group_id is None:
+                group_id = uuid.uuid4()
+                conn.execute(
+                    "UPDATE listings SET repost_group_id = %s WHERE cl_post_id = %s",
+                    (group_id, post_id),
+                )
+            return group_id
+    return None
+
+
+# --- PERSIST (step 7) ------------------------------------------------------
+
+def upsert_listing(conn: psycopg.Connection, listing: ParsedListing,
+                   neighborhood_id: int | None, signature: str | None,
+                   repost_group_id: uuid.UUID | None) -> None:
+    """Insert/update a clean listing; append price_history on price change."""
+    prior = conn.execute(
+        "SELECT price FROM listings WHERE cl_post_id = %s", (listing.cl_post_id,)
+    ).fetchone()
+    conn.execute(
+        """
+        INSERT INTO listings (
+            cl_post_id, subarea, title, body, price, beds, baths, sqft,
+            hood_raw, neighborhood_id, lat, lng, image_count, attrs, url,
+            posted_at, signature, repost_group_id, last_seen, miss_count
+        ) VALUES (
+            %(cl_post_id)s, %(subarea)s, %(title)s, %(body)s, %(price)s, %(beds)s,
+            %(baths)s, %(sqft)s, %(hood_raw)s, %(neighborhood_id)s, %(lat)s, %(lng)s,
+            %(image_count)s, %(attrs)s, %(url)s, %(posted_at)s, %(signature)s,
+            %(repost_group_id)s, now(), 0
+        )
+        ON CONFLICT (cl_post_id) DO UPDATE SET
+            title = EXCLUDED.title, body = EXCLUDED.body, price = EXCLUDED.price,
+            beds = EXCLUDED.beds, baths = EXCLUDED.baths, sqft = EXCLUDED.sqft,
+            hood_raw = EXCLUDED.hood_raw, neighborhood_id = EXCLUDED.neighborhood_id,
+            lat = EXCLUDED.lat, lng = EXCLUDED.lng, image_count = EXCLUDED.image_count,
+            attrs = EXCLUDED.attrs, signature = EXCLUDED.signature,
+            repost_group_id = COALESCE(listings.repost_group_id, EXCLUDED.repost_group_id),
+            last_seen = now(), miss_count = 0, delisted_at = NULL
+        """,
+        {
+            "cl_post_id": listing.cl_post_id, "subarea": listing.subarea,
+            "title": listing.title, "body": listing.body, "price": listing.price,
+            "beds": listing.beds, "baths": listing.baths, "sqft": listing.sqft,
+            "hood_raw": listing.hood_raw, "neighborhood_id": neighborhood_id,
+            "lat": listing.lat, "lng": listing.lng, "image_count": listing.image_count,
+            "attrs": json.dumps(listing.attrs), "url": listing.url,
+            "posted_at": listing.posted_at, "signature": signature,
+            "repost_group_id": repost_group_id,
+        },
+    )
+    prior_price = prior[0] if prior else None
+    if listing.price is not None and listing.price != prior_price:
+        conn.execute(
+            "INSERT INTO price_history (cl_post_id, price) VALUES (%s, %s)",
+            (listing.cl_post_id, listing.price),
+        )
+
+
+# --- LIFECYCLE (step 8) ----------------------------------------------------
+
+def delist(conn: psycopg.Connection, post_ids: list[int]) -> int:
+    """Immediately delist ids whose detail page 404'd / expired."""
+    if not post_ids:
+        return 0
+    cur = conn.execute(
+        "UPDATE listings SET delisted_at = now() "
+        "WHERE cl_post_id = ANY(%s) AND delisted_at IS NULL",
+        (post_ids,),
+    )
+    return cur.rowcount
+
+
+def sweep_absent(conn: psycopg.Connection, present_ids: list[int],
+                 miss_limit: int = settings.miss_limit) -> int:
+    """Increment miss_count for active listings absent this cycle, delisting
+    those that reach miss_limit. Returns the number newly delisted."""
+    conn.execute(
+        "UPDATE listings SET miss_count = miss_count + 1 "
+        "WHERE delisted_at IS NULL AND NOT (cl_post_id = ANY(%s))",
+        (present_ids,),
+    )
+    cur = conn.execute(
+        "UPDATE listings SET delisted_at = now() "
+        "WHERE delisted_at IS NULL AND miss_count >= %s",
+        (miss_limit,),
+    )
+    return cur.rowcount
+
+
+# --- REFRESH (step 9) ------------------------------------------------------
+
+def refresh_matviews(conn: psycopg.Connection) -> None:
+    for mv in ("mv_price_trends", "mv_neighborhood_stats"):
+        try:
+            conn.execute(f"REFRESH MATERIALIZED VIEW CONCURRENTLY {mv}")
+        except psycopg.errors.ObjectNotInPrerequisiteState:
+            # CONCURRENTLY needs a prior populated state; fall back on first run.
+            conn.rollback()
+            conn.execute(f"REFRESH MATERIALIZED VIEW {mv}")
+
+
+# --- SCRAPE_RUNS (step 10) -------------------------------------------------
+
+def start_run(conn: psycopg.Connection) -> int:
+    return conn.execute(
+        "INSERT INTO scrape_runs (started_at, status) VALUES (now(), 'running') "
+        "RETURNING id"
+    ).fetchone()[0]
+
+
+def finish_run(conn: psycopg.Connection, run_id: int, status: str,
+               *, pages: int = 0, new: int = 0, delisted: int = 0,
+               rejected_rule: int = 0, rejected_llm: int = 0,
+               parse_errors: int = 0, error: str | None = None) -> None:
+    conn.execute(
+        "UPDATE scrape_runs SET finished_at = now(), status = %s, pages_fetched = %s, "
+        "new_count = %s, delisted_count = %s, rejected_rule = %s, rejected_llm = %s, "
+        "parse_errors = %s, error = %s WHERE id = %s",
+        (status, pages, new, delisted, rejected_rule, rejected_llm,
+         parse_errors, error, run_id),
+    )

@@ -1,0 +1,21 @@
+[project]
+name = "sfrentals"
+version = "0.1.0"
+description = "SF rental market ingest backend (scraper + scam gate)"
+requires-python = ">=3.12"
+dynamic = ["dependencies"]
+
+[tool.setuptools]
+packages = ["sfrentals"]
+
+[tool.setuptools.package-data]
+sfrentals = ["migrations/*.sql", "geo/*.geojson"]
+
+[tool.setuptools.dynamic]
+dependencies = { file = ["requirements.txt"] }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "db: test requires a live Postgres (docker compose up -d db)",
+]

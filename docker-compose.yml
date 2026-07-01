@@ -1,0 +1,30 @@
+# M1 stack: db + scraper. api/web are added in later milestones.
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    environment:
+      POSTGRES_USER: sfrentals
+      POSTGRES_PASSWORD: sfrentals
+      POSTGRES_DB: sfrentals
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sfrentals -d sfrentals"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  scraper:
+    build: ./backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://sfrentals:sfrentals@db:5432/sfrentals
+
+volumes:
+  pgdata:

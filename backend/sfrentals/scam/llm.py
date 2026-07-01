@@ -1,0 +1,91 @@
+"""Stage-2 scam classification via Claude Haiku (DESIGN §5).
+
+Only the ambiguous middle reaches here. Structured verdict via a tool schema.
+Fail-open: any API/parse failure returns 'needs_review' (the gate treats that
+as PASS — an infra outage must not mass-reject legit posts, which are
+unrecoverable §6).
+"""
+from __future__ import annotations
+
+import structlog
+
+from ..config import settings
+from ..models import ParsedListing
+
+log = structlog.get_logger(__name__)
+
+_TOOL = {
+    "name": "record_verdict",
+    "description": "Record the scam classification for a rental listing.",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "verdict": {"type": "string", "enum": ["clean", "scam"]},
+            "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+            "reason_code": {"type": "string"},
+        },
+        "required": ["verdict", "confidence", "reason_code"],
+    },
+}
+
+_SYSTEM = (
+    "You are a fraud filter for a San Francisco rental site sourced from "
+    "Craigslist. Classify a single listing as 'clean' or 'scam'. Scam signals: "
+    "requests to wire money / pay before viewing, absent-landlord stories, "
+    "off-platform contact funnels, below-market bait, generic stock copy with "
+    "no specifics. Prioritize renter safety: if plausibly a scam, say scam. "
+    "Call record_verdict with your decision, a 0-1 confidence, and a short "
+    "snake_case reason_code."
+)
+
+
+class LLMVerdict:
+    __slots__ = ("verdict", "confidence", "reason_code")
+
+    def __init__(self, verdict: str, confidence: float, reason_code: str):
+        self.verdict = verdict
+        self.confidence = confidence
+        self.reason_code = reason_code
+
+
+def _prompt(listing: ParsedListing, comp_median: int | None) -> str:
+    comp = f"neighborhood median rent for this size: ${comp_median}\n" if comp_median else ""
+    return (
+        f"{comp}price: {listing.price}\nbeds: {listing.beds}\n"
+        f"images: {listing.image_count}\n\n"
+        f"TITLE: {listing.title}\n\nBODY:\n{(listing.body or '')[:4000]}"
+    )
+
+
+def classify(listing: ParsedListing, comp_median: int | None = None,
+             client=None) -> LLMVerdict:
+    """Return a structured verdict; fail-open to 'needs_review' on any error."""
+    if client is None:
+        if not settings.anthropic_api_key:
+            log.warning("llm_no_api_key")
+            return LLMVerdict("needs_review", 0.0, "no_api_key")
+        import anthropic  # lazy: keep import cost off the hot path
+        client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
+
+    try:
+        msg = client.messages.create(
+            model=settings.llm_model,
+            max_tokens=256,
+            system=_SYSTEM,
+            tools=[_TOOL],
+            tool_choice={"type": "tool", "name": "record_verdict"},
+            messages=[{"role": "user", "content": _prompt(listing, comp_median)}],
+        )
+        for block in msg.content:
+            if getattr(block, "type", None) == "tool_use":
+                d = block.input
+                return LLMVerdict(
+                    str(d.get("verdict", "needs_review")),
+                    float(d.get("confidence", 0.0)),
+                    str(d.get("reason_code", "unspecified")),
+                )
+        log.warning("llm_no_tool_use", post_id=listing.cl_post_id)
+        return LLMVerdict("needs_review", 0.0, "no_tool_use")
+    except Exception as exc:  # fail-open
+        log.warning("llm_error", post_id=listing.cl_post_id, err=str(exc))
+        return LLMVerdict("needs_review", 0.0, "llm_error")

@@ -1,0 +1,127 @@
+"""DB-backed pipeline logic tests. Require the compose `db` service:
+`docker compose up -d db` (auto-skipped if unreachable)."""
+import pytest
+
+from sfrentals import persist
+from sfrentals.geo import neighborhoods
+from sfrentals.models import ParsedListing, Verdict
+from sfrentals.scraper import repost
+
+pytestmark = pytest.mark.db
+
+
+def mk(pid=1, price=3000, lat=37.7749, lng=-122.4194, title="Sunny 1BR",
+       body="hardwood floors quiet street") -> ParsedListing:
+    return ParsedListing(cl_post_id=pid, subarea="sfc", url=f"u/{pid}", title=title,
+                         body=body, price=price, beds=1, baths=1.0, sqft=650,
+                         lat=lat, lng=lng, image_count=4)
+
+
+def _persist(conn, listing):
+    hood = neighborhoods.resolve(conn, listing.lat, listing.lng)
+    sig = repost.signature(listing.lat, listing.lng, listing.title, listing.body)
+    group = persist.match_repost_group(conn, sig)
+    persist.upsert_listing(conn, listing, hood, sig, group)
+    return sig
+
+
+def test_neighborhood_resolve_and_geom(db):
+    # SF City Hall coordinates resolve to a neighborhood.
+    hood = neighborhoods.resolve(db, 37.7793, -122.4193)
+    assert hood is not None
+    _persist(db, mk())
+    row = db.execute("SELECT neighborhood_id, geom IS NOT NULL FROM listings").fetchone()
+    assert row[0] is not None and row[1] is True
+
+
+def test_price_history_appended_only_on_change(db):
+    _persist(db, mk(price=3000))
+    _persist(db, mk(price=3000))  # unchanged
+    _persist(db, mk(price=2800))  # price cut
+    prices = [r[0] for r in db.execute(
+        "SELECT price FROM price_history WHERE cl_post_id=1 ORDER BY observed_at")]
+    assert prices == [3000, 2800]
+
+
+def test_sweep_absent_delists_after_miss_limit(db):
+    _persist(db, mk(pid=1))
+    _persist(db, mk(pid=2))
+    # id=1 present each cycle, id=2 absent.
+    for _ in range(persist.settings.miss_limit):
+        persist.sweep_absent(db, present_ids=[1])
+    active = {r[0] for r in db.execute(
+        "SELECT cl_post_id FROM listings WHERE delisted_at IS NULL")}
+    assert active == {1}
+
+
+def test_delist_expired(db):
+    _persist(db, mk(pid=9))
+    assert persist.delist(db, [9]) == 1
+    assert persist.delist(db, [9]) == 0  # already delisted
+
+
+def test_reappearance_undelists(db):
+    _persist(db, mk(pid=5))
+    persist.delist(db, [5])
+    persist.touch_seen(db, [5])
+    row = db.execute("SELECT delisted_at, miss_count FROM listings WHERE cl_post_id=5").fetchone()
+    assert row[0] is None and row[1] == 0
+
+
+_UNIT_BODY = (
+    "Charming 1BR near Dolores Park. Renovated kitchen with stainless steel "
+    "appliances, sunny south-facing windows, refinished hardwood floors, in-unit "
+    "laundry, walk-in closet, close to BART and the J-Church line. No pets.")
+
+
+def test_repost_chaining_links_relisted_unit(db):
+    original = mk(pid=100, price=3200, title="Charming 1BR near Dolores Park",
+                  body=_UNIT_BODY)
+    _persist(db, original)
+    persist.delist(db, [100])
+    # Same unit relisted cheaper: same coords, lightly edited copy.
+    relist = mk(pid=200, price=2950, title="Charming 1BR near Dolores Park",
+                body=_UNIT_BODY + " Price reduced this week, schedule a tour today.")
+    _persist(db, relist)
+    groups = [r[0] for r in db.execute(
+        "SELECT repost_group_id FROM listings WHERE cl_post_id IN (100,200) "
+        "ORDER BY cl_post_id")]
+    assert groups[0] is not None and groups[0] == groups[1]
+
+
+def test_repost_does_not_link_different_unit(db):
+    _persist(db, mk(pid=101, title="Charming 1BR near Dolores Park", body=_UNIT_BODY))
+    persist.delist(db, [101])
+    # Different unit at the same geohash → no chaining.
+    other = mk(pid=201, title="Spacious 3BR house",
+               body="Large backyard, garage parking, updated bathrooms, dishwasher, "
+                    "close to Ocean Beach and Golden Gate Park, washer dryer included.")
+    _persist(db, other)
+    g = db.execute("SELECT repost_group_id FROM listings WHERE cl_post_id=201").fetchone()[0]
+    assert g is None
+
+
+def test_rejected_ledger_and_known_ids(db):
+    persist.record_rejected(db, 777, Verdict("reject", "rule", "wire_transfer"))
+    persist.record_rejected(db, 777, Verdict("reject", "rule", "wire_transfer"))  # idempotent
+    _persist(db, mk(pid=1))
+    listings, rejected = persist.known_ids(db)
+    assert listings == {1} and rejected == {777}
+    cnt = db.execute("SELECT count(*) FROM rejected_listings").fetchone()[0]
+    assert cnt == 1
+
+
+def test_scrape_run_lifecycle(db):
+    run_id = persist.start_run(db)
+    persist.finish_run(db, run_id, "ok", pages=3, new=5, rejected_rule=2)
+    row = db.execute(
+        "SELECT status, pages_fetched, new_count, rejected_rule, finished_at "
+        "FROM scrape_runs WHERE id=%s", (run_id,)).fetchone()
+    assert row[:4] == ("ok", 3, 5, 2) and row[4] is not None
+
+
+def test_refresh_matviews(db):
+    _persist(db, mk(pid=1))
+    persist.refresh_matviews(db)
+    n = db.execute("SELECT count(*) FROM mv_neighborhood_stats").fetchone()[0]
+    assert n >= 1

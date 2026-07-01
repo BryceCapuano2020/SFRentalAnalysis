@@ -1,0 +1,27 @@
+# Secrets / env
+.env
+.env.*
+!.env.example
+
+# Regenerable / local artifacts
+verification/
+catalog/data/
+*.db
+bundle.json
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+*.egg-info/
+.mypy_cache/
+.ruff_cache/
+
+# Node / frontend (later milestones)
+node_modules/
+dist/
+
+# OS / editor
+.DS_Store
