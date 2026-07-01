@@ -1,0 +1,39 @@
+// Display formatters — shared across tables and charts.
+
+export const fmtUsd = (v: number | null | undefined): string =>
+  v == null ? '—' : `$${Math.round(v).toLocaleString('en-US')}`;
+
+export const fmtUsd2 = (v: number | null | undefined): string =>
+  v == null ? '—' : `$${v.toFixed(2)}`;
+
+export const fmtInt = (v: number | null | undefined): string =>
+  v == null ? '—' : v.toLocaleString('en-US');
+
+export const fmtPct = (v: number | null | undefined, digits = 1): string =>
+  v == null ? '—' : `${(v * 100).toFixed(digits)}%`;
+
+// signed percentage for WoW-style deltas.
+export const fmtDelta = (v: number | null | undefined): string => {
+  if (v == null) return '—';
+  const s = (v * 100).toFixed(1);
+  return `${v > 0 ? '+' : ''}${s}%`;
+};
+
+export const bedsLabel = (b: number | null | undefined): string => {
+  if (b == null) return '—';
+  return b === 0 ? 'Studio' : `${b} BR`;
+};
+
+export function relativeTime(iso: string, now: Date = new Date()): string {
+  const diffMs = now.getTime() - new Date(iso).getTime();
+  const min = Math.round(diffMs / 60000);
+  if (min < 1) return 'just now';
+  if (min < 60) return `${min} min ago`;
+  const hr = Math.round(min / 60);
+  if (hr < 24) return `${hr} hr ago`;
+  const days = Math.round(hr / 24);
+  return `${days}d ago`;
+};
+
+export const fmtDate = (iso: string | null | undefined): string =>
+  iso ? new Date(iso).toISOString().slice(0, 10) : '—';

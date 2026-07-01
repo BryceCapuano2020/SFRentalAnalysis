@@ -1,0 +1,169 @@
+// API contract types — mirror DESIGN.md §8. Response shapes beyond the doc's
+// column sketches are documented assumptions (see api/client.ts header).
+
+export type RunStatus = 'running' | 'ok' | 'blocked' | 'error';
+
+export interface Neighborhood {
+  id: number;
+  name: string;
+}
+
+export interface LastRun {
+  id: number;
+  started_at: string;
+  finished_at: string | null;
+  status: RunStatus;
+  pages_fetched: number;
+  new_count: number;
+  delisted_count: number;
+  rejected_rule: number;
+  rejected_llm: number;
+  parse_errors: number;
+  error: string | null;
+}
+
+export interface TrendPoint {
+  day: string; // ISO date
+  p25: number;
+  median: number;
+  p75: number;
+  n: number;
+}
+
+export interface TrendSeries {
+  beds: number; // 0 = studio
+  points: TrendPoint[];
+}
+
+export interface TrendsResponse {
+  series: TrendSeries[];
+}
+
+export interface NeighborhoodStat {
+  neighborhood_id: number;
+  name: string;
+  median_rent: number | null;
+  median_ppsf: number | null;
+  inventory: number;
+  wow_change: number | null; // fraction, e.g. 0.03 = +3%
+}
+
+export type NeighborhoodStatsResponse = NeighborhoodStat[];
+
+export interface VelocityBucket {
+  label: string; // e.g. "0-7d"
+  count: number;
+}
+
+export interface VelocityResponse {
+  median_dom: number | null;
+  distribution: VelocityBucket[];
+}
+
+export interface HistogramBucket {
+  min: number;
+  max: number;
+  count: number;
+}
+
+export interface DistributionResponse {
+  buckets: HistogramBucket[];
+}
+
+export interface InventoryCount {
+  beds: number;
+  count: number;
+}
+
+export interface InventoryResponse {
+  counts: InventoryCount[];
+}
+
+export interface PriceCutPoint {
+  day: string;
+  reposts: number;
+  price_cuts: number;
+}
+
+export interface PriceCutsResponse {
+  events: PriceCutPoint[];
+  avg_cut_pct: number | null;
+}
+
+export interface ScamRatePoint {
+  day: string;
+  rejected_rule: number;
+  rejected_llm: number;
+  accepted: number;
+  scam_rate: number; // rejected / (rejected + accepted)
+}
+
+export interface ScamRateResponse {
+  points: ScamRatePoint[];
+  overall_rate: number;
+}
+
+export interface Listing {
+  cl_post_id: number;
+  title: string;
+  price: number | null;
+  beds: number | null;
+  baths: number | null;
+  sqft: number | null;
+  neighborhood: string | null;
+  posted_at: string | null;
+  first_seen: string;
+  days_on_market: number | null;
+  url: string;
+}
+
+export interface Paginated<T> {
+  data: T[];
+  page: number;
+  total: number;
+}
+
+// Query param shapes
+export type Window = '30d' | '90d' | '180d' | '365d';
+
+export interface StatsFilter {
+  hood?: number; // neighborhood id; omit = all
+  beds?: number; // omit = all
+  window?: Window;
+}
+
+export type ListingSort =
+  | 'price'
+  | '-price'
+  | 'beds'
+  | '-beds'
+  | 'sqft'
+  | '-sqft'
+  | 'posted'
+  | '-posted'
+  | 'dom'
+  | '-dom';
+
+export interface ListingsFilter {
+  hood?: number;
+  beds?: number;
+  min_price?: number;
+  max_price?: number;
+  min_sqft?: number;
+  active?: boolean;
+  sort?: ListingSort;
+  page?: number;
+}
+
+export interface ApiClient {
+  trends(f: StatsFilter): Promise<TrendsResponse>;
+  neighborhoodStats(): Promise<NeighborhoodStatsResponse>;
+  velocity(f: StatsFilter): Promise<VelocityResponse>;
+  distribution(f: StatsFilter): Promise<DistributionResponse>;
+  inventory(f: Pick<StatsFilter, 'hood'>): Promise<InventoryResponse>;
+  priceCuts(f: Pick<StatsFilter, 'window'>): Promise<PriceCutsResponse>;
+  scamRate(f: Pick<StatsFilter, 'window'>): Promise<ScamRateResponse>;
+  listings(f: ListingsFilter): Promise<Paginated<Listing>>;
+  lastRun(): Promise<LastRun>;
+  neighborhoods(): Promise<Neighborhood[]>;
+}

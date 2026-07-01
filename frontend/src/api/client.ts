@@ -1,0 +1,45 @@
+// HTTP-backed ApiClient over the DESIGN.md §8 REST surface (base /api).
+//
+// Contract assumptions beyond the doc's column sketches:
+//   - /stats/trends       → { series: [{ beds, points: [{day,p25,median,p75,n}] }] }
+//   - /stats/velocity     → { median_dom, distribution: [{label,count}] }
+//   - /stats/distribution → { buckets: [{min,max,count}] }
+//   - /stats/inventory    → { counts: [{beds,count}] }
+//   - /stats/price-cuts   → { events: [{day,reposts,price_cuts}], avg_cut_pct }
+//   - /stats/scam-rate    → { points: [{day,rejected_rule,rejected_llm,accepted,scam_rate}], overall_rate }
+//   - /listings           → { data, page, total } envelope; each row flattens
+//                           neighborhood name + days_on_market.
+// A later integration agent adjusts these mappings if the API diverges.
+
+import { get } from './http';
+import type {
+  ApiClient,
+  DistributionResponse,
+  InventoryResponse,
+  LastRun,
+  Listing,
+  ListingsFilter,
+  Neighborhood,
+  NeighborhoodStatsResponse,
+  Paginated,
+  PriceCutsResponse,
+  ScamRateResponse,
+  StatsFilter,
+  TrendsResponse,
+  VelocityResponse,
+} from './types';
+
+export const httpClient: ApiClient = {
+  trends: (f: StatsFilter) => get<TrendsResponse>('/stats/trends', f),
+  neighborhoodStats: () =>
+    get<NeighborhoodStatsResponse>('/stats/neighborhoods'),
+  velocity: (f: StatsFilter) => get<VelocityResponse>('/stats/velocity', f),
+  distribution: (f: StatsFilter) =>
+    get<DistributionResponse>('/stats/distribution', f),
+  inventory: (f) => get<InventoryResponse>('/stats/inventory', f),
+  priceCuts: (f) => get<PriceCutsResponse>('/stats/price-cuts', f),
+  scamRate: (f) => get<ScamRateResponse>('/stats/scam-rate', f),
+  listings: (f: ListingsFilter) => get<Paginated<Listing>>('/listings', f),
+  lastRun: () => get<LastRun>('/meta/last-run'),
+  neighborhoods: () => get<Neighborhood[]>('/meta/neighborhoods'),
+};

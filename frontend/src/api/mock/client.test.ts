@@ -1,0 +1,47 @@
+import { describe, expect, it } from 'vitest';
+import { mockClient } from './client';
+
+describe('mockClient.listings', () => {
+  it('paginates with a 25-row page and stable total', async () => {
+    const p1 = await mockClient.listings({ page: 1 });
+    expect(p1.data.length).toBe(25);
+    expect(p1.total).toBeGreaterThan(25);
+    expect(p1.page).toBe(1);
+  });
+
+  it('filters by price range', async () => {
+    const res = await mockClient.listings({ min_price: 4000, max_price: 5000 });
+    expect(res.data.every((l) => (l.price ?? 0) >= 4000 && (l.price ?? 0) <= 5000)).toBe(true);
+  });
+
+  it('sorts by price ascending', async () => {
+    const res = await mockClient.listings({ sort: 'price', page: 1 });
+    const prices = res.data.map((l) => l.price ?? 0);
+    expect([...prices].sort((a, b) => a - b)).toEqual(prices);
+  });
+});
+
+describe('mockClient.trends', () => {
+  it('returns one series per bed when beds unfiltered', async () => {
+    const res = await mockClient.trends({ window: '30d' });
+    expect(res.series.length).toBeGreaterThan(1);
+    for (const s of res.series) {
+      expect(s.points.length).toBeGreaterThan(0);
+      for (const p of s.points) expect(p.p75).toBeGreaterThanOrEqual(p.p25);
+    }
+  });
+
+  it('returns a single series when beds specified', async () => {
+    const res = await mockClient.trends({ beds: 1, window: '90d' });
+    expect(res.series.length).toBe(1);
+    expect(res.series[0].beds).toBe(1);
+  });
+});
+
+describe('mockClient.scamRate', () => {
+  it('computes a plausible overall rate', async () => {
+    const res = await mockClient.scamRate({ window: '90d' });
+    expect(res.overall_rate).toBeGreaterThan(0);
+    expect(res.overall_rate).toBeLessThan(0.3);
+  });
+});

@@ -1,0 +1,206 @@
+// Listings browser: filterable/sortable paginated table, rows link to the
+// Craigslist post (DESIGN.md §9). Sort + pagination handled server-side.
+
+import { useMemo, useState } from 'react';
+import { useListings, useNeighborhoods } from '../api/queries';
+import { AsyncState } from '../components/ui';
+import { BED_OPTIONS } from '../state/filters';
+import type { ListingSort, ListingsFilter } from '../api/types';
+import {
+  bedsLabel,
+  fmtDate,
+  fmtInt,
+  fmtUsd,
+} from '../utils/format';
+
+type SortKey = 'price' | 'beds' | 'sqft' | 'posted' | 'dom';
+const HEADERS: { label: string; key?: SortKey; num?: boolean }[] = [
+  { label: 'Title' },
+  { label: 'Price', key: 'price', num: true },
+  { label: 'Beds', key: 'beds', num: true },
+  { label: 'Baths', num: true },
+  { label: 'Sqft', key: 'sqft', num: true },
+  { label: 'Neighborhood' },
+  { label: 'Posted', key: 'posted' },
+  { label: 'DOM', key: 'dom', num: true },
+];
+
+const PAGE_SIZE = 25;
+
+export function Listings() {
+  const { data: hoods } = useNeighborhoods();
+  const [hood, setHood] = useState<number | undefined>();
+  const [beds, setBeds] = useState<number | undefined>();
+  const [minPrice, setMinPrice] = useState<string>('');
+  const [maxPrice, setMaxPrice] = useState<string>('');
+  const [sortKey, setSortKey] = useState<SortKey>('posted');
+  const [sortDesc, setSortDesc] = useState(true);
+  const [page, setPage] = useState(1);
+
+  const filter: ListingsFilter = useMemo(
+    () => ({
+      hood,
+      beds,
+      min_price: minPrice ? Number(minPrice) : undefined,
+      max_price: maxPrice ? Number(maxPrice) : undefined,
+      sort: `${sortDesc ? '-' : ''}${sortKey}` as ListingSort,
+      page,
+    }),
+    [hood, beds, minPrice, maxPrice, sortKey, sortDesc, page],
+  );
+
+  const { data, isLoading, isError } = useListings(filter);
+
+  const onSort = (k?: SortKey) => {
+    if (!k) return;
+    if (k === sortKey) setSortDesc((d) => !d);
+    else {
+      setSortKey(k);
+      setSortDesc(true);
+    }
+    setPage(1);
+  };
+
+  const totalPages = data ? Math.max(1, Math.ceil(data.total / PAGE_SIZE)) : 1;
+  const resetPage = () => setPage(1);
+
+  return (
+    <div>
+      <h1 className="page-title">Listings</h1>
+      <p className="page-desc">
+        Clean listings only — scams are gated at ingest. Rows link to the
+        original Craigslist post.
+      </p>
+
+      <div className="filterbar">
+        <div className="field">
+          <label htmlFor="l-hood">Neighborhood</label>
+          <select
+            id="l-hood"
+            value={hood ?? ''}
+            onChange={(e) => {
+              setHood(e.target.value ? Number(e.target.value) : undefined);
+              resetPage();
+            }}
+          >
+            <option value="">All</option>
+            {hoods?.map((h) => (
+              <option key={h.id} value={h.id}>
+                {h.name}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="l-beds">Bedrooms</label>
+          <select
+            id="l-beds"
+            value={beds ?? ''}
+            onChange={(e) => {
+              setBeds(e.target.value ? Number(e.target.value) : undefined);
+              resetPage();
+            }}
+          >
+            <option value="">All</option>
+            {BED_OPTIONS.map((b) => (
+              <option key={b} value={b}>
+                {bedsLabel(b)}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="l-min">Min price</label>
+          <input
+            id="l-min"
+            type="number"
+            placeholder="0"
+            value={minPrice}
+            onChange={(e) => {
+              setMinPrice(e.target.value);
+              resetPage();
+            }}
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="l-max">Max price</label>
+          <input
+            id="l-max"
+            type="number"
+            placeholder="Any"
+            value={maxPrice}
+            onChange={(e) => {
+              setMaxPrice(e.target.value);
+              resetPage();
+            }}
+          />
+        </div>
+      </div>
+
+      <AsyncState
+        isLoading={isLoading}
+        isError={isError}
+        isEmpty={data?.data.length === 0}
+      >
+        {data && (
+          <>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    {HEADERS.map((h) => (
+                      <th
+                        key={h.label}
+                        className={`${h.key ? 'sortable' : ''} ${h.num ? 'num' : ''}`}
+                        onClick={() => onSort(h.key)}
+                      >
+                        {h.label}
+                        {h.key === sortKey && (
+                          <span className="arrow">{sortDesc ? '▼' : '▲'}</span>
+                        )}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.data.map((l) => (
+                    <tr key={l.cl_post_id}>
+                      <td>
+                        <a href={l.url} target="_blank" rel="noreferrer">
+                          {l.title}
+                        </a>
+                      </td>
+                      <td className="num">{fmtUsd(l.price)}</td>
+                      <td className="num">{bedsLabel(l.beds)}</td>
+                      <td className="num">{l.baths ?? '—'}</td>
+                      <td className="num">{fmtInt(l.sqft)}</td>
+                      <td>{l.neighborhood ?? '—'}</td>
+                      <td>{fmtDate(l.posted_at)}</td>
+                      <td className="num">
+                        {l.days_on_market == null ? '—' : `${l.days_on_market}d`}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="pagination">
+              <button disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
+                Previous
+              </button>
+              <span>
+                Page {page} of {totalPages} · {fmtInt(data.total)} listings
+              </span>
+              <button
+                disabled={page >= totalPages}
+                onClick={() => setPage((p) => p + 1)}
+              >
+                Next
+              </button>
+            </div>
+          </>
+        )}
+      </AsyncState>
+    </div>
+  );
+}

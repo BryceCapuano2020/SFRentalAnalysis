@@ -1,0 +1,304 @@
+// Mock ApiClient — implements the same interface as httpClient with generated
+// data so the whole UI runs standalone (VITE_MOCK=1). Small latency simulated.
+
+import type {
+  ApiClient,
+  DistributionResponse,
+  InventoryResponse,
+  LastRun,
+  Listing,
+  ListingsFilter,
+  Neighborhood,
+  NeighborhoodStat,
+  NeighborhoodStatsResponse,
+  Paginated,
+  PriceCutsResponse,
+  ScamRateResponse,
+  StatsFilter,
+  TrendPoint,
+  TrendsResponse,
+  VelocityResponse,
+} from '../types';
+import {
+  BEDS,
+  BED_MULT,
+  NEIGHBORHOODS,
+  isoDay,
+  medianRent,
+  rng,
+  windowDays,
+} from './data';
+
+const delay = <T>(v: T, ms = 120): Promise<T> =>
+  new Promise((r) => setTimeout(() => r(v), ms));
+
+function trendSeries(hoodId: number, beds: number, days: number): TrendPoint[] {
+  const rand = rng(hoodId * 1000 + beds * 97 + days);
+  const pts: TrendPoint[] = [];
+  // weekly buckets to keep charts readable across long windows.
+  const step = days > 120 ? 7 : days > 45 ? 3 : 1;
+  for (let d = days; d >= 0; d -= step) {
+    const median = medianRent(hoodId, beds, d);
+    const spread = median * (0.14 + rand() * 0.05);
+    pts.push({
+      day: isoDay(d),
+      p25: Math.round(median - spread * (0.9 + rand() * 0.3)),
+      median,
+      p75: Math.round(median + spread * (0.9 + rand() * 0.3)),
+      n: Math.round(6 + rand() * 30),
+    });
+  }
+  return pts;
+}
+
+export const mockClient: ApiClient = {
+  async trends(f: StatsFilter): Promise<TrendsResponse> {
+    const days = windowDays(f.window);
+    const hoodIds = f.hood ? [f.hood] : NEIGHBORHOODS.map((n) => n.id);
+    const bedList = f.beds !== undefined ? [f.beds] : BEDS;
+    // aggregate across hoods when "all" selected → one series per bed.
+    const series = bedList.map((beds) => {
+      const base = trendSeries(hoodIds[0], beds, days);
+      if (hoodIds.length === 1) return { beds, points: base };
+      const points = base.map((p, i) => {
+        let p25 = 0;
+        let median = 0;
+        let p75 = 0;
+        let n = 0;
+        for (const h of hoodIds) {
+          const s = trendSeries(h, beds, days)[i];
+          p25 += s.p25;
+          median += s.median;
+          p75 += s.p75;
+          n += s.n;
+        }
+        const k = hoodIds.length;
+        return {
+          day: p.day,
+          p25: Math.round(p25 / k),
+          median: Math.round(median / k),
+          p75: Math.round(p75 / k),
+          n,
+        };
+      });
+      return { beds, points };
+    });
+    return delay({ series });
+  },
+
+  async neighborhoodStats(): Promise<NeighborhoodStatsResponse> {
+    const stats: NeighborhoodStat[] = NEIGHBORHOODS.map((n) => {
+      const rand = rng(n.id * 31);
+      const median = medianRent(n.id, 1, 0);
+      const ppsf = +(median / (720 + rand() * 260)).toFixed(2);
+      return {
+        neighborhood_id: n.id,
+        name: n.name,
+        median_rent: median,
+        median_ppsf: ppsf,
+        inventory: Math.round(8 + rand() * 60),
+        wow_change: +((rand() - 0.5) * 0.08).toFixed(4),
+      };
+    });
+    return delay(stats);
+  },
+
+  async velocity(f: StatsFilter): Promise<VelocityResponse> {
+    const rand = rng((f.hood ?? 0) * 7 + (f.beds ?? 9) * 13 + 5);
+    const labels = ['0-7d', '8-14d', '15-30d', '31-60d', '61-90d', '90d+'];
+    const weights = [0.28, 0.24, 0.22, 0.14, 0.08, 0.04];
+    const total = 220 + Math.round(rand() * 140);
+    const distribution = labels.map((label, i) => ({
+      label,
+      count: Math.round(total * weights[i] * (0.85 + rand() * 0.3)),
+    }));
+    return delay({ median_dom: 16 + Math.round(rand() * 10), distribution });
+  },
+
+  async distribution(f: StatsFilter): Promise<DistributionResponse> {
+    const rand = rng((f.hood ?? 0) * 11 + (f.beds ?? 1) * 17 + 3);
+    const center = medianRent(f.hood ?? 1, f.beds ?? 1, 0);
+    const width = center * 0.18;
+    const nBuckets = 12;
+    const lo = Math.max(500, center - width * 4);
+    const buckets = [];
+    for (let i = 0; i < nBuckets; i++) {
+      const min = Math.round(lo + i * width);
+      const max = Math.round(lo + (i + 1) * width);
+      // bell-ish around center.
+      const dist = Math.abs(i - nBuckets / 2) / (nBuckets / 2);
+      const count = Math.round((1 - dist) * (60 + rand() * 40));
+      buckets.push({ min, max, count: Math.max(0, count) });
+    }
+    return delay({ buckets });
+  },
+
+  async inventory(f: Pick<StatsFilter, 'hood'>): Promise<InventoryResponse> {
+    const rand = rng((f.hood ?? 0) * 19 + 2);
+    const counts = Object.keys(BED_MULT).map((b) => {
+      const beds = Number(b);
+      const scale = f.hood ? 1 : NEIGHBORHOODS.length;
+      const per = [40, 55, 45, 22, 8][beds] ?? 10;
+      return {
+        beds,
+        count: Math.round((per * scale * (0.7 + rand() * 0.6)) / 8),
+      };
+    });
+    return delay({ counts });
+  },
+
+  async priceCuts(f: Pick<StatsFilter, 'window'>): Promise<PriceCutsResponse> {
+    const days = windowDays(f.window);
+    const rand = rng(days + 41);
+    const step = days > 120 ? 7 : 3;
+    const events = [];
+    for (let d = days; d >= 0; d -= step) {
+      events.push({
+        day: isoDay(d),
+        reposts: Math.round(2 + rand() * 8),
+        price_cuts: Math.round(1 + rand() * 6),
+      });
+    }
+    return delay({ events, avg_cut_pct: +(4 + rand() * 3).toFixed(1) });
+  },
+
+  async scamRate(f: Pick<StatsFilter, 'window'>): Promise<ScamRateResponse> {
+    const days = windowDays(f.window);
+    const rand = rng(days + 71);
+    const step = days > 120 ? 7 : 3;
+    const points = [];
+    let sumRate = 0;
+    let k = 0;
+    for (let d = days; d >= 0; d -= step) {
+      const accepted = Math.round(80 + rand() * 120);
+      const rejected_rule = Math.round(4 + rand() * 14);
+      const rejected_llm = Math.round(2 + rand() * 8);
+      const rejected = rejected_rule + rejected_llm;
+      const scam_rate = +(rejected / (rejected + accepted)).toFixed(4);
+      sumRate += scam_rate;
+      k++;
+      points.push({
+        day: isoDay(d),
+        rejected_rule,
+        rejected_llm,
+        accepted,
+        scam_rate,
+      });
+    }
+    return delay({ points, overall_rate: +(sumRate / k).toFixed(4) });
+  },
+
+  async listings(f: ListingsFilter): Promise<Paginated<Listing>> {
+    const all = buildListings();
+    let rows = all.filter((l) => {
+      if (f.hood && hoodId(l.neighborhood) !== f.hood) return false;
+      if (f.beds !== undefined && l.beds !== f.beds) return false;
+      if (f.min_price && (l.price ?? 0) < f.min_price) return false;
+      if (f.max_price && (l.price ?? Infinity) > f.max_price) return false;
+      if (f.min_sqft && (l.sqft ?? 0) < f.min_sqft) return false;
+      if (f.active && l.days_on_market !== null && l.days_on_market > 90)
+        return false;
+      return true;
+    });
+    rows = sortListings(rows, f.sort);
+    const page = f.page ?? 1;
+    const pageSize = 25;
+    const start = (page - 1) * pageSize;
+    return delay({
+      data: rows.slice(start, start + pageSize),
+      page,
+      total: rows.length,
+    });
+  },
+
+  async lastRun(): Promise<LastRun> {
+    const now = new Date('2026-07-01T14:30:00Z');
+    const started = new Date(now.getTime() - 7 * 60 * 1000);
+    return delay({
+      id: 4821,
+      started_at: started.toISOString(),
+      finished_at: new Date(now.getTime() - 4 * 60 * 1000).toISOString(),
+      status: 'ok',
+      pages_fetched: 6,
+      new_count: 142,
+      delisted_count: 61,
+      rejected_rule: 11,
+      rejected_llm: 5,
+      parse_errors: 2,
+      error: null,
+    });
+  },
+
+  async neighborhoods(): Promise<Neighborhood[]> {
+    return delay(NEIGHBORHOODS);
+  },
+};
+
+function hoodId(name: string | null): number | null {
+  const n = NEIGHBORHOODS.find((h) => h.name === name);
+  return n ? n.id : null;
+}
+
+function sortListings(rows: Listing[], sort?: string): Listing[] {
+  if (!sort) return rows;
+  const desc = sort.startsWith('-');
+  const key = desc ? sort.slice(1) : sort;
+  const val = (l: Listing): number => {
+    switch (key) {
+      case 'price':
+        return l.price ?? 0;
+      case 'beds':
+        return l.beds ?? 0;
+      case 'sqft':
+        return l.sqft ?? 0;
+      case 'dom':
+        return l.days_on_market ?? 0;
+      case 'posted':
+        return l.posted_at ? Date.parse(l.posted_at) : 0;
+      default:
+        return 0;
+    }
+  };
+  return [...rows].sort((a, b) => (desc ? val(b) - val(a) : val(a) - val(b)));
+}
+
+let cache: Listing[] | null = null;
+function buildListings(): Listing[] {
+  if (cache) return cache;
+  const rand = rng(9001);
+  const titles = [
+    'Sunny remodeled flat with hardwood floors',
+    'Bright top-floor unit near transit',
+    'Spacious apartment, in-unit laundry',
+    'Charming Victorian with bay windows',
+    'Modern condo, parking included',
+    'Cozy studio steps from the park',
+    'Renovated kitchen, pet friendly',
+    'Light-filled corner unit, great views',
+  ];
+  const rows: Listing[] = [];
+  for (let i = 0; i < 380; i++) {
+    const hood = NEIGHBORHOODS[Math.floor(rand() * NEIGHBORHOODS.length)];
+    const beds = BEDS[Math.floor(rand() * BEDS.length)];
+    const median = medianRent(hood.id, beds, 0);
+    const price = Math.round(median * (0.85 + rand() * 0.35));
+    const sqft = Math.round((350 + beds * 220) * (0.85 + rand() * 0.4));
+    const dom = Math.round(rand() * 120);
+    const postedDaysAgo = dom + Math.round(rand() * 5);
+    rows.push({
+      cl_post_id: 7700000000 + i,
+      title: titles[Math.floor(rand() * titles.length)],
+      price,
+      beds,
+      baths: beds === 0 ? 1 : Math.max(1, Math.round(beds * 0.7)),
+      sqft,
+      neighborhood: hood.name,
+      posted_at: isoDay(postedDaysAgo) + 'T12:00:00Z',
+      first_seen: isoDay(postedDaysAgo) + 'T12:30:00Z',
+      days_on_market: dom,
+      url: `https://sfbay.craigslist.org/sfc/apa/d/listing/${7700000000 + i}.html`,
+    });
+  }
+  cache = rows;
+  return rows;
+}

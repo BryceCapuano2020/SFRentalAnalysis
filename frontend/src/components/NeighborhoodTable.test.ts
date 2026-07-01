@@ -1,0 +1,27 @@
+import { describe, expect, it } from 'vitest';
+import { sortStats } from './NeighborhoodTable';
+import type { NeighborhoodStat } from '../api/types';
+
+const rows: NeighborhoodStat[] = [
+  { neighborhood_id: 1, name: 'Bravo', median_rent: 3000, median_ppsf: 5, inventory: 10, wow_change: 0.01 },
+  { neighborhood_id: 2, name: 'Alpha', median_rent: 4000, median_ppsf: 6, inventory: 5, wow_change: -0.02 },
+  { neighborhood_id: 3, name: 'Charlie', median_rent: null, median_ppsf: 4, inventory: 20, wow_change: null },
+];
+
+describe('sortStats', () => {
+  it('sorts numeric desc with nulls last', () => {
+    const out = sortStats(rows, 'median_rent', 'desc');
+    expect(out.map((r) => r.neighborhood_id)).toEqual([2, 1, 3]);
+  });
+
+  it('sorts strings ascending', () => {
+    const out = sortStats(rows, 'name', 'asc');
+    expect(out.map((r) => r.name)).toEqual(['Alpha', 'Bravo', 'Charlie']);
+  });
+
+  it('does not mutate input', () => {
+    const before = rows.map((r) => r.neighborhood_id);
+    sortStats(rows, 'inventory', 'desc');
+    expect(rows.map((r) => r.neighborhood_id)).toEqual(before);
+  });
+});
