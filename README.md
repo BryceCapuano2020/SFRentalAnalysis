@@ -101,8 +101,8 @@ and launchd retries on the next 2h tick.
 make test                     # 50 backend + 22 frontend + build; fails on any error
 ```
 
-`make test` runs the db-backed backend tests, which **truncate** the mutable
-tables — re-run `make seed-demo` afterwards to restore demo data.
+The db-backed backend tests run against a dedicated `sfrentals_test` database
+(auto-created on the compose `db` server) and never touch app data.
 
 End-to-end UI verification (Playwright screenshots + console-error gate) against a
 running server:
