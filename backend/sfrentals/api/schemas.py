@@ -100,6 +100,7 @@ class Listing(BaseModel):
     first_seen: datetime
     days_on_market: int | None
     url: str
+    concessions: list[str]
 
 
 class ListingsResponse(BaseModel):
@@ -131,6 +132,21 @@ class LastRun(BaseModel):
     rejected_llm: int
     parse_errors: int
     error: str | None
+
+
+class ConcessionNeighborhood(BaseModel):
+    neighborhood_id: int
+    name: str
+    total: int
+    with_concession: int
+    rate: float
+
+
+class ConcessionStatsResponse(BaseModel):
+    overall_rate: float
+    total: int
+    with_concession: int
+    neighborhoods: list[ConcessionNeighborhood]
 
 
 class Neighborhood(BaseModel):

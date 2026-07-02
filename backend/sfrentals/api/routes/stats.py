@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends
 from .. import queries as q
 from ..deps import get_conn
 from ..schemas import (
+    ConcessionStatsResponse,
     DistributionResponse,
     InventoryResponse,
     NeighborhoodStat,
@@ -62,3 +63,8 @@ def scam_rate(window: Window | None = None,
 def price_cuts(window: Window | None = None,
                conn: psycopg.Connection = Depends(get_conn)):
     return q.price_cuts(conn, q.since_of(window))
+
+
+@router.get("/concessions", response_model=ConcessionStatsResponse)
+def concessions(conn: psycopg.Connection = Depends(get_conn)):
+    return q.concession_stats(conn)

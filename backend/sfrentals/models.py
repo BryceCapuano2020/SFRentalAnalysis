@@ -33,6 +33,7 @@ class ParsedListing:
     image_count: int = 0
     attrs: dict = field(default_factory=dict)
     posted_at: datetime | None = None
+    concessions: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)

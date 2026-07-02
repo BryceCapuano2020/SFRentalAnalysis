@@ -8,6 +8,7 @@ import { BED_OPTIONS } from '../state/filters';
 import type { ListingSort, ListingsFilter } from '../api/types';
 import {
   bedsLabel,
+  concessionLabel,
   fmtDate,
   fmtInt,
   fmtUsd,
@@ -33,6 +34,7 @@ export function Listings() {
   const [beds, setBeds] = useState<number | undefined>();
   const [minPrice, setMinPrice] = useState<string>('');
   const [maxPrice, setMaxPrice] = useState<string>('');
+  const [hasConcession, setHasConcession] = useState(false);
   const [sortKey, setSortKey] = useState<SortKey>('posted');
   const [sortDesc, setSortDesc] = useState(true);
   const [page, setPage] = useState(1);
@@ -43,10 +45,11 @@ export function Listings() {
       beds,
       min_price: minPrice ? Number(minPrice) : undefined,
       max_price: maxPrice ? Number(maxPrice) : undefined,
+      has_concession: hasConcession || undefined,
       sort: `${sortDesc ? '-' : ''}${sortKey}` as ListingSort,
       page,
     }),
-    [hood, beds, minPrice, maxPrice, sortKey, sortDesc, page],
+    [hood, beds, minPrice, maxPrice, hasConcession, sortKey, sortDesc, page],
   );
 
   const { data, isLoading, isError } = useListings(filter);
@@ -135,6 +138,18 @@ export function Listings() {
             }}
           />
         </div>
+        <div className="field check">
+          <input
+            id="l-concession"
+            type="checkbox"
+            checked={hasConcession}
+            onChange={(e) => {
+              setHasConcession(e.target.checked);
+              resetPage();
+            }}
+          />
+          <label htmlFor="l-concession">Concessions</label>
+        </div>
       </div>
 
       <AsyncState
@@ -174,6 +189,11 @@ export function Listings() {
                         >
                           {l.title}
                         </a>
+                        {l.concessions.map((c) => (
+                          <span key={c} className="badge-concession">
+                            {concessionLabel(c)}
+                          </span>
+                        ))}
                       </td>
                       <td className="num">{fmtUsd(l.price)}</td>
                       <td className="num">{bedsLabel(l.beds)}</td>

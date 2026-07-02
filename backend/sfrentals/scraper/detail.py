@@ -9,6 +9,7 @@ from datetime import datetime
 import structlog
 from selectolax.parser import HTMLParser
 
+from .. import concessions
 from ..models import IndexItem, ParsedListing
 
 log = structlog.get_logger(__name__)
@@ -149,4 +150,5 @@ def parse(html: str, item: IndexItem) -> ParsedListing:
         image_count=_image_count(html),
         attrs=_parse_attrs(tree),
         posted_at=_parse_posted_at(tree),
+        concessions=concessions.detect(title, body),
     )

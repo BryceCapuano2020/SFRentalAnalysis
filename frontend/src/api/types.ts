@@ -117,6 +117,7 @@ export interface Listing {
   first_seen: string;
   days_on_market: number | null;
   url: string;
+  concessions: string[]; // canonical labels, e.g. ['month_free','no_deposit']
 }
 
 export interface Paginated<T> {
@@ -181,6 +182,7 @@ export interface ListingsFilter {
   max_price?: number;
   min_sqft?: number;
   active?: boolean;
+  has_concession?: boolean;
   sort?: ListingSort;
   page?: number;
 }

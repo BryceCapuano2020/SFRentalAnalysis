@@ -37,3 +37,15 @@ export function relativeTime(iso: string, now: Date = new Date()): string {
 
 export const fmtDate = (iso: string | null | undefined): string =>
   iso ? new Date(iso).toISOString().slice(0, 10) : '—';
+
+// Canonical concession label → short uppercase badge text (backend/concessions.py).
+const CONCESSION_LABELS: Record<string, string> = {
+  month_free: '1 MO FREE',
+  no_deposit: 'NO DEPOSIT',
+  reduced_deposit: 'LOW DEPOSIT',
+  move_in_special: 'MOVE-IN SPECIAL',
+  dollars_off: '$ OFF',
+};
+
+export const concessionLabel = (c: string): string =>
+  CONCESSION_LABELS[c] ?? c.replace(/_/g, ' ').toUpperCase();

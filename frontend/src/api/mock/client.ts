@@ -201,6 +201,7 @@ export const mockClient: ApiClient = {
       if (f.min_sqft && (l.sqft ?? 0) < f.min_sqft) return false;
       if (f.active && l.days_on_market !== null && l.days_on_market > 90)
         return false;
+      if (f.has_concession && l.concessions.length === 0) return false;
       return true;
     });
     rows = sortListings(rows, f.sort);
@@ -341,6 +342,7 @@ function buildListings(): Listing[] {
     'Renovated kitchen, pet friendly',
     'Light-filled corner unit, great views',
   ];
+  const CONCESSIONS = ['month_free', 'no_deposit', 'reduced_deposit', 'dollars_off'];
   const rows: Listing[] = [];
   for (let i = 0; i < 380; i++) {
     const hood = NEIGHBORHOODS[Math.floor(rand() * NEIGHBORHOODS.length)];
@@ -350,6 +352,9 @@ function buildListings(): Listing[] {
     const sqft = Math.round((350 + beds * 220) * (0.85 + rand() * 0.4));
     const dom = Math.round(rand() * 120);
     const postedDaysAgo = dom + Math.round(rand() * 5);
+    // ~20% carry a concession — a realistic soft-market share.
+    const concessions =
+      rand() < 0.2 ? [CONCESSIONS[Math.floor(rand() * CONCESSIONS.length)]] : [];
     rows.push({
       cl_post_id: 7700000000 + i,
       title: titles[Math.floor(rand() * titles.length)],
@@ -362,6 +367,7 @@ function buildListings(): Listing[] {
       first_seen: isoDay(postedDaysAgo) + 'T12:30:00Z',
       days_on_market: dom,
       url: `https://sfbay.craigslist.org/sfc/apa/d/listing/${7700000000 + i}.html`,
+      concessions,
     });
   }
   cache = rows;

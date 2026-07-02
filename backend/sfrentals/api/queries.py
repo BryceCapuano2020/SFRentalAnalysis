@@ -271,8 +271,8 @@ def price_cuts(conn: psycopg.Connection, since: datetime | None) -> dict:
 
 def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
              min_price: int | None, max_price: int | None, min_sqft: int | None,
-             active: bool | None, sort: str | None, page: int,
-             page_size: int = 25) -> dict:
+             active: bool | None, has_concession: bool | None, sort: str | None,
+             page: int, page_size: int = 25) -> dict:
     where, params = ["TRUE"], {}
     if hood is not None:
         where.append("l.neighborhood_id = %(hood)s"); params["hood"] = hood
@@ -288,6 +288,8 @@ def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
         where.append("l.delisted_at IS NULL")
     elif active is False:
         where.append("l.delisted_at IS NOT NULL")
+    if has_concession:
+        where.append("cardinality(l.concessions) > 0")
     clause = " AND ".join(where)
 
     total = conn.execute(
@@ -305,7 +307,7 @@ def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
         f"""
         SELECT l.cl_post_id, l.title, l.price, l.beds, l.baths::float, l.sqft,
                n.name AS neighborhood, l.posted_at, l.first_seen,
-               round({_DOM})::int AS days_on_market, l.url
+               round({_DOM})::int AS days_on_market, l.url, l.concessions
         FROM listings l
         LEFT JOIN neighborhoods n ON n.id = l.neighborhood_id
         WHERE {clause}
@@ -317,7 +319,8 @@ def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
     data = [
         {"cl_post_id": r[0], "title": r[1], "price": r[2], "beds": r[3],
          "baths": r[4], "sqft": r[5], "neighborhood": r[6], "posted_at": r[7],
-         "first_seen": r[8], "days_on_market": r[9], "url": r[10]}
+         "first_seen": r[8], "days_on_market": r[9], "url": r[10],
+         "concessions": r[11]}
         for r in rows
     ]
     return {"data": data, "page": page, "total": total}
@@ -348,6 +351,34 @@ def listings_geo(conn: psycopg.Connection, *, beds: int | None,
          "beds": r[4], "title": r[5], "url": r[6]}
         for r in rows
     ]
+
+def concession_stats(conn: psycopg.Connection) -> dict:
+    """Concession rate over active listings: overall + per neighborhood."""
+    tot, wc = conn.execute(
+        "SELECT count(*), count(*) FILTER (WHERE cardinality(concessions) > 0) "
+        "FROM listings WHERE delisted_at IS NULL"
+    ).fetchone()
+    rows = conn.execute(
+        """
+        SELECT n.id, n.name, count(*) AS total,
+               count(*) FILTER (WHERE cardinality(l.concessions) > 0) AS wc
+        FROM listings l
+        JOIN neighborhoods n ON n.id = l.neighborhood_id
+        WHERE l.delisted_at IS NULL
+        GROUP BY n.id, n.name
+        ORDER BY n.name
+        """
+    ).fetchall()
+    return {
+        "overall_rate": round(wc / tot, 4) if tot else 0.0,
+        "total": tot,
+        "with_concession": wc,
+        "neighborhoods": [
+            {"neighborhood_id": nid, "name": name, "total": t,
+             "with_concession": w, "rate": round(w / t, 4) if t else 0.0}
+            for nid, name, t, w in rows
+        ],
+    }
 
 
 # --- meta ------------------------------------------------------------------

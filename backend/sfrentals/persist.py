@@ -90,12 +90,12 @@ def upsert_listing(conn: psycopg.Connection, listing: ParsedListing,
         INSERT INTO listings (
             cl_post_id, subarea, title, body, price, beds, baths, sqft,
             hood_raw, neighborhood_id, lat, lng, image_count, attrs, url,
-            posted_at, signature, repost_group_id, last_seen, miss_count
+            posted_at, signature, repost_group_id, concessions, last_seen, miss_count
         ) VALUES (
             %(cl_post_id)s, %(subarea)s, %(title)s, %(body)s, %(price)s, %(beds)s,
             %(baths)s, %(sqft)s, %(hood_raw)s, %(neighborhood_id)s, %(lat)s, %(lng)s,
             %(image_count)s, %(attrs)s, %(url)s, %(posted_at)s, %(signature)s,
-            %(repost_group_id)s, now(), 0
+            %(repost_group_id)s, %(concessions)s, now(), 0
         )
         ON CONFLICT (cl_post_id) DO UPDATE SET
             title = EXCLUDED.title, body = EXCLUDED.body, price = EXCLUDED.price,
@@ -103,6 +103,7 @@ def upsert_listing(conn: psycopg.Connection, listing: ParsedListing,
             hood_raw = EXCLUDED.hood_raw, neighborhood_id = EXCLUDED.neighborhood_id,
             lat = EXCLUDED.lat, lng = EXCLUDED.lng, image_count = EXCLUDED.image_count,
             attrs = EXCLUDED.attrs, signature = EXCLUDED.signature,
+            concessions = EXCLUDED.concessions,
             repost_group_id = COALESCE(listings.repost_group_id, EXCLUDED.repost_group_id),
             last_seen = now(), miss_count = 0, delisted_at = NULL
         """,
@@ -114,7 +115,7 @@ def upsert_listing(conn: psycopg.Connection, listing: ParsedListing,
             "lat": listing.lat, "lng": listing.lng, "image_count": listing.image_count,
             "attrs": json.dumps(listing.attrs), "url": listing.url,
             "posted_at": listing.posted_at, "signature": signature,
-            "repost_group_id": repost_group_id,
+            "repost_group_id": repost_group_id, "concessions": listing.concessions,
         },
     )
     prior_price = prior[0] if prior else None
