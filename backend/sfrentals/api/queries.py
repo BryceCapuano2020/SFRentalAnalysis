@@ -323,6 +323,33 @@ def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
     return {"data": data, "page": page, "total": total}
 
 
+def listings_geo(conn: psycopg.Connection, *, beds: int | None,
+                 min_price: int | None, max_price: int | None) -> list[dict]:
+    """Compact active + geo-coded listings for the map. Null-geo rows skipped."""
+    where = ["l.delisted_at IS NULL", "l.geom IS NOT NULL"]
+    params: dict = {}
+    if beds is not None:
+        where.append("l.beds = %(beds)s"); params["beds"] = beds
+    if min_price is not None:
+        where.append("l.price >= %(min_price)s"); params["min_price"] = min_price
+    if max_price is not None:
+        where.append("l.price <= %(max_price)s"); params["max_price"] = max_price
+    rows = conn.execute(
+        f"""
+        SELECT l.cl_post_id, l.lat, l.lng, l.price, l.beds, l.title, l.url
+        FROM listings l
+        WHERE {" AND ".join(where)}
+        ORDER BY l.cl_post_id
+        """,
+        params,
+    ).fetchall()
+    return [
+        {"cl_post_id": r[0], "lat": r[1], "lng": r[2], "price": r[3],
+         "beds": r[4], "title": r[5], "url": r[6]}
+        for r in rows
+    ]
+
+
 # --- meta ------------------------------------------------------------------
 
 def last_run(conn: psycopg.Connection) -> dict | None:
@@ -344,3 +371,25 @@ def last_run(conn: psycopg.Connection) -> dict | None:
 def neighborhoods(conn: psycopg.Connection) -> list[dict]:
     rows = conn.execute("SELECT id, name FROM neighborhoods ORDER BY name").fetchall()
     return [{"id": i, "name": n} for i, n in rows]
+
+
+def neighborhoods_geojson(conn: psycopg.Connection) -> dict:
+    """GeoJSON FeatureCollection of neighborhood polygons, each carrying its
+    median rent + active inventory (mv_neighborhood_stats) for the choropleth."""
+    rows = conn.execute(
+        """
+        SELECT n.id, n.name, ST_AsGeoJSON(n.geom)::json AS geometry,
+               round(s.median_rent)::int AS median_rent,
+               COALESCE(s.inventory, 0) AS inventory
+        FROM neighborhoods n
+        LEFT JOIN mv_neighborhood_stats s ON s.neighborhood_id = n.id
+        ORDER BY n.name
+        """
+    ).fetchall()
+    features = [
+        {"type": "Feature", "id": nid, "geometry": geom,
+         "properties": {"id": nid, "name": name,
+                        "median_rent": mr, "inventory": inv}}
+        for nid, name, geom, mr, inv in rows
+    ]
+    return {"type": "FeatureCollection", "features": features}

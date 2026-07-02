@@ -21,3 +21,10 @@ def last_run(conn: psycopg.Connection = Depends(get_conn)):
 @router.get("/neighborhoods", response_model=list[Neighborhood])
 def neighborhoods(conn: psycopg.Connection = Depends(get_conn)):
     return q.neighborhoods(conn)
+
+
+@router.get("/neighborhoods.geojson")
+def neighborhoods_geojson(conn: psycopg.Connection = Depends(get_conn)) -> dict:
+    # Raw GeoJSON FeatureCollection (loose dict, not a pydantic model) — feeds
+    # the map choropleth directly as a MapLibre geojson source.
+    return q.neighborhoods_geojson(conn)

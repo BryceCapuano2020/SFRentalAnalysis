@@ -16,6 +16,7 @@ export function Layout() {
             Dashboard
           </NavLink>
           <NavLink to="/listings">Listings</NavLink>
+          <NavLink to="/map">Map</NavLink>
         </nav>
         <div className="topbar-right">
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>

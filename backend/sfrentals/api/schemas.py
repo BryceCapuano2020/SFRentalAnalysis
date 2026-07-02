@@ -108,6 +108,17 @@ class ListingsResponse(BaseModel):
     total: int
 
 
+class GeoListing(BaseModel):
+    """Compact map marker — active, geo-coded listings only."""
+    cl_post_id: int
+    lat: float
+    lng: float
+    price: int | None
+    beds: int | None
+    title: str
+    url: str
+
+
 class LastRun(BaseModel):
     id: int
     started_at: datetime

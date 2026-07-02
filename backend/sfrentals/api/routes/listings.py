@@ -8,9 +8,19 @@ from fastapi import APIRouter, Depends, Query
 
 from .. import queries as q
 from ..deps import get_conn
-from ..schemas import ListingsResponse
+from ..schemas import GeoListing, ListingsResponse
 
 router = APIRouter()
+
+
+@router.get("/listings/geo", response_model=list[GeoListing])
+def listings_geo(
+    beds: int | None = None,
+    min_price: int | None = None,
+    max_price: int | None = None,
+    conn: psycopg.Connection = Depends(get_conn),
+):
+    return q.listings_geo(conn, beds=beds, min_price=min_price, max_price=max_price)
 
 Sort = Literal[
     "price", "-price", "beds", "-beds", "sqft", "-sqft",

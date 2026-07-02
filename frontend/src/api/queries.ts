@@ -10,6 +10,9 @@ import {
 import { api } from './index';
 import type {
   DistributionResponse,
+  GeoFilter,
+  GeoListing,
+  HoodCollection,
   InventoryResponse,
   LastRun,
   Listing,
@@ -120,5 +123,21 @@ export function useListings(
     queryKey: ['listings', f],
     queryFn: () => api.listings(f),
     staleTime: STALE,
+  });
+}
+
+export function useListingsGeo(f: GeoFilter): UseQueryResult<GeoListing[]> {
+  return useQuery({
+    queryKey: ['listings-geo', f],
+    queryFn: () => api.listingsGeo(f),
+    staleTime: STALE,
+  });
+}
+
+export function useNeighborhoodsGeo(): UseQueryResult<HoodCollection> {
+  return useQuery({
+    queryKey: ['neighborhoods-geo'],
+    queryFn: () => api.neighborhoodsGeo(),
+    staleTime: Infinity, // polygons are static
   });
 }

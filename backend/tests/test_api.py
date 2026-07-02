@@ -28,18 +28,19 @@ def hoods(db) -> list[int]:
 
 
 def ins(db, pid, hood, *, price=3000, beds=1, sqft=650, seen=1.0,
-        delisted=None, posted=None, repost_group=None):
-    """Insert a listing with explicit lifecycle timestamps."""
+        delisted=None, posted=None, repost_group=None, lat=None, lng=None):
+    """Insert a listing with explicit lifecycle timestamps. lat/lng populate the
+    generated point geom (left NULL by default)."""
     db.execute(
         """
         INSERT INTO listings (cl_post_id, subarea, title, url, price, beds,
             baths, sqft, neighborhood_id, first_seen, last_seen, delisted_at,
-            posted_at, repost_group_id)
-        VALUES (%s, 'sfc', %s, %s, %s, %s, 1.0, %s, %s, %s, now(), %s, %s, %s)
+            posted_at, repost_group_id, lat, lng)
+        VALUES (%s, 'sfc', %s, %s, %s, %s, 1.0, %s, %s, %s, now(), %s, %s, %s, %s, %s)
         """,
         (pid, f"Listing {pid}", f"https://cl/{pid}", price, beds, sqft, hood,
          ts(seen), ts(delisted) if delisted is not None else None,
-         ts(posted) if posted is not None else None, repost_group),
+         ts(posted) if posted is not None else None, repost_group, lat, lng),
     )
 
 
@@ -248,6 +249,53 @@ def test_listings_sort_and_filters(db):
 
 def test_listings_rejects_bad_sort(db):
     assert client.get("/api/listings", params={"sort": "bogus"}).status_code == 422
+
+
+# --- listings geo (map markers) -------------------------------------------
+
+def test_listings_geo_active_and_geocoded_only(db):
+    h = hoods(db)[0]
+    ins(db, 1, h, price=3000, beds=1, lat=37.76, lng=-122.44)
+    ins(db, 2, h, price=5000, beds=2, lat=37.77, lng=-122.42)
+    ins(db, 3, h, price=3000, beds=1, seen=5, delisted=1, lat=37.75, lng=-122.43)
+    ins(db, 4, h, price=3000, beds=1)                     # null geo → skipped
+    db.commit()
+    r = client.get("/api/listings/geo").json()
+    assert {row["cl_post_id"] for row in r} == {1, 2}     # active + geocoded
+    row = next(x for x in r if x["cl_post_id"] == 1)
+    assert (row["lat"], row["lng"], row["price"], row["beds"]) == (37.76, -122.44, 3000, 1)
+    assert row["title"] and row["url"]
+
+
+def test_listings_geo_filters(db):
+    h = hoods(db)[0]
+    ins(db, 1, h, price=2000, beds=1, lat=37.76, lng=-122.44)
+    ins(db, 2, h, price=5000, beds=2, lat=37.77, lng=-122.42)
+    db.commit()
+    get = lambda p: {r["cl_post_id"] for r in client.get("/api/listings/geo", params=p).json()}
+    assert get({"beds": 1}) == {1}
+    assert get({"min_price": 3000}) == {2}
+    assert get({"max_price": 3000}) == {1}
+
+
+# --- neighborhoods geojson (choropleth) -----------------------------------
+
+def test_neighborhoods_geojson_feature_collection(db):
+    h = hoods(db)[0]
+    ins(db, 1, h, price=2000, beds=1, sqft=1000, lat=37.76, lng=-122.44)
+    ins(db, 2, h, price=4000, beds=1, sqft=1000, lat=37.77, lng=-122.42)
+    db.commit()
+    refresh_matviews()
+    fc = client.get("/api/meta/neighborhoods.geojson").json()
+    assert fc["type"] == "FeatureCollection" and len(fc["features"]) > 0
+    for f in fc["features"]:
+        assert f["type"] == "Feature"
+        assert f["geometry"]["type"] in ("Polygon", "MultiPolygon")
+        p = f["properties"]
+        assert {"id", "name", "median_rent", "inventory"} <= p.keys()
+    seeded = next(f for f in fc["features"] if f["properties"]["id"] == h)
+    assert seeded["properties"]["median_rent"] == 3000   # median {2000, 4000}
+    assert seeded["properties"]["inventory"] == 2
 
 
 # --- meta -----------------------------------------------------------------

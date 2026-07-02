@@ -4,6 +4,9 @@
 import type {
   ApiClient,
   DistributionResponse,
+  GeoFilter,
+  GeoListing,
+  HoodCollection,
   InventoryResponse,
   LastRun,
   Listing,
@@ -211,6 +214,49 @@ export const mockClient: ApiClient = {
     });
   },
 
+  async listingsGeo(f: GeoFilter): Promise<GeoListing[]> {
+    const rows = buildGeoListings().filter((l) => {
+      if (f.beds !== undefined && l.beds !== f.beds) return false;
+      if (f.min_price && (l.price ?? 0) < f.min_price) return false;
+      if (f.max_price && (l.price ?? Infinity) > f.max_price) return false;
+      return true;
+    });
+    return delay(rows);
+  },
+
+  async neighborhoodsGeo(): Promise<HoodCollection> {
+    // Neighborhoods laid out on a grid over the SF bbox — enough to exercise the
+    // choropleth + hover in mock mode (real polygons come from PostGIS).
+    const cols = 4;
+    const rowsN = Math.ceil(NEIGHBORHOODS.length / cols);
+    const cw = (SF.lngMax - SF.lngMin) / cols;
+    const ch = (SF.latMax - SF.latMin) / rowsN;
+    const features = NEIGHBORHOODS.map((n, i) => {
+      const cx = i % cols;
+      const cy = Math.floor(i / cols);
+      const x0 = SF.lngMin + cx * cw;
+      const y0 = SF.latMin + cy * ch;
+      const x1 = x0 + cw;
+      const y1 = y0 + ch;
+      const rand = rng(n.id * 31);
+      return {
+        type: 'Feature' as const,
+        id: n.id,
+        geometry: {
+          type: 'Polygon' as const,
+          coordinates: [[[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]],
+        },
+        properties: {
+          id: n.id,
+          name: n.name,
+          median_rent: medianRent(n.id, 1, 0),
+          inventory: Math.round(8 + rand() * 60),
+        },
+      };
+    });
+    return delay({ type: 'FeatureCollection', features });
+  },
+
   async lastRun(): Promise<LastRun> {
     const now = new Date('2026-07-01T14:30:00Z');
     const started = new Date(now.getTime() - 7 * 60 * 1000);
@@ -260,6 +306,25 @@ function sortListings(rows: Listing[], sort?: string): Listing[] {
     }
   };
   return [...rows].sort((a, b) => (desc ? val(b) - val(a) : val(a) - val(b)));
+}
+
+// SF bounding box for scattering mock coordinates.
+const SF = { latMin: 37.71, latMax: 37.81, lngMin: -122.51, lngMax: -122.38 };
+
+let geoCache: GeoListing[] | null = null;
+function buildGeoListings(): GeoListing[] {
+  if (geoCache) return geoCache;
+  const rand = rng(4242);
+  geoCache = buildListings().map((l) => ({
+    cl_post_id: l.cl_post_id,
+    lat: +(SF.latMin + rand() * (SF.latMax - SF.latMin)).toFixed(6),
+    lng: +(SF.lngMin + rand() * (SF.lngMax - SF.lngMin)).toFixed(6),
+    price: l.price,
+    beds: l.beds,
+    title: l.title,
+    url: l.url,
+  }));
+  return geoCache;
 }
 
 let cache: Listing[] | null = null;

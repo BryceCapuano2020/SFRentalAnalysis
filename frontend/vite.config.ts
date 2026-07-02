@@ -8,6 +8,7 @@ export default defineConfig({
       output: {
         manualChunks: {
           echarts: ['echarts', 'echarts-for-react'],
+          maplibre: ['maplibre-gl'],
         },
       },
     },

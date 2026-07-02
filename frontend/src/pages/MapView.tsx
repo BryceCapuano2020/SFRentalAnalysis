@@ -1,0 +1,307 @@
+// Interactive map: active listings as pine dots + neighborhood median-rent
+// choropleth. Filters (beds + price) live in the URL, matching the rest of the
+// app. Basemap: CARTO light raster (free, OSM+CARTO attribution).
+
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import maplibregl from 'maplibre-gl';
+import type {
+  GeoJSONSource,
+  MapLayerMouseEvent,
+  StyleSpecification,
+} from 'maplibre-gl';
+import 'maplibre-gl/dist/maplibre-gl.css';
+import type { FeatureCollection } from 'geojson';
+import { useListingsGeo, useNeighborhoodsGeo } from '../api/queries';
+import { BED_OPTIONS } from '../state/filters';
+import { bedsLabel, fmtUsd } from '../utils/format';
+import { listingsToGeoJSON, rentScale } from '../utils/geo';
+import type { GeoFilter } from '../api/types';
+
+const SF_CENTER: [number, number] = [-122.444, 37.759];
+const EMPTY_FC: FeatureCollection = { type: 'FeatureCollection', features: [] };
+
+// CARTO light raster — fits the paper theme; free with OSM+CARTO attribution.
+const BASEMAP: StyleSpecification = {
+  version: 8,
+  sources: {
+    carto: {
+      type: 'raster',
+      tiles: ['https://basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png'],
+      tileSize: 256,
+      attribution:
+        '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors © <a href="https://carto.com/attributions">CARTO</a>',
+    },
+  },
+  layers: [{ id: 'carto', type: 'raster', source: 'carto' }],
+};
+
+const NO_DATA = 'rgba(23,96,74,0.05)';
+const escapeHtml = (s: string) =>
+  s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+
+interface Hover {
+  name: string;
+  median: number | null;
+  x: number;
+  y: number;
+}
+
+export function MapView() {
+  const [params, setParams] = useSearchParams();
+  const bedsRaw = params.get('beds');
+  const minPrice = params.get('min_price') ?? '';
+  const maxPrice = params.get('max_price') ?? '';
+  const filter: GeoFilter = useMemo(
+    () => ({
+      beds: bedsRaw && /^\d+$/.test(bedsRaw) ? Number(bedsRaw) : undefined,
+      min_price: minPrice ? Number(minPrice) : undefined,
+      max_price: maxPrice ? Number(maxPrice) : undefined,
+    }),
+    [bedsRaw, minPrice, maxPrice],
+  );
+  const setParam = (k: string, v: string) =>
+    setParams(
+      (prev) => {
+        const p = new URLSearchParams(prev);
+        if (v) p.set(k, v);
+        else p.delete(k);
+        return p;
+      },
+      { replace: true },
+    );
+
+  const { data: listings, isLoading, isError } = useListingsGeo(filter);
+  const { data: hoods } = useNeighborhoodsGeo();
+  const scale = useMemo(() => rentScale(hoods), [hoods]);
+
+  const [showChoropleth, setShowChoropleth] = useState(true);
+  const [hover, setHover] = useState<Hover | null>(null);
+  const [ready, setReady] = useState(false);
+
+  const mapEl = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<maplibregl.Map | null>(null);
+  const popupRef = useRef<maplibregl.Popup | null>(null);
+
+  // Init the map once; add empty sources/layers + interactions on load.
+  useEffect(() => {
+    if (!mapEl.current) return;
+    const map = new maplibregl.Map({
+      container: mapEl.current,
+      style: BASEMAP,
+      center: SF_CENTER,
+      zoom: 11.4,
+      attributionControl: { compact: true },
+    });
+    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+
+    map.on('load', () => {
+      map.addSource('hoods', { type: 'geojson', data: EMPTY_FC });
+      map.addLayer({
+        id: 'hood-fill',
+        type: 'fill',
+        source: 'hoods',
+        paint: { 'fill-color': NO_DATA, 'fill-opacity': 0.72 },
+      });
+      map.addLayer({
+        id: 'hood-line',
+        type: 'line',
+        source: 'hoods',
+        paint: { 'line-color': '#17604a', 'line-width': 0.6, 'line-opacity': 0.45 },
+      });
+
+      map.addSource('listings', { type: 'geojson', data: EMPTY_FC });
+      map.addLayer({
+        id: 'listing-dots',
+        type: 'circle',
+        source: 'listings',
+        paint: {
+          'circle-radius': [
+            'interpolate', ['linear'], ['coalesce', ['get', 'price'], 3000],
+            1500, 3, 8000, 8,
+          ],
+          'circle-color': '#17604a',
+          'circle-opacity': 0.85,
+          'circle-stroke-color': '#ffffff',
+          'circle-stroke-width': 1,
+        },
+      });
+
+      map.on('click', 'listing-dots', (e: MapLayerMouseEvent) => {
+        const f = e.features?.[0];
+        if (!f || f.geometry.type !== 'Point') return;
+        const p = f.properties as Record<string, unknown>;
+        popupRef.current?.remove();
+        popupRef.current = new maplibregl.Popup({ offset: 12, maxWidth: '260px' })
+          .setLngLat(f.geometry.coordinates as [number, number])
+          .setHTML(popupHTML(p))
+          .addTo(map);
+      });
+      const setCursor = (c: string) => () => (map.getCanvas().style.cursor = c);
+      map.on('mouseenter', 'listing-dots', setCursor('pointer'));
+      map.on('mouseleave', 'listing-dots', setCursor(''));
+
+      map.on('mousemove', 'hood-fill', (e: MapLayerMouseEvent) => {
+        const p = e.features?.[0]?.properties as Record<string, unknown> | undefined;
+        if (!p) return;
+        const median = p.median_rent;
+        setHover({
+          name: String(p.name),
+          median: median == null ? null : Number(median),
+          x: e.point.x,
+          y: e.point.y,
+        });
+      });
+      map.on('mouseleave', 'hood-fill', () => setHover(null));
+
+      setReady(true);
+    });
+
+    mapRef.current = map;
+    // Dev-only handle for UI verification (stripped from production builds).
+    if (import.meta.env.DEV) (window as unknown as { __map?: maplibregl.Map }).__map = map;
+    return () => {
+      map.remove();
+      mapRef.current = null;
+      setReady(false);
+    };
+  }, []);
+
+  // Push listing markers whenever the filtered data changes.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
+    (map.getSource('listings') as GeoJSONSource | undefined)?.setData(
+      listingsToGeoJSON(listings ?? []),
+    );
+  }, [listings, ready]);
+
+  // Push polygons + recompute the rent color ramp (light → dark pine).
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready || !hoods) return;
+    (map.getSource('hoods') as GeoJSONSource | undefined)?.setData(hoods);
+    if (!scale) return;
+    map.setPaintProperty(
+      'hood-fill',
+      'fill-color',
+      scale.max === scale.min
+        ? '#5f9c86'
+        : [
+            'case', ['==', ['get', 'median_rent'], null], NO_DATA,
+            ['interpolate', ['linear'], ['get', 'median_rent'],
+              scale.min, '#cfe3da', scale.max, '#0f4736'],
+          ],
+    );
+  }, [hoods, scale, ready]);
+
+  // Toggle the choropleth layers.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
+    const v = showChoropleth ? 'visible' : 'none';
+    map.setLayoutProperty('hood-fill', 'visibility', v);
+    map.setLayoutProperty('hood-line', 'visibility', v);
+    if (!showChoropleth) setHover(null);
+  }, [showChoropleth, ready]);
+
+  return (
+    <div>
+      <h1 className="page-title">Map</h1>
+      <p className="page-desc">
+        Active listings and neighborhood median rents. Click a dot for details;
+        hover a neighborhood for its median.
+      </p>
+
+      <div className="filterbar">
+        <div className="field">
+          <label htmlFor="m-beds">Bedrooms</label>
+          <select
+            id="m-beds"
+            value={filter.beds ?? ''}
+            onChange={(e) => setParam('beds', e.target.value)}
+          >
+            <option value="">All</option>
+            {BED_OPTIONS.map((b) => (
+              <option key={b} value={b}>
+                {bedsLabel(b)}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="m-min">Min price</label>
+          <input
+            id="m-min"
+            type="number"
+            placeholder="0"
+            value={minPrice}
+            onChange={(e) => setParam('min_price', e.target.value)}
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="m-max">Max price</label>
+          <input
+            id="m-max"
+            type="number"
+            placeholder="Any"
+            value={maxPrice}
+            onChange={(e) => setParam('max_price', e.target.value)}
+          />
+        </div>
+        <button
+          className={`segmented map-toggle${showChoropleth ? ' on' : ''}`}
+          onClick={() => setShowChoropleth((s) => !s)}
+          aria-pressed={showChoropleth}
+        >
+          Choropleth
+        </button>
+      </div>
+
+      <div className="map-panel">
+        <div ref={mapEl} className="map-canvas" />
+
+        {isLoading && <div className="map-overlay">Loading map…</div>}
+        {isError && <div className="map-overlay err">Failed to load listings</div>}
+        {!isLoading && !isError && listings?.length === 0 && (
+          <div className="map-overlay">No listings match these filters</div>
+        )}
+
+        {!isLoading && !isError && (
+          <div className="map-count mono">{listings?.length ?? 0} listings</div>
+        )}
+
+        {showChoropleth && scale && (
+          <div className="map-legend">
+            <div className="ml-title eyebrow">Median rent</div>
+            <div className="ml-bar" />
+            <div className="ml-scale mono">
+              <span>{fmtUsd(scale.min)}</span>
+              <span>{fmtUsd(scale.max)}</span>
+            </div>
+          </div>
+        )}
+
+        {hover && (
+          <div className="map-tip" style={{ left: hover.x + 14, top: hover.y + 14 }}>
+            <div className="mt-name">{hover.name}</div>
+            <div className="mt-median mono">
+              {hover.median == null ? 'No data' : `${fmtUsd(hover.median)}/mo`}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function popupHTML(p: Record<string, unknown>): string {
+  const price = p.price == null ? '—' : fmtUsd(Number(p.price));
+  const beds = bedsLabel(p.beds == null ? null : Number(p.beds));
+  const title = escapeHtml(String(p.title ?? ''));
+  const url = escapeHtml(String(p.url ?? '#'));
+  return `<div class="map-popup">
+    <div class="mp-top"><span class="mp-price mono">${price}</span><span class="mp-beds">${beds}</span></div>
+    <a class="mp-title" href="${url}" target="_blank" rel="noreferrer">${title}</a>
+  </div>`;
+}

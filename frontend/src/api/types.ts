@@ -1,6 +1,8 @@
 // API contract types — mirror DESIGN.md §8. Response shapes beyond the doc's
 // column sketches are documented assumptions (see api/client.ts header).
 
+import type { Feature, FeatureCollection, Geometry } from 'geojson';
+
 export type RunStatus = 'running' | 'ok' | 'blocked' | 'error';
 
 export interface Neighborhood {
@@ -123,6 +125,34 @@ export interface Paginated<T> {
   total: number;
 }
 
+// Compact active + geo-coded listing for the map markers.
+export interface GeoListing {
+  cl_post_id: number;
+  lat: number;
+  lng: number;
+  price: number | null;
+  beds: number | null;
+  title: string;
+  url: string;
+}
+
+export interface GeoFilter {
+  beds?: number;
+  min_price?: number;
+  max_price?: number;
+}
+
+// Neighborhood choropleth: GeoJSON FeatureCollection with rent/inventory props.
+export interface HoodProps {
+  id: number;
+  name: string;
+  median_rent: number | null;
+  inventory: number;
+}
+
+export type HoodFeature = Feature<Geometry, HoodProps>;
+export type HoodCollection = FeatureCollection<Geometry, HoodProps>;
+
 // Query param shapes
 export type Window = '30d' | '90d' | '180d' | '365d';
 
@@ -164,6 +194,8 @@ export interface ApiClient {
   priceCuts(f: Pick<StatsFilter, 'window'>): Promise<PriceCutsResponse>;
   scamRate(f: Pick<StatsFilter, 'window'>): Promise<ScamRateResponse>;
   listings(f: ListingsFilter): Promise<Paginated<Listing>>;
+  listingsGeo(f: GeoFilter): Promise<GeoListing[]>;
+  neighborhoodsGeo(): Promise<HoodCollection>;
   lastRun(): Promise<LastRun | null>;
   neighborhoods(): Promise<Neighborhood[]>;
 }

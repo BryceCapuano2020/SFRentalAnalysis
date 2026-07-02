@@ -15,6 +15,9 @@ import { get } from './http';
 import type {
   ApiClient,
   DistributionResponse,
+  GeoFilter,
+  GeoListing,
+  HoodCollection,
   InventoryResponse,
   LastRun,
   Listing,
@@ -40,6 +43,8 @@ export const httpClient: ApiClient = {
   priceCuts: (f) => get<PriceCutsResponse>('/stats/price-cuts', f),
   scamRate: (f) => get<ScamRateResponse>('/stats/scam-rate', f),
   listings: (f: ListingsFilter) => get<Paginated<Listing>>('/listings', f),
+  listingsGeo: (f: GeoFilter) => get<GeoListing[]>('/listings/geo', f),
+  neighborhoodsGeo: () => get<HoodCollection>('/meta/neighborhoods.geojson'),
   lastRun: () => get<LastRun | null>('/meta/last-run'),
   neighborhoods: () => get<Neighborhood[]>('/meta/neighborhoods'),
 };
