@@ -131,6 +131,8 @@ class Listing(BaseModel):
     vs_market: float | None  # price vs neighborhood x beds comp median; null if thin
     comp_count: int | None   # size of that comp bucket (for the tooltip)
     price_cut: PriceCut | None  # latest decrease; null when last change was a raise
+    repost_count: int        # total listings in this row's repost group (1 = ungrouped)
+    group_first_seen: datetime  # earliest first_seen in the group = true time on market
 
 
 class ListingsResponse(BaseModel):

@@ -64,6 +64,10 @@ export function relativeTime(iso: string, now: Date = new Date()): string {
 export const fmtDate = (iso: string | null | undefined): string =>
   iso ? new Date(iso).toISOString().slice(0, 10) : '—';
 
+// Whole days from an ISO timestamp to now (clamped at 0) — total time on market.
+export const daysSince = (iso: string, now: Date = new Date()): number =>
+  Math.max(0, Math.round((now.getTime() - new Date(iso).getTime()) / 86400000));
+
 // Canonical concession label → short uppercase badge text (backend/concessions.py).
 const CONCESSION_LABELS: Record<string, string> = {
   month_free: '1 MO FREE',

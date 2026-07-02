@@ -149,6 +149,8 @@ export interface Listing {
   vs_market: number | null; // price vs hood×beds comp median; -0.12 = 12% below
   comp_count: number | null; // size of that comp bucket (null when no comps)
   price_cut: PriceCut | null; // latest decrease; null when last change was a raise
+  repost_count: number; // total listings in this row's repost group (1 = ungrouped)
+  group_first_seen: string; // earliest first_seen in the group = true time on market
 }
 
 export interface Paginated<T> {
@@ -222,6 +224,7 @@ export interface ListingsFilter {
   value?: 'good'; // vs_market <= -0.10
   first_seen_hours?: number; // only listings first seen within this window
   min_dom?: number; // active listings on-market >= N days (stale = negotiable)
+  reposted?: boolean; // only rows in a repost group of >= 2 (problem unit / bait)
   sort?: ListingSort;
   page?: number;
 }

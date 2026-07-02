@@ -20,6 +20,12 @@ describe('mockClient.listings', () => {
     expect(res.data.every((l) => (l.days_on_market ?? 0) >= 30)).toBe(true);
   });
 
+  it('filters reposted listings to repost groups of >= 2', async () => {
+    const res = await mockClient.listings({ reposted: true });
+    expect(res.total).toBeGreaterThan(0);
+    expect(res.data.every((l) => l.repost_count >= 2)).toBe(true);
+  });
+
   it('sorts by price ascending', async () => {
     const res = await mockClient.listings({ sort: 'price', page: 1 });
     const prices = res.data.map((l) => l.price ?? 0);

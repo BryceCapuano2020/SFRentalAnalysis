@@ -9,6 +9,7 @@ import type { ListingSort, ListingsFilter } from '../api/types';
 import {
   bedsLabel,
   concessionLabel,
+  daysSince,
   fmtDate,
   fmtInt,
   fmtPriceCut,
@@ -56,6 +57,12 @@ const cutTitle = (l: Listing): string =>
     ? 'No price drop on the latest change'
     : `Dropped ${fmtPriceCut(l.price_cut)} on ${fmtDate(l.price_cut.since)}`;
 
+// Tooltip for the reposted badge: true time on market from the group's earliest post.
+const repostTitle = (l: Listing): string =>
+  `first posted ${fmtDate(l.group_first_seen)} — total time on market ${daysSince(
+    l.group_first_seen,
+  )}d`;
+
 const PAGE_SIZE = 25;
 // Stale-listing leverage: active >= this many days on market reads as negotiable.
 const STALE_DOM = 30;
@@ -71,6 +78,7 @@ export function Listings() {
   const [priceDrops, setPriceDrops] = useState(false);
   const [new24, setNew24] = useState(false);
   const [stale, setStale] = useState(false);
+  const [reposted, setReposted] = useState(false);
   const [sortKey, setSortKey] = useState<SortKey>('posted');
   const [sortDesc, setSortDesc] = useState(true);
   const [page, setPage] = useState(1);
@@ -86,10 +94,11 @@ export function Listings() {
       value: goodValue ? 'good' : undefined,
       first_seen_hours: new24 ? 24 : undefined,
       min_dom: stale ? STALE_DOM : undefined,
+      reposted: reposted || undefined,
       sort: `${sortDesc ? '-' : ''}${sortKey}` as ListingSort,
       page,
     }),
-    [hood, beds, minPrice, maxPrice, hasConcession, goodValue, priceDrops, new24, stale, sortKey, sortDesc, page],
+    [hood, beds, minPrice, maxPrice, hasConcession, goodValue, priceDrops, new24, stale, reposted, sortKey, sortDesc, page],
   );
 
   // Deep-link to the RSS feed with the current hood/beds/max-price/concession
@@ -235,6 +244,17 @@ export function Listings() {
         >
           30+ days
         </button>
+        <button
+          type="button"
+          className={`filter-chip ${reposted ? 'active' : ''}`}
+          aria-pressed={reposted}
+          onClick={() => {
+            setReposted((v) => !v);
+            resetPage();
+          }}
+        >
+          Reposted
+        </button>
         <div className="field check">
           <input
             id="l-new24"
@@ -301,6 +321,11 @@ export function Listings() {
                             {concessionLabel(c)}
                           </span>
                         ))}
+                        {l.repost_count >= 2 && (
+                          <span className="badge-repost" title={repostTitle(l)}>
+                            REPOSTED x{l.repost_count}
+                          </span>
+                        )}
                       </td>
                       <td className="num">{fmtUsd(l.price)}</td>
                       <td className="num">{bedsLabel(l.beds)}</td>

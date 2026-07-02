@@ -432,6 +432,23 @@ tbody tr:hover {
   white-space: nowrap;
 }
 
+/* Reposted badge: amber outline, uppercase 10px — mirrors the concession badge
+   language but flags a relisted unit (problem unit / bait pricing). */
+.badge-repost {
+  display: inline-block;
+  margin-left: 7px;
+  padding: 1px 5px;
+  border: 1px solid var(--warn);
+  border-radius: var(--radius);
+  color: var(--warn);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
 /* Inline checkbox filter (label sits right of the box). */
 .field.check {
   gap: 6px;

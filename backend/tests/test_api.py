@@ -436,6 +436,45 @@ def test_listings_has_price_cut_filter_and_sort(db):
     assert asc[-1]["cl_post_id"] == 3 and asc[-1]["price_cut"] is None
 
 
+# --- listings reposts (problem-unit / bait-pricing signal) ----------------
+
+def test_listings_repost_count_and_group_first_seen(db):
+    import uuid
+    a = hoods(db)[0]
+    g3, g2 = uuid.uuid4(), uuid.uuid4()
+    # chain of 3 (all active): first_seen 20/12/5d ago.
+    ins(db, 1, a, seen=20, repost_group=g3)
+    ins(db, 2, a, seen=12, repost_group=g3)
+    ins(db, 3, a, seen=5, repost_group=g3)
+    ins(db, 4, a, seen=8)                                 # ungrouped
+    # chain of 2, one member delisted — count must include the delisted member.
+    ins(db, 5, a, seen=30, delisted=10, repost_group=g2)
+    ins(db, 6, a, seen=6, repost_group=g2)
+    db.commit()
+
+    rows = {r["cl_post_id"]: r for r in client.get("/api/listings").json()["data"]}
+    assert rows[1]["repost_count"] == 3 and rows[3]["repost_count"] == 3
+    assert rows[4]["repost_count"] == 1                   # ungrouped = 1
+    assert rows[5]["repost_count"] == 2 and rows[6]["repost_count"] == 2
+    # group_first_seen = earliest first_seen in the group (delisted member counts).
+    assert rows[3]["group_first_seen"].startswith(ts(20).date().isoformat())
+    assert rows[6]["group_first_seen"].startswith(ts(30).date().isoformat())
+    # ungrouped: group_first_seen falls back to the row's own first_seen.
+    assert rows[4]["group_first_seen"].startswith(ts(8).date().isoformat())
+
+
+def test_listings_reposted_filter(db):
+    import uuid
+    a = hoods(db)[0]
+    g = uuid.uuid4()
+    ins(db, 1, a, seen=10, repost_group=g)
+    ins(db, 2, a, seen=3, repost_group=g)
+    ins(db, 3, a, seen=5)                                 # ungrouped → excluded
+    db.commit()
+    r = client.get("/api/listings", params={"reposted": "true"}).json()
+    assert {d["cl_post_id"] for d in r["data"]} == {1, 2} and r["total"] == 2
+
+
 # --- listings geo (map markers) -------------------------------------------
 
 def test_listings_geo_active_and_geocoded_only(db):

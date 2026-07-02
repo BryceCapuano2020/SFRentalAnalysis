@@ -267,6 +267,7 @@ export const mockClient: ApiClient = {
         return false;
       if (f.min_dom != null && (l.days_on_market ?? -1) < f.min_dom)
         return false;
+      if (f.reposted && l.repost_count < 2) return false;
       if (f.has_concession && l.concessions.length === 0) return false;
       if (f.has_price_cut && l.price_cut == null) return false;
       if (f.value === 'good' && !(l.vs_market != null && l.vs_market <= -0.1))
@@ -444,6 +445,7 @@ function buildListings(): Listing[] {
           since: isoDay(Math.round(rand() * (dom + 1))) + 'T12:00:00Z',
         }
       : null;
+    const first_seen = isoDay(postedDaysAgo) + 'T12:30:00Z';
     rows.push({
       cl_post_id: 7700000000 + i,
       title: titles[Math.floor(rand() * titles.length)],
@@ -453,14 +455,36 @@ function buildListings(): Listing[] {
       sqft,
       neighborhood: hood.name,
       posted_at: isoDay(postedDaysAgo) + 'T12:00:00Z',
-      first_seen: isoDay(postedDaysAgo) + 'T12:30:00Z',
+      first_seen,
       days_on_market: dom,
       url: `https://sfbay.craigslist.org/sfc/apa/d/listing/${7700000000 + i}.html`,
       concessions,
       vs_market: null,
       comp_count: null,
       price_cut,
+      repost_count: 1,
+      group_first_seen: first_seen,
     });
+  }
+  // Repost chains: ~8% of rows cluster into a group of 2-3 relists (problem unit
+  // / bait pricing) so the REPOSTED badge + chip have data in mock mode. Each
+  // member carries the group size and the group's earliest first_seen.
+  for (let i = 0; i + 1 < rows.length; ) {
+    if (rand() < 0.08) {
+      const size = rand() < 0.4 ? 3 : 2;
+      const members = rows.slice(i, Math.min(i + size, rows.length));
+      const gfs = members.reduce(
+        (a, b) => (a < b.first_seen ? a : b.first_seen),
+        members[0].first_seen,
+      );
+      for (const m of members) {
+        m.repost_count = members.length;
+        m.group_first_seen = gfs;
+      }
+      i += members.length;
+    } else {
+      i += 1;
+    }
   }
   // Fair-price gauge: price vs the median of same hood×beds comps (>= 4 rows),
   // mirroring the backend. Thin buckets stay null.

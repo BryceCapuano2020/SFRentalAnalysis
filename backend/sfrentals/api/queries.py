@@ -363,6 +363,9 @@ def price_cuts(conn: psycopg.Connection, since: datetime | None) -> dict:
 #           NULL cut fields. lag() compares to the prior row, whose price equals
 #           the last distinct price (consecutive equals collapse), so it is the
 #           true previous price.
+#   groups — per repost_group_id: total members (repost_count) and the earliest
+#           first_seen (group_first_seen = true time on market). Counts ALL
+#           members incl. delisted ones — renters care about total repost churn.
 _CTES = """
     WITH comps AS (
       SELECT neighborhood_id, beds,
@@ -373,6 +376,13 @@ _CTES = """
         AND neighborhood_id IS NOT NULL AND beds IS NOT NULL
       GROUP BY neighborhood_id, beds
       HAVING count(*) >= %(comp_min)s
+    ),
+    groups AS (
+      SELECT repost_group_id, count(*) AS repost_count,
+             min(first_seen) AS group_first_seen
+      FROM listings
+      WHERE repost_group_id IS NOT NULL
+      GROUP BY repost_group_id
     ),
     cuts AS (
       SELECT DISTINCT ON (cl_post_id)
@@ -393,7 +403,8 @@ def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
              min_price: int | None, max_price: int | None, min_sqft: int | None,
              active: bool | None, has_concession: bool | None,
              has_price_cut: bool | None, value: str | None,
-             first_seen_hours: int | None, min_dom: int | None, sort: str | None,
+             first_seen_hours: int | None, min_dom: int | None,
+             reposted: bool | None, sort: str | None,
              page: int, page_size: int = 25) -> dict:
     where, params = ["TRUE"], {"comp_min": COMP_MIN_SAMPLE}
     if hood is not None:
@@ -423,6 +434,10 @@ def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
         where.append("cardinality(l.concessions) > 0")
     if has_price_cut:
         where.append("cu.price < cu.prev")
+    if reposted:
+        # Reposted = the row belongs to a repost group of >= 2 (problem unit or
+        # bait pricing). Null repost_count (ungrouped) fails the comparison.
+        where.append("g.repost_count >= 2")
     if value == "good":
         # vs_market <= VS_MARKET_GOOD  <=>  price <= (1+VS_MARKET_GOOD)*median;
         # NULL median comparison is false → thin buckets excluded, as intended.
@@ -435,6 +450,7 @@ def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
         "LEFT JOIN comps c ON c.neighborhood_id = l.neighborhood_id "
         "AND c.beds = l.beds "
         "LEFT JOIN cuts cu ON cu.cl_post_id = l.cl_post_id "
+        "LEFT JOIN groups g ON g.repost_group_id = l.repost_group_id "
         f"WHERE {clause}",
         params,
     ).fetchone()[0]
@@ -456,12 +472,15 @@ def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
                c.n::int AS comp_count,
                CASE WHEN cu.price < cu.prev THEN cu.price - cu.prev END AS cut_amount,
                round({_CUT_PCT}::numeric, 4)::float AS cut_pct,
-               CASE WHEN cu.price < cu.prev THEN cu.observed_at END AS cut_since
+               CASE WHEN cu.price < cu.prev THEN cu.observed_at END AS cut_since,
+               COALESCE(g.repost_count, 1)::int AS repost_count,
+               COALESCE(g.group_first_seen, l.first_seen) AS group_first_seen
         FROM listings l
         LEFT JOIN neighborhoods n ON n.id = l.neighborhood_id
         LEFT JOIN comps c ON c.neighborhood_id = l.neighborhood_id
                          AND c.beds = l.beds
         LEFT JOIN cuts cu ON cu.cl_post_id = l.cl_post_id
+        LEFT JOIN groups g ON g.repost_group_id = l.repost_group_id
         WHERE {clause}
         ORDER BY {order}, l.cl_post_id
         LIMIT %(limit)s OFFSET %(offset)s
@@ -475,7 +494,8 @@ def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
          "concessions": r[11], "vs_market": r[12],
          "comp_count": r[13] if r[12] is not None else None,
          "price_cut": ({"amount": r[14], "pct": r[15], "since": r[16]}
-                       if r[14] is not None else None)}
+                       if r[14] is not None else None),
+         "repost_count": r[17], "group_first_seen": r[18]}
         for r in rows
     ]
     return {"data": data, "page": page, "total": total}
