@@ -11,10 +11,17 @@ import type {
 import { PALETTE } from '../Chart';
 import { bedsLabel, fmtUsd } from '../../utils/format';
 
+// Keeps single-category bars from ballooning to full plot width (e.g. one day
+// of scrape data, or a hood/bed filter with a single bucket).
+const BAR_MAX_WIDTH = 44;
+
 // Trend: one median line per bed series + a shaded p25–p75 band per series.
 // Band drawn as transparent base + stacked (p75-p25) area.
 export function trendOption(res: TrendsResponse): EChartsOption {
   const days = res.series[0]?.points.map((p) => p.day) ?? [];
+  // With a single day (first-scrape state) lines have no segment to draw, so
+  // surface each median as a visible point instead of an invisible line.
+  const single = days.length < 2;
   const series: EChartsOption['series'] = [];
   res.series.forEach((s, i) => {
     const color = PALETTE[i % PALETTE.length];
@@ -46,7 +53,8 @@ export function trendOption(res: TrendsResponse): EChartsOption {
         type: 'line',
         data: s.points.map((p) => p.median),
         smooth: true,
-        showSymbol: false,
+        showSymbol: single,
+        symbolSize: 8,
         lineStyle: { color, width: 2 },
         itemStyle: { color },
       },
@@ -58,7 +66,8 @@ export function trendOption(res: TrendsResponse): EChartsOption {
       trigger: 'axis',
       valueFormatter: (v) => fmtUsd(v as number),
     },
-    xAxis: { type: 'category', data: days, boundaryGap: false },
+    // boundaryGap centers a lone point instead of pinning it to the left edge.
+    xAxis: { type: 'category', data: days, boundaryGap: single },
     yAxis: { type: 'value', axisLabel: { formatter: (v: number) => fmtUsd(v) } },
     series,
   };
@@ -87,6 +96,7 @@ export function distributionOption(res: DistributionResponse): EChartsOption {
         data: res.buckets.map((b) => b.count),
         itemStyle: { color: PALETTE[0], borderRadius: [3, 3, 0, 0] },
         barCategoryGap: '18%',
+        barMaxWidth: BAR_MAX_WIDTH,
       },
     ],
   };
@@ -102,6 +112,7 @@ export function velocityOption(res: VelocityResponse): EChartsOption {
         type: 'bar',
         data: res.distribution.map((d) => d.count),
         itemStyle: { color: PALETTE[1], borderRadius: [3, 3, 0, 0] },
+        barMaxWidth: BAR_MAX_WIDTH,
       },
     ],
   };
@@ -118,6 +129,7 @@ export function inventoryOption(res: InventoryResponse): EChartsOption {
         type: 'bar',
         data: sorted.map((c) => c.count),
         itemStyle: { color: PALETTE[3], borderRadius: [3, 3, 0, 0] },
+        barMaxWidth: BAR_MAX_WIDTH,
       },
     ],
   };
@@ -126,6 +138,7 @@ export function inventoryOption(res: InventoryResponse): EChartsOption {
 // Scam-rate: stacked reject counts (bars) + scam-rate % line on 2nd axis.
 export function scamRateOption(res: ScamRateResponse): EChartsOption {
   const days = res.points.map((p) => p.day);
+  const single = days.length < 2;
   return {
     legend: { data: ['Rule', 'LLM', 'Scam rate'] },
     tooltip: { trigger: 'axis' },
@@ -146,6 +159,7 @@ export function scamRateOption(res: ScamRateResponse): EChartsOption {
         stack: 'rej',
         data: res.points.map((p) => p.rejected_rule),
         itemStyle: { color: PALETTE[2] },
+        barMaxWidth: BAR_MAX_WIDTH,
       },
       {
         name: 'LLM',
@@ -153,13 +167,15 @@ export function scamRateOption(res: ScamRateResponse): EChartsOption {
         stack: 'rej',
         data: res.points.map((p) => p.rejected_llm),
         itemStyle: { color: PALETTE[4] },
+        barMaxWidth: BAR_MAX_WIDTH,
       },
       {
         name: 'Scam rate',
         type: 'line',
         yAxisIndex: 1,
         smooth: true,
-        showSymbol: false,
+        showSymbol: single,
+        symbolSize: 8,
         data: res.points.map((p) => p.scam_rate),
         lineStyle: { color: PALETTE[0], width: 2 },
         itemStyle: { color: PALETTE[0] },

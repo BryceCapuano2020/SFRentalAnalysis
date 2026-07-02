@@ -29,7 +29,11 @@ export function sortStats(
     const bv = b[key];
     if (typeof av === 'string' && typeof bv === 'string')
       return av.localeCompare(bv) * mul;
-    return (((av as number) ?? -Infinity) - ((bv as number) ?? -Infinity)) * mul;
+    // Missing values (null $/sqft, null WoW) always sink last, either direction.
+    if (av == null && bv == null) return 0;
+    if (av == null) return 1;
+    if (bv == null) return -1;
+    return ((av as number) - (bv as number)) * mul;
   });
 }
 

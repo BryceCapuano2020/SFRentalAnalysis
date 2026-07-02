@@ -14,6 +14,11 @@ describe('sortStats', () => {
     expect(out.map((r) => r.neighborhood_id)).toEqual([2, 1, 3]);
   });
 
+  it('keeps nulls last even when ascending', () => {
+    const out = sortStats(rows, 'median_rent', 'asc');
+    expect(out.map((r) => r.neighborhood_id)).toEqual([1, 2, 3]);
+  });
+
   it('sorts strings ascending', () => {
     const out = sortStats(rows, 'name', 'asc');
     expect(out.map((r) => r.name)).toEqual(['Alpha', 'Bravo', 'Charlie']);

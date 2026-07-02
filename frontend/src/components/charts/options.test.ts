@@ -28,6 +28,27 @@ describe('trendOption', () => {
     );
     expect(band?.data).toEqual([800, 770]);
   });
+
+  it('hides median symbols with multiple points (clean line)', () => {
+    const opt = trendOption(trends);
+    const median = (opt.series as { name: string; showSymbol?: boolean }[]).find(
+      (s) => s.name === '1 BR',
+    );
+    expect(median?.showSymbol).toBe(false);
+  });
+
+  it('shows median symbols for a single-point (first-scrape) series', () => {
+    const single: TrendsResponse = {
+      series: [
+        { beds: 1, points: [{ day: '2026-07-02', p25: 3000, median: 3400, p75: 3800, n: 12 }] },
+      ],
+    };
+    const opt = trendOption(single);
+    const median = (opt.series as { name: string; showSymbol?: boolean }[]).find(
+      (s) => s.name === '1 BR',
+    );
+    expect(median?.showSymbol).toBe(true);
+  });
 });
 
 describe('scamRateOption', () => {
@@ -43,5 +64,19 @@ describe('scamRateOption', () => {
       (s) => s.type === 'line',
     );
     expect(line?.yAxisIndex).toBe(1);
+  });
+
+  it('shows the rate-line symbol when only one day exists', () => {
+    const res: ScamRateResponse = {
+      points: [
+        { day: '2026-07-02', rejected_rule: 0, rejected_llm: 6, accepted: 277, scam_rate: 0.0212 },
+      ],
+      overall_rate: 0.0212,
+    };
+    const opt = scamRateOption(res);
+    const line = (opt.series as { type: string; showSymbol?: boolean }[]).find(
+      (s) => s.type === 'line',
+    );
+    expect(line?.showSymbol).toBe(true);
   });
 });
