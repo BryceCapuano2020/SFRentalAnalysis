@@ -313,6 +313,25 @@ def test_listings_first_seen_hours_window(db):
         "/api/listings", params={"first_seen_hours": 0}).status_code == 422
 
 
+def test_listings_min_dom_window_and_sort(db):
+    # DOM = now - first_seen for actives; boundary is the displayed rounded day.
+    h = hoods(db)[0]
+    ins(db, 1, h, seen=29)                        # ~29d → below the 30 cutoff
+    ins(db, 2, h, seen=30)                        # ~30d → boundary, inclusive
+    ins(db, 3, h, seen=31)                        # ~31d → above
+    ins(db, 4, h, seen=60, delisted=1)            # frozen DOM 59 but delisted → out
+    db.commit()
+
+    r = client.get("/api/listings", params={"min_dom": 30}).json()
+    assert {d["cl_post_id"] for d in r["data"]} == {2, 3}   # active + DOM >= 30
+
+    asc = client.get("/api/listings", params={"sort": "dom"}).json()["data"]
+    doms = [d["days_on_market"] for d in asc]
+    assert doms == sorted(doms)                    # ascending, nulls last
+    assert client.get("/api/listings",
+                      params={"min_dom": 0}).status_code == 422
+
+
 def test_listings_rejects_bad_sort(db):
     assert client.get("/api/listings", params={"sort": "bogus"}).status_code == 422
 

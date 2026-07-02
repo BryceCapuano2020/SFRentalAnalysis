@@ -393,7 +393,7 @@ def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
              min_price: int | None, max_price: int | None, min_sqft: int | None,
              active: bool | None, has_concession: bool | None,
              has_price_cut: bool | None, value: str | None,
-             first_seen_hours: int | None, sort: str | None,
+             first_seen_hours: int | None, min_dom: int | None, sort: str | None,
              page: int, page_size: int = 25) -> dict:
     where, params = ["TRUE"], {"comp_min": COMP_MIN_SAMPLE}
     if hood is not None:
@@ -409,6 +409,12 @@ def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
     if first_seen_hours is not None:
         where.append("l.first_seen >= now() - make_interval(hours => %(fsh)s)")
         params["fsh"] = first_seen_hours
+    if min_dom is not None:
+        # Stale-listing leverage: long-listed actives are negotiable. Restrict to
+        # active (frozen DOM on delisted rows isn't leverage) and match the
+        # displayed rounded days_on_market at the boundary.
+        where.append(f"l.delisted_at IS NULL AND round({_DOM}) >= %(min_dom)s")
+        params["min_dom"] = min_dom
     if active is True:
         where.append("l.delisted_at IS NULL")
     elif active is False:

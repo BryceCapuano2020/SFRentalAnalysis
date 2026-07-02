@@ -14,6 +14,12 @@ describe('mockClient.listings', () => {
     expect(res.data.every((l) => (l.price ?? 0) >= 4000 && (l.price ?? 0) <= 5000)).toBe(true);
   });
 
+  it('filters stale listings by min_dom', async () => {
+    const res = await mockClient.listings({ min_dom: 30 });
+    expect(res.total).toBeGreaterThan(0);
+    expect(res.data.every((l) => (l.days_on_market ?? 0) >= 30)).toBe(true);
+  });
+
   it('sorts by price ascending', async () => {
     const res = await mockClient.listings({ sort: 'price', page: 1 });
     const prices = res.data.map((l) => l.price ?? 0);

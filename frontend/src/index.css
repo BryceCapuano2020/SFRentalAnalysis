@@ -393,6 +393,18 @@ tbody tr:hover {
 
 /* Price-drop cell: pine — a motivated-landlord signal. */
 .price-cut { color: var(--pine); }
+/* Stale-listing leverage cell: amber DOM (>= 30d) with a leading dot — long on
+   market reads as negotiable. Stays mono via the shared .num rule. */
+.dom-stale { color: #9a6a1b; }
+.dom-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: #9a6a1b;
+  vertical-align: middle;
+}
 
 /* Listing title links: pine only on hover. */
 .link-title {

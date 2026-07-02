@@ -57,6 +57,8 @@ const cutTitle = (l: Listing): string =>
     : `Dropped ${fmtPriceCut(l.price_cut)} on ${fmtDate(l.price_cut.since)}`;
 
 const PAGE_SIZE = 25;
+// Stale-listing leverage: active >= this many days on market reads as negotiable.
+const STALE_DOM = 30;
 
 export function Listings() {
   const { data: hoods } = useNeighborhoods();
@@ -68,6 +70,7 @@ export function Listings() {
   const [goodValue, setGoodValue] = useState(false);
   const [priceDrops, setPriceDrops] = useState(false);
   const [new24, setNew24] = useState(false);
+  const [stale, setStale] = useState(false);
   const [sortKey, setSortKey] = useState<SortKey>('posted');
   const [sortDesc, setSortDesc] = useState(true);
   const [page, setPage] = useState(1);
@@ -82,10 +85,11 @@ export function Listings() {
       has_price_cut: priceDrops || undefined,
       value: goodValue ? 'good' : undefined,
       first_seen_hours: new24 ? 24 : undefined,
+      min_dom: stale ? STALE_DOM : undefined,
       sort: `${sortDesc ? '-' : ''}${sortKey}` as ListingSort,
       page,
     }),
-    [hood, beds, minPrice, maxPrice, hasConcession, goodValue, priceDrops, new24, sortKey, sortDesc, page],
+    [hood, beds, minPrice, maxPrice, hasConcession, goodValue, priceDrops, new24, stale, sortKey, sortDesc, page],
   );
 
   // Deep-link to the RSS feed with the current hood/beds/max-price/concession
@@ -220,6 +224,17 @@ export function Listings() {
         >
           Price drops
         </button>
+        <button
+          type="button"
+          className={`filter-chip ${stale ? 'active' : ''}`}
+          aria-pressed={stale}
+          onClick={() => {
+            setStale((v) => !v);
+            resetPage();
+          }}
+        >
+          30+ days
+        </button>
         <div className="field check">
           <input
             id="l-new24"
@@ -293,8 +308,21 @@ export function Listings() {
                       <td className="num">{fmtInt(l.sqft)}</td>
                       <td>{l.neighborhood ?? '—'}</td>
                       <td>{fmtDate(l.posted_at)}</td>
-                      <td className="num">
-                        {l.days_on_market == null ? '—' : `${l.days_on_market}d`}
+                      <td
+                        className={`num ${
+                          (l.days_on_market ?? 0) >= STALE_DOM ? 'dom-stale' : ''
+                        }`}
+                      >
+                        {l.days_on_market == null ? (
+                          '—'
+                        ) : (
+                          <>
+                            {(l.days_on_market ?? 0) >= STALE_DOM && (
+                              <span className="dom-dot" />
+                            )}
+                            {`${l.days_on_market}d`}
+                          </>
+                        )}
                       </td>
                       <td
                         className={`num ${vsMarketClass(l.vs_market)}`}

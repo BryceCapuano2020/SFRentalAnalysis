@@ -221,6 +221,7 @@ export interface ListingsFilter {
   has_price_cut?: boolean; // only listings whose latest price change was a cut
   value?: 'good'; // vs_market <= -0.10
   first_seen_hours?: number; // only listings first seen within this window
+  min_dom?: number; // active listings on-market >= N days (stale = negotiable)
   sort?: ListingSort;
   page?: number;
 }

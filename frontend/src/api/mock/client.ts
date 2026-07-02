@@ -265,6 +265,8 @@ export const mockClient: ApiClient = {
       if (f.min_sqft && (l.sqft ?? 0) < f.min_sqft) return false;
       if (f.active && l.days_on_market !== null && l.days_on_market > 90)
         return false;
+      if (f.min_dom != null && (l.days_on_market ?? -1) < f.min_dom)
+        return false;
       if (f.has_concession && l.concessions.length === 0) return false;
       if (f.has_price_cut && l.price_cut == null) return false;
       if (f.value === 'good' && !(l.vs_market != null && l.vs_market <= -0.1))
