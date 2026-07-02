@@ -6,15 +6,17 @@ export function Card({
   title,
   sub,
   span = 6,
+  flush = false,
   children,
 }: {
   title: string;
   sub?: ReactNode;
   span?: number;
+  flush?: boolean;
   children: ReactNode;
 }) {
   return (
-    <section className={`card col-${span}`}>
+    <section className={`card col-${span}${flush ? ' flush' : ''}`}>
       <div className="card-head">
         <div className="card-title">{title}</div>
         {sub != null && <div className="card-sub">{sub}</div>}
@@ -24,6 +26,7 @@ export function Card({
   );
 }
 
+// One open metric on the horizontal stat strip — no box, mono value.
 export function Stat({
   label,
   value,
@@ -34,10 +37,10 @@ export function Stat({
   sub?: ReactNode;
 }) {
   return (
-    <div className="stat">
-      <div className="stat-label">{label}</div>
-      <div className="stat-value">{value}</div>
-      {sub != null && <div className="stat-sub">{sub}</div>}
+    <div className="metric">
+      <div className="metric-label">{label}</div>
+      <div className="metric-value">{value}</div>
+      {sub != null && <div className="metric-sub">{sub}</div>}
     </div>
   );
 }

@@ -43,7 +43,7 @@ export function trendOption(res: TrendsResponse): EChartsOption {
         stack: stackId,
         data: s.points.map((p) => p.p75 - p.p25),
         lineStyle: { opacity: 0 },
-        areaStyle: { color, opacity: 0.14 },
+        areaStyle: { color, opacity: 0.1 },
         symbol: 'none',
         silent: true,
         legendHoverLink: false,
@@ -94,7 +94,7 @@ export function distributionOption(res: DistributionResponse): EChartsOption {
       {
         type: 'bar',
         data: res.buckets.map((b) => b.count),
-        itemStyle: { color: PALETTE[0], borderRadius: [3, 3, 0, 0] },
+        itemStyle: { color: PALETTE[0], borderRadius: [2, 2, 0, 0] },
         barCategoryGap: '18%',
         barMaxWidth: BAR_MAX_WIDTH,
       },
@@ -111,7 +111,7 @@ export function velocityOption(res: VelocityResponse): EChartsOption {
       {
         type: 'bar',
         data: res.distribution.map((d) => d.count),
-        itemStyle: { color: PALETTE[1], borderRadius: [3, 3, 0, 0] },
+        itemStyle: { color: PALETTE[0], borderRadius: [2, 2, 0, 0] },
         barMaxWidth: BAR_MAX_WIDTH,
       },
     ],
@@ -128,7 +128,7 @@ export function inventoryOption(res: InventoryResponse): EChartsOption {
       {
         type: 'bar',
         data: sorted.map((c) => c.count),
-        itemStyle: { color: PALETTE[3], borderRadius: [3, 3, 0, 0] },
+        itemStyle: { color: PALETTE[0], borderRadius: [2, 2, 0, 0] },
         barMaxWidth: BAR_MAX_WIDTH,
       },
     ],
@@ -158,7 +158,7 @@ export function scamRateOption(res: ScamRateResponse): EChartsOption {
         type: 'bar',
         stack: 'rej',
         data: res.points.map((p) => p.rejected_rule),
-        itemStyle: { color: PALETTE[2] },
+        itemStyle: { color: PALETTE[1] },
         barMaxWidth: BAR_MAX_WIDTH,
       },
       {
@@ -166,7 +166,7 @@ export function scamRateOption(res: ScamRateResponse): EChartsOption {
         type: 'bar',
         stack: 'rej',
         data: res.points.map((p) => p.rejected_llm),
-        itemStyle: { color: PALETTE[4] },
+        itemStyle: { color: PALETTE[2] },
         barMaxWidth: BAR_MAX_WIDTH,
       },
       {

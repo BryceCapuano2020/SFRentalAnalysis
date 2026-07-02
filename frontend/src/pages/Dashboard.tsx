@@ -67,7 +67,7 @@ export function Dashboard() {
 
       <FilterBar />
 
-      <div className="statgrid">
+      <div className="metrics-strip">
         <Stat
           label="Median rent"
           value={fmtUsd(latestMedian)}
@@ -127,6 +127,7 @@ export function Dashboard() {
           title="Neighborhood comparison"
           sub="click a column to sort"
           span={8}
+          flush
         >
           <AsyncState isLoading={stats.isLoading} isError={stats.isError}>
             {stats.data && <NeighborhoodTable rows={stats.data} />}

@@ -166,7 +166,12 @@ export function Listings() {
                   {data.data.map((l) => (
                     <tr key={l.cl_post_id}>
                       <td>
-                        <a href={l.url} target="_blank" rel="noreferrer">
+                        <a
+                          className="link-title"
+                          href={l.url}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
                           {l.title}
                         </a>
                       </td>
@@ -186,10 +191,10 @@ export function Listings() {
             </div>
             <div className="pagination">
               <button disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
-                Previous
+                Prev
               </button>
-              <span>
-                Page {page} of {totalPages} · {fmtInt(data.total)} listings
+              <span className="count">
+                {page} / {totalPages}
               </span>
               <button
                 disabled={page >= totalPages}
@@ -197,6 +202,7 @@ export function Listings() {
               >
                 Next
               </button>
+              <span className="total">{fmtInt(data.total)} listings</span>
             </div>
           </>
         )}

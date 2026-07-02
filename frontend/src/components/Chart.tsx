@@ -1,34 +1,43 @@
-// Thin ECharts wrapper: dark theme defaults merged into every option, fixed
-// height, responsive resize. All dashboard charts render through this.
+// Thin ECharts wrapper: light "report" theme defaults merged into every option,
+// fixed height, responsive resize. All dashboard charts render through this.
 
 import ReactECharts from 'echarts-for-react';
 import type { EChartsOption } from 'echarts';
 
+// Categorical palette (report accents), pine-led.
 export const PALETTE = [
-  '#4c8dff',
-  '#3fb950',
-  '#d29922',
-  '#bc8cff',
-  '#f778ba',
-  '#56d4dd',
+  '#17604a', // pine
+  '#b3541e', // copper
+  '#2e5077', // navy-slate
+  '#8a8635', // olive
+  '#6b4e71', // plum
+  '#c19a3d', // ochre
 ];
+
+const MONO = "'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace";
 
 const BASE = {
   backgroundColor: 'transparent',
-  textStyle: { color: '#9aa7b4', fontFamily: 'inherit' },
+  textStyle: { color: '#5a6660', fontFamily: MONO },
   grid: { left: 48, right: 20, top: 28, bottom: 36, containLabel: true },
   tooltip: {
-    backgroundColor: '#1c232d',
-    borderColor: '#3a4553',
-    textStyle: { color: '#e6edf3', fontSize: 12 },
+    backgroundColor: '#ffffff',
+    borderColor: '#e2e4e0',
+    borderWidth: 1,
+    textStyle: { color: '#1a211c', fontSize: 12, fontFamily: MONO },
+    extraCssText: 'box-shadow: 0 1px 2px rgba(26,33,28,0.06);',
   },
-  legend: { textStyle: { color: '#9aa7b4' }, top: 0, itemHeight: 8 },
+  legend: {
+    textStyle: { color: '#5a6660', fontFamily: MONO },
+    top: 0,
+    itemHeight: 8,
+  },
 } as const;
 
 const axisCommon = {
-  axisLine: { lineStyle: { color: '#3a4553' } },
-  axisLabel: { color: '#9aa7b4', fontSize: 11 },
-  splitLine: { lineStyle: { color: '#222a33' } },
+  axisLine: { lineStyle: { color: '#c9cdc7' } },
+  axisLabel: { color: '#1a211c', fontSize: 11, fontFamily: MONO },
+  splitLine: { lineStyle: { color: '#e2e4e0' } },
 };
 
 export function Chart({

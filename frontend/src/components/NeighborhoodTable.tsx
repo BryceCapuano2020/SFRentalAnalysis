@@ -52,7 +52,7 @@ export function NeighborhoodTable({ rows }: { rows: NeighborhoodStat[] }) {
   };
 
   return (
-    <div className="table-wrap">
+    <div className="table-scroll">
       <table>
         <thead>
           <tr>
