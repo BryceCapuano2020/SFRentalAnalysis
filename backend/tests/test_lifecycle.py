@@ -11,10 +11,10 @@ from sfrentals.scraper import repost
 pytestmark = pytest.mark.db
 
 
-def mk(pid=1, price=3000, lat=37.7749, lng=-122.4194, title="Sunny 1BR",
+def mk(pid=1, price=3000, beds=1, lat=37.7749, lng=-122.4194, title="Sunny 1BR",
        body="hardwood floors quiet street") -> ParsedListing:
     return ParsedListing(cl_post_id=pid, subarea="sfc", url=f"u/{pid}", title=title,
-                         body=body, price=price, beds=1, baths=1.0, sqft=650,
+                         body=body, price=price, beds=beds, baths=1.0, sqft=650,
                          lat=lat, lng=lng, image_count=4)
 
 
@@ -128,23 +128,40 @@ def test_refresh_matviews(db):
     assert n >= 1
 
 
-# --- comp median sourcing (feeds the stage-1 below-market rule) ---
+# --- comp median sourcing (bed-adjusted; feeds the stage-1 below-market rule) ---
 
-def test_comp_median_none_without_hood(db):
-    assert persist.neighborhood_comp_median(db, None, rules.COMP_MIN_SAMPLE) is None
-
-
-def test_comp_median_thin_sample_is_none(db):
-    for i in range(rules.COMP_MIN_SAMPLE - 1):  # one short of the trust threshold
-        _persist(db, mk(pid=i + 1, price=3000))
-    persist.refresh_matviews(db)
+def test_comp_median_none_without_hood_or_beds(db):
+    assert persist.neighborhood_comp_median(db, None, 1, rules.COMP_MIN_SAMPLE) is None
+    _persist(db, mk(pid=1, beds=1))
     hood = neighborhoods.resolve(db, 37.7749, -122.4194)
-    assert persist.neighborhood_comp_median(db, hood, rules.COMP_MIN_SAMPLE) is None
+    assert persist.neighborhood_comp_median(db, hood, None, rules.COMP_MIN_SAMPLE) is None
+
+
+def test_comp_median_thin_bucket_is_none(db):
+    for i in range(rules.COMP_MIN_SAMPLE - 1):  # one short of the trust threshold
+        _persist(db, mk(pid=i + 1, price=3000, beds=1))
+    hood = neighborhoods.resolve(db, 37.7749, -122.4194)
+    assert persist.neighborhood_comp_median(db, hood, 1, rules.COMP_MIN_SAMPLE) is None
 
 
 def test_comp_median_returned_with_enough_comps(db):
     for i, price in enumerate([2000, 3000, 4000, 5000, 6000]):
-        _persist(db, mk(pid=i + 1, price=price))
-    persist.refresh_matviews(db)
+        _persist(db, mk(pid=i + 1, price=price, beds=1))
     hood = neighborhoods.resolve(db, 37.7749, -122.4194)
-    assert persist.neighborhood_comp_median(db, hood, rules.COMP_MIN_SAMPLE) == 4000
+    assert persist.neighborhood_comp_median(db, hood, 1, rules.COMP_MIN_SAMPLE) == 4000
+
+
+def test_comp_median_is_bed_adjusted(db):
+    # Studio comps $2-3k; larger 2BR units $5-9k. A studio must be judged against
+    # studio comps, never the all-beds median that the big units would inflate.
+    for i, price in enumerate([2000, 2200, 2400, 2600, 2800]):
+        _persist(db, mk(pid=i + 1, price=price, beds=0))
+    for i, price in enumerate([5000, 6500, 8000, 9000]):
+        _persist(db, mk(pid=100 + i, price=price, beds=2))
+    hood = neighborhoods.resolve(db, 37.7749, -122.4194)
+    studio_comp = persist.neighborhood_comp_median(db, hood, 0, rules.COMP_MIN_SAMPLE)
+    assert studio_comp is not None and 2000 <= studio_comp <= 3000
+    # $2,195 "Remodeled Studio" (real prod false positive) must not be flagged.
+    r = rules.evaluate(mk(pid=999, price=2195, beds=0, title="Remodeled Studio"),
+                       comp_median=studio_comp)
+    assert r.decision != "reject"

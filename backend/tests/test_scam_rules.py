@@ -95,7 +95,25 @@ def test_room_keyword_false_positives_pass(title, body):
     assert rules.evaluate(mk(title=title, body=body)).reason_code != "room_not_apartment"
 
 
-# --- Comps-based below-market rule (comp_median from mv_neighborhood_stats) ---
+@pytest.mark.parametrize("title,body", [
+    # Real whole-apartment false positives from the prod dry-run: "shared
+    # bath/kitchen" is a building amenity or in-unit copy, not a room offer.
+    ("Spacious 3-2BR, Elev, Laundry", "shared laundry on site, shared kitchen amenity"),
+    ("4 Bed/2 Bath Remodeled Townhouse", "two large bedrooms and a shared bath, plus a suite"),
+])
+def test_shared_space_whole_apartment_not_rejected(title, body):
+    # A shared-X-only match must never auto-reject a whole unit (unrecoverable);
+    # at most it defers to the LLM.
+    assert rules.evaluate(mk(title=title, body=body, price=5400)).decision != "reject"
+
+
+def test_shared_space_alone_is_ambiguous():
+    # No strong room signal, just "shared bathroom" → demoted to the LLM.
+    r = rules.evaluate(mk(title="Room in a Victorian", body="shared bathroom down the hall"))
+    assert r.decision == "ambiguous" and r.reason_code == "shared_space_review"
+
+
+# --- Comps-based below-market rule (bed-adjusted active comp median) ---
 
 @pytest.mark.parametrize("price,decision,code", [
     (1200, "reject", "below_market_scam"),       # 24% of 5000 → auto-reject
@@ -112,3 +130,10 @@ def test_below_market_comps_thresholds(price, decision, code):
 def test_comps_rule_inert_without_median():
     # No hood / thin sample upstream → comp_median None → rule inert (auto-pass).
     assert rules.evaluate(mk(price=1200), comp_median=None).decision == "pass"
+
+
+def test_studio_not_flagged_against_studio_comps():
+    # Bed-adjusted comp (studio median ~$2.5k) → a $2,195 studio is normal, even
+    # though an all-beds hood median would be far higher.
+    r = rules.evaluate(mk(price=2195, beds=0, title="Remodeled Studio"), comp_median=2500)
+    assert r.decision != "reject"

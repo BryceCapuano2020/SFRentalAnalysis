@@ -38,15 +38,19 @@ _EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 _PHONE = re.compile(r"\b\d{3}[\s.\-]\d{3}[\s.\-]\d{4}\b")
 
 # --- Room / SRO offers miscategorized as apartments ---
-# Word-boundary offer phrasing only — must NOT hit "bedroom", "living room", or a
-# passing "roommate" mention in a normal apartment listing.
+# Strong, high-precision offer phrasing only — auto-reject. Word boundaries keep
+# it off "bedroom", "living room", or a passing "roommate" in a normal listing.
 _ROOM_OFFER = re.compile(
     r"\bSRO\b"
-    r"|\b(?:private|single|furnished|shared)\s+room\b"
-    r"|\brooms?\s+(?:for\s+rent|available|to\s+rent)\b"
-    r"|\bshared\s+(?:bath(?:room)?|kitchen)\b",
+    r"|\b(?:private|single|furnished)\s+room\b"
+    r"|\brooms?\s+(?:for\s+rent|available|to\s+rent)\b",
     re.I,
 )
+# Weak signal: "shared bath/kitchen" reads as a building amenity or in-unit copy
+# in whole apartments ("shared laundry", "two bedrooms and a shared bath") as
+# often as it flags a room, so it must NOT auto-reject (a false reject is
+# unrecoverable, §6) — demote to ambiguous and let the LLM decide.
+_SHARED_SPACE = re.compile(r"\bshared\s+(?:bath(?:room)?|kitchen)\b", re.I)
 
 # Hard price floor/ceiling (USD/month). Below the floor a "rental" is scam bait
 # or a miscategorized room/SRO — junk, not an apartment. The wide ceiling still
@@ -57,11 +61,13 @@ GATE_PRICE_MIN, GATE_PRICE_MAX = 1000, 50000
 PRICE_MIN, PRICE_MAX = GATE_PRICE_MIN, 30000
 
 # --- Comps-based below-market rule (DESIGN §5) ---
-# Self-gating: inert unless the listing's neighborhood has >= COMP_MIN_SAMPLE
-# active comps (thin/absent sample → comp_median is None upstream). Deep
-# discounts are scam bait; a false reject is unrecoverable (§6), so the milder
-# tier defers to the LLM rather than rejecting outright.
-COMP_MIN_SAMPLE = 5
+# Self-gating: inert unless the listing's neighborhood x bedroom bucket has
+# >= COMP_MIN_SAMPLE active comps (thin/absent bucket → comp_median is None
+# upstream). Comps are bed-adjusted so a normal studio isn't judged against a
+# hood median skewed by larger units. Deep discounts are scam bait; a false
+# reject is unrecoverable (§6), so the milder tier defers to the LLM. The
+# threshold is per bed-bucket, so it stays low to fire on day-one data.
+COMP_MIN_SAMPLE = 4
 BELOW_MARKET_AMBIGUOUS_FACTOR = 0.40  # price < 40% of comp median → LLM decides
 BELOW_MARKET_REJECT_FACTOR = 0.25     # price <= 25% of comp median → auto-reject
 
@@ -105,6 +111,10 @@ def evaluate(listing: ParsedListing, comp_median: int | None = None) -> RuleResu
             return RuleResult("reject", "below_market_scam")
         if listing.price < BELOW_MARKET_AMBIGUOUS_FACTOR * comp_median:
             return RuleResult("ambiguous", "below_market_review")
+
+    # Weak room signal: too noisy to auto-reject, too suspect to auto-pass.
+    if _SHARED_SPACE.search(text):
+        return RuleResult("ambiguous", "shared_space_review")
 
     # --- Auto-PASS: obvious clean ---
     price_ok = listing.price is not None and PRICE_MIN <= listing.price <= PRICE_MAX

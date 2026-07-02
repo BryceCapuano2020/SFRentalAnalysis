@@ -128,20 +128,24 @@ def upsert_listing(conn: psycopg.Connection, listing: ParsedListing,
 # --- COMPS (scam gate, step 5) --------------------------------------------
 
 def neighborhood_comp_median(conn: psycopg.Connection, neighborhood_id: int | None,
-                             min_sample: int) -> int | None:
-    """Median active rent for a neighborhood from mv_neighborhood_stats, or None
-    when the hood is unknown or its comp sample is too thin to trust. Feeds the
-    stage-1 below-market rule (self-gating on data availability)."""
-    if neighborhood_id is None:
+                             beds: int | None, min_sample: int) -> int | None:
+    """Median active rent for a neighborhood x bedroom bucket, or None when the
+    hood/beds is unknown or that bucket's active comp sample is too thin to
+    trust. Bed-adjusted (mv_neighborhood_stats is all-beds, which skews a studio
+    against larger units); a thin bucket falls back to inert, never to the
+    all-beds median. Feeds the stage-1 below-market rule (self-gating on data)."""
+    if neighborhood_id is None or beds is None:
         return None
     row = conn.execute(
-        "SELECT round(median_rent)::int, inventory FROM mv_neighborhood_stats "
-        "WHERE neighborhood_id = %s",
-        (neighborhood_id,),
+        "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY price), count(*) "
+        "FROM listings "
+        "WHERE neighborhood_id = %s AND beds = %s "
+        "AND delisted_at IS NULL AND price IS NOT NULL",
+        (neighborhood_id, beds),
     ).fetchone()
     if not row or row[0] is None or row[1] < min_sample:
         return None
-    return row[0]
+    return round(row[0])
 
 
 # --- LIFECYCLE (step 8) ----------------------------------------------------
