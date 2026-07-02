@@ -52,8 +52,22 @@ def test_missing_price_is_ambiguous():
     assert rules.evaluate(mk(price=None)).decision == "ambiguous"
 
 
-def test_implausible_price_is_ambiguous():
-    assert rules.evaluate(mk(price=50)).decision == "ambiguous"
+def test_below_market_but_plausible_price_is_ambiguous():
+    # In the hard-reject band's plausible range but below auto-pass floor
+    # (PRICE_MIN) → demoted from auto-pass to LLM, not rejected.
+    assert rules.evaluate(mk(price=200)).decision == "ambiguous"
+
+
+@pytest.mark.parametrize("price", [1_500_000, 840_000, 110_000, 80_000, 50_001, 99, 0])
+def test_implausible_price_auto_rejects(price):
+    r = rules.evaluate(mk(price=price))
+    assert r.decision == "reject" and r.reason_code == "implausible_price"
+
+
+@pytest.mark.parametrize("price", [100, 50_000])
+def test_price_gate_boundaries_are_plausible(price):
+    # Inclusive bounds: exactly at the edges is not an implausible-price reject.
+    assert rules.evaluate(mk(price=price)).reason_code != "implausible_price"
 
 
 def test_price_rule_disabled_by_default(monkeypatch):

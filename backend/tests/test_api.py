@@ -127,6 +127,23 @@ def test_distribution_buckets_cover_all(db):
     assert sum(b["count"] for b in r["buckets"]) == len(prices)
 
 
+def test_distribution_clamps_outlier_to_top_bucket(db):
+    # A lone typo'd/miscategorized price ($1.5M for-sale post) must not stretch
+    # the axis and flatten every real bucket. Real rents spread across the band;
+    # the outlier folds into the (clamped) top bucket, counts are conserved.
+    h = hoods(db)[0]
+    real = [2000, 5000, 10000, 20000, 40000]
+    for i, p in enumerate(real + [1_500_000]):
+        ins(db, 200 + i, h, price=p, seen=2)
+    db.commit()
+    r = client.get("/api/stats/distribution").json()["buckets"]
+    assert len(r) == 12
+    assert r[-1]["max"] <= 50000                 # axis clamped, not 1.5M
+    assert r[-1]["count"] == 1                   # outlier isolated up top
+    assert sum(b["count"] for b in r) == 6       # nothing dropped
+    assert sum(1 for b in r if b["count"]) >= 4  # bulk keeps its resolution
+
+
 # --- inventory ------------------------------------------------------------
 
 def test_inventory_active_by_beds(db):

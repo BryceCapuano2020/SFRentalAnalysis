@@ -11,6 +11,10 @@ import psycopg
 
 WINDOW_DAYS = {"30d": 30, "90d": 90, "180d": 180, "365d": 365}
 
+# Rent-histogram axis ceiling (USD/mo). Real SF rents top out well below this;
+# matches the stage-1 gate hard-reject bound (scam.rules.GATE_PRICE_MAX).
+PRICE_CAP = 50000
+
 # days-on-market in whole days from first_seen to delisted (or now, if active).
 _DOM = "extract(epoch from (coalesce(l.delisted_at, now()) - l.first_seen)) / 86400.0"
 
@@ -139,17 +143,22 @@ def distribution(conn: psycopg.Connection, hood: int | None, beds: int | None,
     ]
     if not prices:
         return {"buckets": []}
-    lo, hi = min(prices), max(prices)
-    if hi == lo:
+    # Clamp the top of the range to a plausible rent ceiling so a lone typo'd
+    # or miscategorized price (e.g. a $1.5M for-sale post) that ever slips the
+    # scam gate can't stretch the axis and flatten every real bucket. Values
+    # above the ceiling fold into the top bucket. Ceiling matches the stage-1
+    # gate's hard-reject bound (scam.rules.GATE_PRICE_MAX).
+    lo, hi = min(prices), min(max(prices), PRICE_CAP)
+    if hi <= lo:
         return {"buckets": [{"min": lo, "max": lo, "count": len(prices)}]}
     width = (hi - lo) / n_buckets
     buckets = []
     for i in range(n_buckets):
         bmin, bmax = lo + i * width, lo + (i + 1) * width
-        # right-open bins except the last, which includes the max value.
-        in_bin = ((lambda p: bmin <= p <= bmax) if i == n_buckets - 1
-                  else (lambda p: bmin <= p < bmax))
-        count = sum(1 for p in prices if in_bin(p))
+        # Right-open bins; the last bin is unbounded above so clamped outliers
+        # land there rather than being dropped.
+        count = (sum(1 for p in prices if p >= bmin) if i == n_buckets - 1
+                 else sum(1 for p in prices if bmin <= p < bmax))
         buckets.append({"min": round(bmin), "max": round(bmax), "count": count})
     return {"buckets": buckets}
 

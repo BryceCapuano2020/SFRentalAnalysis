@@ -35,8 +35,12 @@ _OFFPLATFORM_FUNNEL = re.compile(
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 _PHONE = re.compile(r"\b\d{3}[\s.\-]\d{3}[\s.\-]\d{4}\b")
 
-# Plausibility bounds for a real SF rent (USD/month).
+# Auto-pass plausibility band for a real SF rent (USD/month).
 PRICE_MIN, PRICE_MAX = 300, 30000
+# Hard-reject band: values outside this are typo'd/miscategorized (for-sale
+# posts, price typos) — junk, not rentals. Wider than the auto-pass band so
+# genuinely high-end but real rents still route to the LLM, not auto-reject.
+GATE_PRICE_MIN, GATE_PRICE_MAX = 100, 50000
 # Below-market factor for the (disabled) comps rule.
 BELOW_MARKET_FACTOR = 0.5
 
@@ -58,6 +62,10 @@ def evaluate(listing: ParsedListing, comp_median: int | None = None) -> RuleResu
     has_photos = listing.image_count > 0
 
     # --- Auto-REJECT: high-precision signals ---
+    # Implausible price → miscategorized/typo'd, never a real rental.
+    if listing.price is not None and not (
+            GATE_PRICE_MIN <= listing.price <= GATE_PRICE_MAX):
+        return RuleResult("reject", "implausible_price")
     if _WIRE.search(text):
         return RuleResult("reject", "wire_transfer")
     if _ABSENT_LANDLORD.search(text):
