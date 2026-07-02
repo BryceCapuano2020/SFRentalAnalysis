@@ -5,6 +5,7 @@ import type {
   BudgetResponse,
   DistributionResponse,
   InventoryResponse,
+  PriceCutsResponse,
   ScamRateResponse,
   TrendsResponse,
   VelocityResponse,
@@ -180,6 +181,34 @@ export function scamRateOption(res: ScamRateResponse): EChartsOption {
         data: res.points.map((p) => p.scam_rate),
         lineStyle: { color: PALETTE[0], width: 2 },
         itemStyle: { color: PALETTE[0] },
+      },
+    ],
+  };
+}
+
+// Price cuts & reposts: two grouped daily bar series — motivated-landlord and
+// churn signals over the window.
+export function priceCutsOption(res: PriceCutsResponse): EChartsOption {
+  const days = res.events.map((e) => e.day);
+  return {
+    legend: { data: ['Price cuts', 'Reposts'] },
+    tooltip: { trigger: 'axis' },
+    xAxis: { type: 'category', data: days },
+    yAxis: { type: 'value' },
+    series: [
+      {
+        name: 'Price cuts',
+        type: 'bar',
+        data: res.events.map((e) => e.price_cuts),
+        itemStyle: { color: PALETTE[0], borderRadius: [2, 2, 0, 0] },
+        barMaxWidth: BAR_MAX_WIDTH,
+      },
+      {
+        name: 'Reposts',
+        type: 'bar',
+        data: res.events.map((e) => e.reposts),
+        itemStyle: { color: PALETTE[1], borderRadius: [2, 2, 0, 0] },
+        barMaxWidth: BAR_MAX_WIDTH,
       },
     ],
   };

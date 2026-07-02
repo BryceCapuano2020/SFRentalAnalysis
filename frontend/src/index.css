@@ -391,6 +391,9 @@ tbody tr:hover {
 .vs-good { color: var(--pine); }
 .vs-over { color: #c2695f; }
 
+/* Price-drop cell: pine — a motivated-landlord signal. */
+.price-cut { color: var(--pine); }
+
 /* Listing title links: pine only on hover. */
 .link-title {
   color: var(--ink);

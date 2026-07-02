@@ -8,6 +8,7 @@ import { AsyncState, Card, Stat } from '../components/ui';
 import {
   distributionOption,
   inventoryOption,
+  priceCutsOption,
   scamRateOption,
   trendOption,
   velocityOption,
@@ -17,6 +18,7 @@ import {
   useInventory,
   useLastRun,
   useNeighborhoodStats,
+  usePriceCuts,
   useScamRate,
   useTrends,
   useVelocity,
@@ -39,6 +41,7 @@ export function Dashboard() {
   const distribution = useDistribution(statFilter);
   const inventory = useInventory(filters.hood);
   const scam = useScamRate(filters.window);
+  const priceCuts = usePriceCuts(filters.window);
   const lastRun = useLastRun();
 
   const scamPct = scam.data ? fmtPct(scam.data.overall_rate) : '—';
@@ -177,6 +180,30 @@ export function Dashboard() {
           <AsyncState isLoading={scam.isLoading} isError={scam.isError}>
             {scam.data && (
               <Chart option={scamRateOption(scam.data)} height={260} />
+            )}
+          </AsyncState>
+        </Card>
+
+        <Card
+          title="Price cuts & reposts"
+          sub={
+            priceCuts.data?.avg_cut_pct != null
+              ? `avg cut ${priceCuts.data.avg_cut_pct}%`
+              : 'motivated landlords'
+          }
+          span={12}
+        >
+          <AsyncState
+            isLoading={priceCuts.isLoading}
+            isError={priceCuts.isError}
+            isEmpty={
+              !priceCuts.data?.events.some(
+                (e) => e.price_cuts > 0 || e.reposts > 0,
+              )
+            }
+          >
+            {priceCuts.data && (
+              <Chart option={priceCutsOption(priceCuts.data)} height={260} />
             )}
           </AsyncState>
         </Card>

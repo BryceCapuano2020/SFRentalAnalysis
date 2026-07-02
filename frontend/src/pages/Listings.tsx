@@ -11,13 +11,21 @@ import {
   concessionLabel,
   fmtDate,
   fmtInt,
+  fmtPriceCut,
   fmtUsd,
   fmtVsMarket,
   vsMarketClass,
 } from '../utils/format';
 import type { Listing } from '../api/types';
 
-type SortKey = 'price' | 'beds' | 'sqft' | 'posted' | 'dom' | 'vs_market';
+type SortKey =
+  | 'price'
+  | 'beds'
+  | 'sqft'
+  | 'posted'
+  | 'dom'
+  | 'vs_market'
+  | 'price_cut';
 const HEADERS: { label: string; key?: SortKey; num?: boolean }[] = [
   { label: 'Title' },
   { label: 'Price', key: 'price', num: true },
@@ -28,6 +36,7 @@ const HEADERS: { label: string; key?: SortKey; num?: boolean }[] = [
   { label: 'Posted', key: 'posted' },
   { label: 'DOM', key: 'dom', num: true },
   { label: 'VS MKT', key: 'vs_market', num: true },
+  { label: 'Δ PRICE', key: 'price_cut', num: true },
 ];
 
 // Title/tooltip for the fair-price gauge cell.
@@ -41,6 +50,12 @@ const vsTitle = (l: Listing): string => {
   } listings`;
 };
 
+// Title/tooltip for the price-drop cell.
+const cutTitle = (l: Listing): string =>
+  l.price_cut == null
+    ? 'No price drop on the latest change'
+    : `Dropped ${fmtPriceCut(l.price_cut)} on ${fmtDate(l.price_cut.since)}`;
+
 const PAGE_SIZE = 25;
 
 export function Listings() {
@@ -51,6 +66,7 @@ export function Listings() {
   const [maxPrice, setMaxPrice] = useState<string>('');
   const [hasConcession, setHasConcession] = useState(false);
   const [goodValue, setGoodValue] = useState(false);
+  const [priceDrops, setPriceDrops] = useState(false);
   const [new24, setNew24] = useState(false);
   const [sortKey, setSortKey] = useState<SortKey>('posted');
   const [sortDesc, setSortDesc] = useState(true);
@@ -63,12 +79,13 @@ export function Listings() {
       min_price: minPrice ? Number(minPrice) : undefined,
       max_price: maxPrice ? Number(maxPrice) : undefined,
       has_concession: hasConcession || undefined,
+      has_price_cut: priceDrops || undefined,
       value: goodValue ? 'good' : undefined,
       first_seen_hours: new24 ? 24 : undefined,
       sort: `${sortDesc ? '-' : ''}${sortKey}` as ListingSort,
       page,
     }),
-    [hood, beds, minPrice, maxPrice, hasConcession, goodValue, new24, sortKey, sortDesc, page],
+    [hood, beds, minPrice, maxPrice, hasConcession, goodValue, priceDrops, new24, sortKey, sortDesc, page],
   );
 
   // Deep-link to the RSS feed with the current hood/beds/max-price/concession
@@ -192,6 +209,17 @@ export function Listings() {
         >
           Good value
         </button>
+        <button
+          type="button"
+          className={`filter-chip ${priceDrops ? 'active' : ''}`}
+          aria-pressed={priceDrops}
+          onClick={() => {
+            setPriceDrops((v) => !v);
+            resetPage();
+          }}
+        >
+          Price drops
+        </button>
         <div className="field check">
           <input
             id="l-new24"
@@ -273,6 +301,12 @@ export function Listings() {
                         title={vsTitle(l)}
                       >
                         {fmtVsMarket(l.vs_market)}
+                      </td>
+                      <td
+                        className={`num ${l.price_cut ? 'price-cut' : ''}`}
+                        title={cutTitle(l)}
+                      >
+                        {fmtPriceCut(l.price_cut)}
                       </td>
                     </tr>
                   ))}

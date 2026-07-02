@@ -125,6 +125,14 @@ export interface ScamRateResponse {
   overall_rate: number;
 }
 
+// Latest price decrease vs the listing's previous observed price. Null when the
+// last change was a raise / no change — a motivated-landlord signal.
+export interface PriceCut {
+  amount: number; // signed dollars, negative (the drop), e.g. -150
+  pct: number; // signed fraction, e.g. -0.04
+  since: string; // ISO datetime of the cut
+}
+
 export interface Listing {
   cl_post_id: number;
   title: string;
@@ -140,6 +148,7 @@ export interface Listing {
   concessions: string[]; // canonical labels, e.g. ['month_free','no_deposit']
   vs_market: number | null; // price vs hood×beds comp median; -0.12 = 12% below
   comp_count: number | null; // size of that comp bucket (null when no comps)
+  price_cut: PriceCut | null; // latest decrease; null when last change was a raise
 }
 
 export interface Paginated<T> {
@@ -197,7 +206,9 @@ export type ListingSort =
   | 'dom'
   | '-dom'
   | 'vs_market'
-  | '-vs_market';
+  | '-vs_market'
+  | 'price_cut'
+  | '-price_cut';
 
 export interface ListingsFilter {
   hood?: number;
@@ -207,6 +218,7 @@ export interface ListingsFilter {
   min_sqft?: number;
   active?: boolean;
   has_concession?: boolean;
+  has_price_cut?: boolean; // only listings whose latest price change was a cut
   value?: 'good'; // vs_market <= -0.10
   first_seen_hours?: number; // only listings first seen within this window
   sort?: ListingSort;

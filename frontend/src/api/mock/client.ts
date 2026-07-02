@@ -266,6 +266,7 @@ export const mockClient: ApiClient = {
       if (f.active && l.days_on_market !== null && l.days_on_market > 90)
         return false;
       if (f.has_concession && l.concessions.length === 0) return false;
+      if (f.has_price_cut && l.price_cut == null) return false;
       if (f.value === 'good' && !(l.vs_market != null && l.vs_market <= -0.1))
         return false;
       return true;
@@ -377,6 +378,8 @@ function sortListings(rows: Listing[], sort?: string): Listing[] {
         return l.posted_at ? Date.parse(l.posted_at) : 0;
       case 'vs_market':
         return l.vs_market ?? Infinity; // nulls last
+      case 'price_cut':
+        return l.price_cut?.pct ?? Infinity; // nulls last (biggest drop = most negative)
       default:
         return 0;
     }
@@ -430,6 +433,15 @@ function buildListings(): Listing[] {
     // ~20% carry a concession — a realistic soft-market share.
     const concessions =
       rand() < 0.2 ? [CONCESSIONS[Math.floor(rand() * CONCESSIONS.length)]] : [];
+    // ~18% have a recent price drop (motivated landlord); 2–10% off.
+    const drop = rand() < 0.18 ? Math.round(price * (0.02 + rand() * 0.08)) : 0;
+    const price_cut = drop
+      ? {
+          amount: -drop,
+          pct: +(-drop / price).toFixed(4),
+          since: isoDay(Math.round(rand() * (dom + 1))) + 'T12:00:00Z',
+        }
+      : null;
     rows.push({
       cl_post_id: 7700000000 + i,
       title: titles[Math.floor(rand() * titles.length)],
@@ -445,6 +457,7 @@ function buildListings(): Listing[] {
       concessions,
       vs_market: null,
       comp_count: null,
+      price_cut,
     });
   }
   // Fair-price gauge: price vs the median of same hood×beds comps (>= 4 rows),

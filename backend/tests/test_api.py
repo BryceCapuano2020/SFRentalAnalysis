@@ -365,6 +365,58 @@ def test_listings_value_good_filter_and_sort(db):
     assert vs == sorted(vs)                     # ascending, cheapest-vs-market first
 
 
+# --- listings price_cut (motivated-landlord signal) -----------------------
+
+def ph(db, pid, *drops):
+    """Seed price_history rows: drops = (price, days_ago) in cycle order."""
+    for price, days in drops:
+        db.execute(
+            "INSERT INTO price_history (cl_post_id, price, observed_at) "
+            "VALUES (%s, %s, %s)", (pid, price, ts(days)))
+
+
+def test_listings_price_cut_latest_decrease_wins(db):
+    a = hoods(db)[0]
+    for pid in range(1, 6):
+        ins(db, pid, a, beds=1, seen=12)
+    ph(db, 1, (3000, 8), (2850, 3))               # plain cut: -150 (-5%)
+    ph(db, 2, (3000, 10), (3500, 6), (3300, 2))   # raise-then-cut: -200 wins
+    ph(db, 3, (3000, 5), (3000, 2))               # no change → null
+    ph(db, 4, (2700, 6), (3000, 2))               # cut-then-raise: raise → null
+    # pid 5: no history at all → null
+    db.commit()
+
+    rows = {r["cl_post_id"]: r
+            for r in client.get("/api/listings").json()["data"]}
+    c1 = rows[1]["price_cut"]
+    assert c1 is not None and c1["amount"] == -150 and c1["pct"] == -0.05
+    assert c1["since"].startswith(ts(3).date().isoformat())
+    c2 = rows[2]["price_cut"]
+    assert c2["amount"] == -200 and c2["pct"] == -0.0571   # 200/3500 most recent
+    assert rows[3]["price_cut"] is None
+    assert rows[4]["price_cut"] is None                    # last move was a raise
+    assert rows[5]["price_cut"] is None                    # no history
+
+
+def test_listings_has_price_cut_filter_and_sort(db):
+    a = hoods(db)[0]
+    for pid in range(1, 4):
+        ins(db, pid, a, beds=1, seen=12)
+    ph(db, 1, (3000, 8), (2850, 3))               # cut -5%
+    ph(db, 2, (4000, 8), (3600, 3))               # cut -10% (bigger)
+    ph(db, 3, (3000, 5), (3000, 2))               # no cut
+    db.commit()
+
+    cut = client.get("/api/listings", params={"has_price_cut": "true"}).json()
+    assert cut["total"] == 2
+    assert {r["cl_post_id"] for r in cut["data"]} == {1, 2}
+
+    # sort ascending by cut pct → biggest % drop first; non-cut rows land last.
+    asc = client.get("/api/listings", params={"sort": "price_cut"}).json()["data"]
+    assert [r["cl_post_id"] for r in asc[:2]] == [2, 1]    # -10% before -5%
+    assert asc[-1]["cl_post_id"] == 3 and asc[-1]["price_cut"] is None
+
+
 # --- listings geo (map markers) -------------------------------------------
 
 def test_listings_geo_active_and_geocoded_only(db):

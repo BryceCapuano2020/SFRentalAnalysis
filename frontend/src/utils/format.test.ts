@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   bedsLabel,
   fmtDelta,
+  fmtPriceCut,
   fmtUsd,
   fmtUsd2,
   fmtVsMarket,
@@ -30,6 +31,13 @@ describe('formatters', () => {
     expect(fmtVsMarket(0.1)).toBe('+10%');
     expect(fmtVsMarket(0)).toBe('0%');
     expect(fmtVsMarket(null)).toBe('—');
+  });
+
+  it('fmtPriceCut renders a signed pine value, em-dash on null', () => {
+    expect(fmtPriceCut({ amount: -150, pct: -0.04, since: '2026-07-01' })).toBe(
+      '−$150 (−4%)',
+    );
+    expect(fmtPriceCut(null)).toBe('—');
   });
 
   it('vsMarketClass colors by threshold', () => {

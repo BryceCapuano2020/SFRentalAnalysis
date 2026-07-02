@@ -25,6 +25,9 @@ PRICE_CAP = 50000
 # days-on-market in whole days from first_seen to delisted (or now, if active).
 _DOM = "extract(epoch from (coalesce(l.delisted_at, now()) - l.first_seen)) / 86400.0"
 
+# Signed % of the latest decrease; NULL for non-cut rows so they sort NULLS LAST.
+_CUT_PCT = "CASE WHEN cu.price < cu.prev THEN (cu.price - cu.prev)::float / cu.prev END"
+
 _SORT_COLS = {
     "price": "l.price",
     "beds": "l.beds",
@@ -32,6 +35,7 @@ _SORT_COLS = {
     "posted": "l.posted_at",
     "dom": "days_on_market",
     "vs_market": "vs_market",
+    "price_cut": _CUT_PCT,
 }
 
 # Budget explorer: neighborhoods below this active-listing count are demoted in
@@ -351,9 +355,15 @@ def price_cuts(conn: psycopg.Connection, since: datetime | None) -> dict:
 
 # --- listings --------------------------------------------------------------
 
-# Active hood x beds comp medians (>= COMP_MIN_SAMPLE). Joined once to price
-# every row against its bucket, so vs_market and value=good avoid an N+1.
-_COMPS_CTE = """
+# Two set-wise CTEs joined once per row (no N+1):
+#   comps — active hood x beds comp medians (>= COMP_MIN_SAMPLE) for vs_market /
+#           value=good.
+#   cuts  — each listing's MOST RECENT price change (price <> previous observed
+#           price). A decrease surfaces as price_cut; a raise/no-change yields
+#           NULL cut fields. lag() compares to the prior row, whose price equals
+#           the last distinct price (consecutive equals collapse), so it is the
+#           true previous price.
+_CTES = """
     WITH comps AS (
       SELECT neighborhood_id, beds,
              percentile_cont(0.5) WITHIN GROUP (ORDER BY price) AS median,
@@ -363,6 +373,18 @@ _COMPS_CTE = """
         AND neighborhood_id IS NOT NULL AND beds IS NOT NULL
       GROUP BY neighborhood_id, beds
       HAVING count(*) >= %(comp_min)s
+    ),
+    cuts AS (
+      SELECT DISTINCT ON (cl_post_id)
+             cl_post_id, price, prev, observed_at
+      FROM (
+        SELECT cl_post_id, price, observed_at, id,
+               lag(price) OVER (PARTITION BY cl_post_id
+                                ORDER BY observed_at, id) AS prev
+        FROM price_history
+      ) t
+      WHERE prev IS NOT NULL AND price <> prev
+      ORDER BY cl_post_id, observed_at DESC, id DESC
     )
 """
 
@@ -370,7 +392,8 @@ _COMPS_CTE = """
 def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
              min_price: int | None, max_price: int | None, min_sqft: int | None,
              active: bool | None, has_concession: bool | None,
-             value: str | None, first_seen_hours: int | None, sort: str | None,
+             has_price_cut: bool | None, value: str | None,
+             first_seen_hours: int | None, sort: str | None,
              page: int, page_size: int = 25) -> dict:
     where, params = ["TRUE"], {"comp_min": COMP_MIN_SAMPLE}
     if hood is not None:
@@ -392,6 +415,8 @@ def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
         where.append("l.delisted_at IS NOT NULL")
     if has_concession:
         where.append("cardinality(l.concessions) > 0")
+    if has_price_cut:
+        where.append("cu.price < cu.prev")
     if value == "good":
         # vs_market <= VS_MARKET_GOOD  <=>  price <= (1+VS_MARKET_GOOD)*median;
         # NULL median comparison is false → thin buckets excluded, as intended.
@@ -400,9 +425,10 @@ def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
     clause = " AND ".join(where)
 
     total = conn.execute(
-        f"{_COMPS_CTE} SELECT count(*) FROM listings l "
+        f"{_CTES} SELECT count(*) FROM listings l "
         "LEFT JOIN comps c ON c.neighborhood_id = l.neighborhood_id "
         "AND c.beds = l.beds "
+        "LEFT JOIN cuts cu ON cu.cl_post_id = l.cl_post_id "
         f"WHERE {clause}",
         params,
     ).fetchone()[0]
@@ -416,16 +442,20 @@ def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
     params |= {"limit": page_size, "offset": (page - 1) * page_size}
     rows = conn.execute(
         f"""
-        {_COMPS_CTE}
+        {_CTES}
         SELECT l.cl_post_id, l.title, l.price, l.beds, l.baths::float, l.sqft,
                n.name AS neighborhood, l.posted_at, l.first_seen,
                round({_DOM})::int AS days_on_market, l.url, l.concessions,
                round((l.price / c.median - 1)::numeric, 4)::float AS vs_market,
-               c.n::int AS comp_count
+               c.n::int AS comp_count,
+               CASE WHEN cu.price < cu.prev THEN cu.price - cu.prev END AS cut_amount,
+               round({_CUT_PCT}::numeric, 4)::float AS cut_pct,
+               CASE WHEN cu.price < cu.prev THEN cu.observed_at END AS cut_since
         FROM listings l
         LEFT JOIN neighborhoods n ON n.id = l.neighborhood_id
         LEFT JOIN comps c ON c.neighborhood_id = l.neighborhood_id
                          AND c.beds = l.beds
+        LEFT JOIN cuts cu ON cu.cl_post_id = l.cl_post_id
         WHERE {clause}
         ORDER BY {order}, l.cl_post_id
         LIMIT %(limit)s OFFSET %(offset)s
@@ -437,7 +467,9 @@ def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
          "baths": r[4], "sqft": r[5], "neighborhood": r[6], "posted_at": r[7],
          "first_seen": r[8], "days_on_market": r[9], "url": r[10],
          "concessions": r[11], "vs_market": r[12],
-         "comp_count": r[13] if r[12] is not None else None}
+         "comp_count": r[13] if r[12] is not None else None,
+         "price_cut": ({"amount": r[14], "pct": r[15], "since": r[16]}
+                       if r[14] is not None else None)}
         for r in rows
     ]
     return {"data": data, "page": page, "total": total}

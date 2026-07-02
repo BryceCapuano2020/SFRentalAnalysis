@@ -1,5 +1,7 @@
 // Display formatters — shared across tables and charts.
 
+import type { PriceCut } from '../api/types';
+
 export const fmtUsd = (v: number | null | undefined): string =>
   v == null ? '—' : `$${Math.round(v).toLocaleString('en-US')}`;
 
@@ -32,6 +34,15 @@ export const vsMarketClass = (v: number | null | undefined): string => {
   if (v <= -0.05) return 'vs-good';
   if (v >= 0.1) return 'vs-over';
   return '';
+};
+
+// Price-cut cell: pine "−$150 (−4%)" for a drop, em-dash otherwise. Uses the
+// U+2212 minus glyph to match the report theme's signed numerals.
+export const fmtPriceCut = (c: PriceCut | null | undefined): string => {
+  if (c == null) return '—';
+  const dollars = fmtUsd(Math.abs(c.amount)); // "$150"
+  const pct = Math.abs(Math.round(c.pct * 100));
+  return `−${dollars} (−${pct}%)`;
 };
 
 export const bedsLabel = (b: number | null | undefined): string => {

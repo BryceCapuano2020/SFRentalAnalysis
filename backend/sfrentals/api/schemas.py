@@ -108,6 +108,13 @@ class PriceCutsResponse(BaseModel):
     avg_cut_pct: float | None
 
 
+class PriceCut(BaseModel):
+    """The listing's latest price decrease vs its previous observed price."""
+    amount: int    # signed dollars, negative (the drop)
+    pct: float     # signed fraction, e.g. -0.04
+    since: datetime
+
+
 class Listing(BaseModel):
     cl_post_id: int
     title: str
@@ -123,6 +130,7 @@ class Listing(BaseModel):
     concessions: list[str]
     vs_market: float | None  # price vs neighborhood x beds comp median; null if thin
     comp_count: int | None   # size of that comp bucket (for the tooltip)
+    price_cut: PriceCut | None  # latest decrease; null when last change was a raise
 
 
 class ListingsResponse(BaseModel):
