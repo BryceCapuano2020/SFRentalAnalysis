@@ -121,6 +121,8 @@ class Listing(BaseModel):
     days_on_market: int | None
     url: str
     concessions: list[str]
+    vs_market: float | None  # price vs neighborhood x beds comp median; null if thin
+    comp_count: int | None   # size of that comp bucket (for the tooltip)
 
 
 class ListingsResponse(BaseModel):

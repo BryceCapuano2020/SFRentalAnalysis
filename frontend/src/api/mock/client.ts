@@ -266,6 +266,8 @@ export const mockClient: ApiClient = {
       if (f.active && l.days_on_market !== null && l.days_on_market > 90)
         return false;
       if (f.has_concession && l.concessions.length === 0) return false;
+      if (f.value === 'good' && !(l.vs_market != null && l.vs_market <= -0.1))
+        return false;
       return true;
     });
     rows = sortListings(rows, f.sort);
@@ -373,6 +375,8 @@ function sortListings(rows: Listing[], sort?: string): Listing[] {
         return l.days_on_market ?? 0;
       case 'posted':
         return l.posted_at ? Date.parse(l.posted_at) : 0;
+      case 'vs_market':
+        return l.vs_market ?? Infinity; // nulls last
       default:
         return 0;
     }
@@ -439,7 +443,26 @@ function buildListings(): Listing[] {
       days_on_market: dom,
       url: `https://sfbay.craigslist.org/sfc/apa/d/listing/${7700000000 + i}.html`,
       concessions,
+      vs_market: null,
+      comp_count: null,
     });
+  }
+  // Fair-price gauge: price vs the median of same hood×beds comps (>= 4 rows),
+  // mirroring the backend. Thin buckets stay null.
+  const COMP_MIN = 4;
+  const buckets = new Map<string, Listing[]>();
+  for (const l of rows) {
+    if (l.neighborhood == null || l.beds == null || l.price == null) continue;
+    const key = `${l.neighborhood}|${l.beds}`;
+    (buckets.get(key) ?? buckets.set(key, []).get(key)!).push(l);
+  }
+  for (const group of buckets.values()) {
+    if (group.length < COMP_MIN) continue;
+    const med = median(group.map((l) => l.price))!;
+    for (const l of group) {
+      l.vs_market = +((l.price! - med) / med).toFixed(4);
+      l.comp_count = group.length;
+    }
   }
   cache = rows;
   return rows;

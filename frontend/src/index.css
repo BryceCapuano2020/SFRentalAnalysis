@@ -387,6 +387,10 @@ tbody tr:hover {
 .delta-up { color: var(--pos); }
 .delta-down { color: var(--neg); }
 
+/* Fair-price gauge cell: pine below market, muted red notably over (default ink). */
+.vs-good { color: var(--pine); }
+.vs-over { color: #c2695f; }
+
 /* Listing title links: pine only on hover. */
 .link-title {
   color: var(--ink);
@@ -425,6 +429,30 @@ tbody tr:hover {
 }
 .field.check label {
   cursor: pointer;
+}
+
+/* Quick-filter chip (toggle) — pine wash when active, matches the report theme. */
+.filter-chip {
+  height: 34px;
+  padding: 0 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--dim);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.filter-chip:hover {
+  border-color: var(--pine);
+  color: var(--ink);
+}
+.filter-chip.active {
+  border-color: var(--pine);
+  background: var(--pine-wash);
+  color: var(--pine);
 }
 
 .table-wrap {

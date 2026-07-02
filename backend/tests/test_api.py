@@ -305,6 +305,54 @@ def test_listings_rejects_bad_sort(db):
     assert client.get("/api/listings", params={"sort": "bogus"}).status_code == 422
 
 
+# --- fair-price gauge (vs_market) -----------------------------------------
+
+def test_listings_vs_market_exact_math(db):
+    # The comp median is over ALL active hood x beds listings (subject included),
+    # matching persist.neighborhood_comp_median. beds=1: {2000,2400,3000,3000,
+    # 3000,4000} → median 3000. The 2400 listing is exactly 20% below.
+    a = hoods(db)[0]
+    for i, p in enumerate((2000, 3000, 3000, 3000, 4000)):
+        ins(db, 10 + i, a, price=p, beds=1, seen=1)
+    ins(db, 99, a, price=2400, beds=1, seen=1)
+    db.commit()
+    rows = {r["cl_post_id"]: r
+            for r in client.get("/api/listings").json()["data"]}
+    assert rows[99]["vs_market"] == -0.2
+    assert rows[99]["comp_count"] == 6          # 5 seeded + the 2400 subject
+    assert rows[10]["vs_market"] == round(2000 / 3000 - 1, 4)
+
+
+def test_listings_vs_market_null_when_thin_or_absent(db):
+    # 3 comps in a bucket is below COMP_MIN_SAMPLE (4) → vs_market null.
+    a, b = hoods(db)[:2]
+    for i, p in enumerate((3000, 3100, 3200)):
+        ins(db, 10 + i, a, price=p, beds=1, seen=1)
+    ins(db, 50, b, price=3000, beds=2, seen=1)   # lone bucket → null too
+    db.commit()
+    rows = {r["cl_post_id"]: r
+            for r in client.get("/api/listings").json()["data"]}
+    assert all(rows[i]["vs_market"] is None and rows[i]["comp_count"] is None
+               for i in (10, 11, 12, 50))
+
+
+def test_listings_value_good_filter_and_sort(db):
+    # 7 active comps, median = 4th value = 3000; good value = vs_market <= -0.10
+    # i.e. price <= 2700. The 2700 boundary is inclusive; 2701 just misses.
+    a = hoods(db)[0]
+    prices = {1: 2000, 2: 2700, 3: 2701, 4: 3000, 5: 3000, 6: 3000, 7: 3000}
+    for pid, p in prices.items():
+        ins(db, pid, a, price=p, beds=1, seen=1)
+    db.commit()
+    good = client.get("/api/listings", params={"value": "good"}).json()
+    assert {r["cl_post_id"] for r in good["data"]} == {1, 2}   # 2700 boundary in
+    assert good["total"] == 2
+
+    asc = client.get("/api/listings", params={"sort": "vs_market"}).json()["data"]
+    vs = [r["vs_market"] for r in asc]
+    assert vs == sorted(vs)                     # ascending, cheapest-vs-market first
+
+
 # --- listings geo (map markers) -------------------------------------------
 
 def test_listings_geo_active_and_geocoded_only(db):

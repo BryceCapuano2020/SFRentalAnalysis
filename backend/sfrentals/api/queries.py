@@ -9,7 +9,14 @@ from datetime import datetime, timedelta, timezone
 
 import psycopg
 
+from ..scam.rules import COMP_MIN_SAMPLE
+
 WINDOW_DAYS = {"30d": 30, "90d": 90, "180d": 180, "365d": 365}
+
+# Fair-price gauge: a listing's price vs the median of its active neighborhood x
+# beds comps (same basis as persist.neighborhood_comp_median, min sample
+# COMP_MIN_SAMPLE). value=good surfaces listings priced at/below this discount.
+VS_MARKET_GOOD = -0.10
 
 # Rent-histogram axis ceiling (USD/mo). Real SF rents top out well below this;
 # matches the stage-1 gate hard-reject bound (scam.rules.GATE_PRICE_MAX).
@@ -24,6 +31,7 @@ _SORT_COLS = {
     "sqft": "l.sqft",
     "posted": "l.posted_at",
     "dom": "days_on_market",
+    "vs_market": "vs_market",
 }
 
 # Budget explorer: neighborhoods below this active-listing count are demoted in
@@ -343,11 +351,28 @@ def price_cuts(conn: psycopg.Connection, since: datetime | None) -> dict:
 
 # --- listings --------------------------------------------------------------
 
+# Active hood x beds comp medians (>= COMP_MIN_SAMPLE). Joined once to price
+# every row against its bucket, so vs_market and value=good avoid an N+1.
+_COMPS_CTE = """
+    WITH comps AS (
+      SELECT neighborhood_id, beds,
+             percentile_cont(0.5) WITHIN GROUP (ORDER BY price) AS median,
+             count(*) AS n
+      FROM listings
+      WHERE delisted_at IS NULL AND price IS NOT NULL
+        AND neighborhood_id IS NOT NULL AND beds IS NOT NULL
+      GROUP BY neighborhood_id, beds
+      HAVING count(*) >= %(comp_min)s
+    )
+"""
+
+
 def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
              min_price: int | None, max_price: int | None, min_sqft: int | None,
-             active: bool | None, has_concession: bool | None, sort: str | None,
+             active: bool | None, has_concession: bool | None,
+             value: str | None, sort: str | None,
              page: int, page_size: int = 25) -> dict:
-    where, params = ["TRUE"], {}
+    where, params = ["TRUE"], {"comp_min": COMP_MIN_SAMPLE}
     if hood is not None:
         where.append("l.neighborhood_id = %(hood)s"); params["hood"] = hood
     if beds is not None:
@@ -364,10 +389,19 @@ def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
         where.append("l.delisted_at IS NOT NULL")
     if has_concession:
         where.append("cardinality(l.concessions) > 0")
+    if value == "good":
+        # vs_market <= VS_MARKET_GOOD  <=>  price <= (1+VS_MARKET_GOOD)*median;
+        # NULL median comparison is false → thin buckets excluded, as intended.
+        where.append("l.price <= %(good_factor)s * c.median")
+        params["good_factor"] = 1 + VS_MARKET_GOOD
     clause = " AND ".join(where)
 
     total = conn.execute(
-        f"SELECT count(*) FROM listings l WHERE {clause}", params
+        f"{_COMPS_CTE} SELECT count(*) FROM listings l "
+        "LEFT JOIN comps c ON c.neighborhood_id = l.neighborhood_id "
+        "AND c.beds = l.beds "
+        f"WHERE {clause}",
+        params,
     ).fetchone()[0]
 
     order = "l.first_seen DESC"
@@ -379,11 +413,16 @@ def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
     params |= {"limit": page_size, "offset": (page - 1) * page_size}
     rows = conn.execute(
         f"""
+        {_COMPS_CTE}
         SELECT l.cl_post_id, l.title, l.price, l.beds, l.baths::float, l.sqft,
                n.name AS neighborhood, l.posted_at, l.first_seen,
-               round({_DOM})::int AS days_on_market, l.url, l.concessions
+               round({_DOM})::int AS days_on_market, l.url, l.concessions,
+               round((l.price / c.median - 1)::numeric, 4)::float AS vs_market,
+               c.n::int AS comp_count
         FROM listings l
         LEFT JOIN neighborhoods n ON n.id = l.neighborhood_id
+        LEFT JOIN comps c ON c.neighborhood_id = l.neighborhood_id
+                         AND c.beds = l.beds
         WHERE {clause}
         ORDER BY {order}, l.cl_post_id
         LIMIT %(limit)s OFFSET %(offset)s
@@ -394,7 +433,8 @@ def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
         {"cl_post_id": r[0], "title": r[1], "price": r[2], "beds": r[3],
          "baths": r[4], "sqft": r[5], "neighborhood": r[6], "posted_at": r[7],
          "first_seen": r[8], "days_on_market": r[9], "url": r[10],
-         "concessions": r[11]}
+         "concessions": r[11], "vs_market": r[12],
+         "comp_count": r[13] if r[12] is not None else None}
         for r in rows
     ]
     return {"data": data, "page": page, "total": total}

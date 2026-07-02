@@ -4,7 +4,9 @@ import {
   fmtDelta,
   fmtUsd,
   fmtUsd2,
+  fmtVsMarket,
   relativeTime,
+  vsMarketClass,
 } from './format';
 
 describe('formatters', () => {
@@ -21,6 +23,23 @@ describe('formatters', () => {
     expect(fmtDelta(0.032)).toBe('+3.2%');
     expect(fmtDelta(-0.05)).toBe('-5.0%');
     expect(fmtDelta(null)).toBe('—');
+  });
+
+  it('fmtVsMarket signs whole percents, em-dash on null', () => {
+    expect(fmtVsMarket(-0.12)).toBe('-12%');
+    expect(fmtVsMarket(0.1)).toBe('+10%');
+    expect(fmtVsMarket(0)).toBe('0%');
+    expect(fmtVsMarket(null)).toBe('—');
+  });
+
+  it('vsMarketClass colors by threshold', () => {
+    expect(vsMarketClass(-0.06)).toBe('vs-good'); // discount
+    expect(vsMarketClass(-0.05)).toBe('vs-good'); // boundary inclusive
+    expect(vsMarketClass(-0.02)).toBe(''); // within ±5% → ink
+    expect(vsMarketClass(0.04)).toBe(''); // within ±5% → ink
+    expect(vsMarketClass(0.1)).toBe('vs-over'); // boundary inclusive
+    expect(vsMarketClass(0.15)).toBe('vs-over'); // over market
+    expect(vsMarketClass(null)).toBe('');
   });
 
   it('bedsLabel treats 0 as Studio', () => {

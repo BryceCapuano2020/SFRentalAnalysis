@@ -138,6 +138,8 @@ export interface Listing {
   days_on_market: number | null;
   url: string;
   concessions: string[]; // canonical labels, e.g. ['month_free','no_deposit']
+  vs_market: number | null; // price vs hood×beds comp median; -0.12 = 12% below
+  comp_count: number | null; // size of that comp bucket (null when no comps)
 }
 
 export interface Paginated<T> {
@@ -193,7 +195,9 @@ export type ListingSort =
   | 'posted'
   | '-posted'
   | 'dom'
-  | '-dom';
+  | '-dom'
+  | 'vs_market'
+  | '-vs_market';
 
 export interface ListingsFilter {
   hood?: number;
@@ -203,6 +207,7 @@ export interface ListingsFilter {
   min_sqft?: number;
   active?: boolean;
   has_concession?: boolean;
+  value?: 'good'; // vs_market <= -0.10
   sort?: ListingSort;
   page?: number;
 }

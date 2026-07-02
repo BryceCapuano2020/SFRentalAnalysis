@@ -24,7 +24,7 @@ def listings_geo(
 
 Sort = Literal[
     "price", "-price", "beds", "-beds", "sqft", "-sqft",
-    "posted", "-posted", "dom", "-dom",
+    "posted", "-posted", "dom", "-dom", "vs_market", "-vs_market",
 ]
 
 
@@ -37,6 +37,7 @@ def listings(
     min_sqft: int | None = None,
     active: bool | None = None,
     has_concession: bool | None = None,
+    value: Literal["good"] | None = None,
     sort: Sort | None = None,
     page: int = Query(1, ge=1),
     conn: psycopg.Connection = Depends(get_conn),
@@ -44,5 +45,5 @@ def listings(
     return q.listings(
         conn, hood=hood, beds=beds, min_price=min_price, max_price=max_price,
         min_sqft=min_sqft, active=active, has_concession=has_concession,
-        sort=sort, page=page,
+        value=value, sort=sort, page=page,
     )

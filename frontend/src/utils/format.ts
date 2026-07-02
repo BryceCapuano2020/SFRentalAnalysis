@@ -19,6 +19,21 @@ export const fmtDelta = (v: number | null | undefined): string => {
   return `${v > 0 ? '+' : ''}${s}%`;
 };
 
+// Fair-price gauge: signed whole-percent vs the neighborhood×beds comp median.
+export const fmtVsMarket = (v: number | null | undefined): string => {
+  if (v == null) return '—';
+  return `${v > 0 ? '+' : ''}${Math.round(v * 100)}%`;
+};
+
+// Column color: pine when a real discount (<= -5%), muted red when notably over
+// (>= +10%), ink otherwise. Empty class = default ink.
+export const vsMarketClass = (v: number | null | undefined): string => {
+  if (v == null) return '';
+  if (v <= -0.05) return 'vs-good';
+  if (v >= 0.1) return 'vs-over';
+  return '';
+};
+
 export const bedsLabel = (b: number | null | undefined): string => {
   if (b == null) return '—';
   return b === 0 ? 'Studio' : `${b} BR`;

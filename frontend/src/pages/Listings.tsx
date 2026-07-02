@@ -12,9 +12,12 @@ import {
   fmtDate,
   fmtInt,
   fmtUsd,
+  fmtVsMarket,
+  vsMarketClass,
 } from '../utils/format';
+import type { Listing } from '../api/types';
 
-type SortKey = 'price' | 'beds' | 'sqft' | 'posted' | 'dom';
+type SortKey = 'price' | 'beds' | 'sqft' | 'posted' | 'dom' | 'vs_market';
 const HEADERS: { label: string; key?: SortKey; num?: boolean }[] = [
   { label: 'Title' },
   { label: 'Price', key: 'price', num: true },
@@ -24,7 +27,19 @@ const HEADERS: { label: string; key?: SortKey; num?: boolean }[] = [
   { label: 'Neighborhood' },
   { label: 'Posted', key: 'posted' },
   { label: 'DOM', key: 'dom', num: true },
+  { label: 'VS MKT', key: 'vs_market', num: true },
 ];
+
+// Title/tooltip for the fair-price gauge cell.
+const vsTitle = (l: Listing): string => {
+  if (l.vs_market == null)
+    return 'No comparable same-bed listings in this neighborhood yet';
+  const dir = l.vs_market < 0 ? 'below' : l.vs_market > 0 ? 'above' : 'at';
+  const n = l.comp_count ?? 0;
+  return `${fmtVsMarket(l.vs_market)} ${dir} the median of ${n} same-bed ${
+    l.neighborhood ?? 'neighborhood'
+  } listings`;
+};
 
 const PAGE_SIZE = 25;
 
@@ -35,6 +50,7 @@ export function Listings() {
   const [minPrice, setMinPrice] = useState<string>('');
   const [maxPrice, setMaxPrice] = useState<string>('');
   const [hasConcession, setHasConcession] = useState(false);
+  const [goodValue, setGoodValue] = useState(false);
   const [sortKey, setSortKey] = useState<SortKey>('posted');
   const [sortDesc, setSortDesc] = useState(true);
   const [page, setPage] = useState(1);
@@ -46,10 +62,11 @@ export function Listings() {
       min_price: minPrice ? Number(minPrice) : undefined,
       max_price: maxPrice ? Number(maxPrice) : undefined,
       has_concession: hasConcession || undefined,
+      value: goodValue ? 'good' : undefined,
       sort: `${sortDesc ? '-' : ''}${sortKey}` as ListingSort,
       page,
     }),
-    [hood, beds, minPrice, maxPrice, hasConcession, sortKey, sortDesc, page],
+    [hood, beds, minPrice, maxPrice, hasConcession, goodValue, sortKey, sortDesc, page],
   );
 
   const { data, isLoading, isError } = useListings(filter);
@@ -150,6 +167,17 @@ export function Listings() {
           />
           <label htmlFor="l-concession">Concessions</label>
         </div>
+        <button
+          type="button"
+          className={`filter-chip ${goodValue ? 'active' : ''}`}
+          aria-pressed={goodValue}
+          onClick={() => {
+            setGoodValue((v) => !v);
+            resetPage();
+          }}
+        >
+          Good value
+        </button>
       </div>
 
       <AsyncState
@@ -203,6 +231,12 @@ export function Listings() {
                       <td>{fmtDate(l.posted_at)}</td>
                       <td className="num">
                         {l.days_on_market == null ? '—' : `${l.days_on_market}d`}
+                      </td>
+                      <td
+                        className={`num ${vsMarketClass(l.vs_market)}`}
+                        title={vsTitle(l)}
+                      >
+                        {fmtVsMarket(l.vs_market)}
                       </td>
                     </tr>
                   ))}
