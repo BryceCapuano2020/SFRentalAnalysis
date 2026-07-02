@@ -59,7 +59,9 @@ class ApiBackend:
 
 # --- claude-cli batch prompt (shares llm._SYSTEM + llm._prompt with the API path) ---
 _CLI_INSTRUCTIONS = (
-    "Classify EACH of the {n} listings below. Reply with ONLY a JSON array of "
+    "Classify EACH of the {n} listings below. Judge near-identical listings "
+    "CONSISTENTLY: same broker, title format, or open-house series must not get "
+    "contradictory verdicts within this batch. Reply with ONLY a JSON array of "
     "{n} objects in the same order — no prose, no markdown fences — each: "
     '{{"verdict": "clean"|"scam", "confidence": <0-1>, '
     '"reason_code": "<short_snake_case>"}}.'

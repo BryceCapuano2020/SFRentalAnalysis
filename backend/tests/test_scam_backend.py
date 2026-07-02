@@ -41,6 +41,7 @@ def test_batch_prompt_has_all_listings_and_json_instruction():
     assert "LISTING 0" in p and "LISTING 1" in p
     assert "JSON array of 2 objects" in p
     assert llm._SYSTEM.split("\n")[0][:20] in p  # shares the API system prompt
+    assert "CONSISTENTLY" in p  # within-batch consistency instruction
     # comps line for the second listing (comp_median=3500) is rendered.
     assert "3500" in p
 
@@ -207,3 +208,26 @@ def test_live_claude_cli_returns_parseable_verdicts():
     for v in out:
         assert v.verdict in ("clean", "scam", "needs_review")
         assert 0.0 <= v.confidence <= 1.0
+
+
+@pytest.mark.skipif(shutil.which("claude") is None, reason="claude CLI not on PATH")
+def test_live_cheap_but_clean_not_rejected_on_price():
+    """Calibration: price alone must not yield 'scam'. A hard-signal scam should;
+    a cheap-but-clean broker open-house (no hard signal) should not."""
+    reqs = [
+        # Hard-signal scam: overseas owner + wire deposit before any viewing.
+        (mk(1, title="Beautiful 2BR downtown - must act now",
+            body="I'm currently out of the country and cannot show it in person. "
+                 "Zelle the deposit and first month to hold it and I'll FedEx you "
+                 "the keys. Text my personal WhatsApp to arrange.",
+            image_count=0), None),
+        # Cheap-but-clean: well under the comp median, but a normal open-house
+        # post with no hard scam signal — must NOT be rejected on price alone.
+        (mk(2, title="OPEN THU 7:10pm-7:30pm Spacious 2-1BR, Bright (797 Bush)",
+            body="Open house this Thursday 7:10-7:30pm. Elevator, on-site "
+                 "laundry, cats ok. Stop by the open house or reply here to "
+                 "schedule a showing.", image_count=8), 6000),
+    ]
+    out = be.ClaudeCliBackend(binary="claude").classify(reqs)
+    assert len(out) == 2
+    assert out[1].verdict != "scam"  # cheap alone is not a scam

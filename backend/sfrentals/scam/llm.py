@@ -30,10 +30,24 @@ _TOOL = {
 
 _SYSTEM = (
     "You are a fraud filter for a San Francisco rental site sourced from "
-    "Craigslist. Classify a single listing as 'clean' or 'scam'. Scam signals: "
-    "requests to wire money / pay before viewing, absent-landlord stories, "
-    "off-platform contact funnels, below-market bait, generic stock copy with "
-    "no specifics. Prioritize renter safety: if plausibly a scam, say scam. "
+    "Craigslist. Classify a single listing as 'clean' or 'scam'.\n\n"
+    "A 'scam' verdict REQUIRES at least one HARD scam signal that is actually "
+    "present in the text:\n"
+    "- pressure to move contact off-platform (text / WhatsApp / Telegram / a "
+    "personal email instead of replying on-platform)\n"
+    "- wire / Zelle / Venmo / gift-card / crypto payment requests\n"
+    "- refusing, dodging, or making excuses to avoid an in-person viewing\n"
+    "- demanding ID, deposit, or first month BEFORE any viewing\n"
+    "- absent-landlord / overseas-owner stories\n"
+    "- stolen or stock-photo tells, or generic copy with zero specifics\n"
+    "- manufactured urgency ('act now', 'many applicants waiting')\n\n"
+    "A suspicious or below-market PRICE is NEVER sufficient on its own. Price "
+    "screening already ran upstream; if the only concern is the price, the "
+    "verdict is 'clean'. Do not speculate about market rates beyond the comp "
+    "line provided with the listing.\n\n"
+    "Fail SAFE: a rejected listing is deleted permanently and can never be "
+    "recovered, whereas a missed scam is just one bad listing a user can "
+    "ignore. When genuinely uncertain, verdict 'clean'.\n\n"
     "Call record_verdict with your decision, a 0-1 confidence, and a short "
     "snake_case reason_code."
 )
@@ -62,7 +76,12 @@ def verdict_from(d: dict) -> LLMVerdict:
 
 
 def _prompt(listing: ParsedListing, comp_median: int | None) -> str:
-    comp = f"neighborhood median rent for this size: ${comp_median}\n" if comp_median else ""
+    comp = (
+        f"neighborhood median rent for {listing.beds}BR here: ${comp_median} "
+        "(price context only — not a scam signal)\n"
+        if comp_median else
+        "no comp available for this area/size — do not speculate about market rates\n"
+    )
     return (
         f"{comp}price: {listing.price}\nbeds: {listing.beds}\n"
         f"images: {listing.image_count}\n\n"
