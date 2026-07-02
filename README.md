@@ -75,6 +75,25 @@ standalone against generated mock data (no backend).
 | `api` / `web` | Local dev servers (:8000 / :5173)                           |
 | `test`        | Backend pytest + frontend vitest + production build         |
 | `verify-ui`   | Playwright UI pass (`EMPTY=1` for the empty-DB state)       |
+| `schedule-*`  | Install/uninstall/status the host scrape schedule (below)   |
+
+## Scheduling
+
+A `launchd` agent runs one scrape cycle every 2h on the host. It runs
+host-side (not the docker scraper) so the stage-2 scam gate can use the host
+`claude` CLI on your subscription login (`SCAM_LLM_BACKEND=claude-cli`, no API
+key). Requires `claude` on PATH and the backend `.venv` built.
+
+```sh
+make schedule-install     # render deploy/launchd template → ~/Library/LaunchAgents, bootstrap
+make schedule-status      # agent state + last log lines
+make schedule-uninstall   # bootout + remove the agent
+```
+
+Logs (stdout+stderr combined): `~/Library/Logs/sfrentals-scrape.log`. Force a
+run now: `launchctl kickstart gui/$(id -u)/com.sfrentals.scrape`. Postgres
+(compose `db`) must be up; if it's down at fire time the cycle exits nonzero
+and launchd retries on the next 2h tick.
 
 ## Testing & verification
 

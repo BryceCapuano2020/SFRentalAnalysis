@@ -1,5 +1,6 @@
 .PHONY: help db-up db-down migrate scrape-once seed-demo api web up down \
-        test test-backend test-frontend verify-ui stress-ui
+        test test-backend test-frontend verify-ui stress-ui \
+        schedule-install schedule-uninstall schedule-status
 
 help:
 	@echo "db-up         Start the Postgres/PostGIS container"
@@ -13,6 +14,9 @@ help:
 	@echo "test          Backend pytest + frontend vitest + production build"
 	@echo "verify-ui     Playwright UI pass (seeded; EMPTY=1 for empty-state)"
 	@echo "stress-ui     Adversarial UI stress pass (STRESS_NO_OUTAGE=1 skips outage)"
+	@echo "schedule-install    Install the host-side 2h scrape launchd agent"
+	@echo "schedule-uninstall  Remove the scrape launchd agent"
+	@echo "schedule-status     Print the agent state + tail its log"
 
 db-up:
 	docker compose up -d db
@@ -65,3 +69,34 @@ verify-ui:
 # Bounces the `api` container; `STRESS_NO_OUTAGE=1` skips that scenario.
 stress-ui:
 	cd frontend && STRESS_NO_OUTAGE=$(STRESS_NO_OUTAGE) node scripts/stress-ui.mjs $(BASE)
+
+# --- host-side scrape schedule (launchd) ---------------------------------
+# The cycle runs on the host (not the docker scraper) so the stage-2 scam gate
+# can use the host `claude` CLI on your subscription login. Fires every 2h.
+SCHED_LABEL := com.sfrentals.scrape
+SCHED_PLIST := $(HOME)/Library/LaunchAgents/$(SCHED_LABEL).plist
+
+# Render the template with this repo path, home, and the dir holding `claude`,
+# then (re)bootstrap into the per-user GUI domain.
+schedule-install:
+	@command -v claude >/dev/null || { echo "claude CLI not on PATH"; exit 1; }
+	@mkdir -p $(HOME)/Library/LaunchAgents $(HOME)/Library/Logs
+	@sed -e 's#__REPO__#$(PWD)#g' \
+	     -e 's#__HOME__#$(HOME)#g' \
+	     -e 's#__CLAUDE_DIR__#'"$$(dirname $$(command -v claude))"'#g' \
+	     deploy/launchd/$(SCHED_LABEL).plist > $(SCHED_PLIST)
+	@launchctl bootout gui/$$(id -u)/$(SCHED_LABEL) 2>/dev/null || true
+	@launchctl bootstrap gui/$$(id -u) $(SCHED_PLIST)
+	@echo "installed $(SCHED_LABEL) (every 2h) -> $(SCHED_PLIST)"
+
+schedule-uninstall:
+	@launchctl bootout gui/$$(id -u)/$(SCHED_LABEL) 2>/dev/null || true
+	@rm -f $(SCHED_PLIST)
+	@echo "removed $(SCHED_LABEL)"
+
+schedule-status:
+	@launchctl print gui/$$(id -u)/$(SCHED_LABEL) 2>/dev/null \
+	  | grep -E 'state|program|run interval|PID|exit code|arguments' \
+	  || echo "$(SCHED_LABEL) not loaded"
+	@echo "--- last log lines ($(HOME)/Library/Logs/sfrentals-scrape.log) ---"
+	@tail -n 20 $(HOME)/Library/Logs/sfrentals-scrape.log 2>/dev/null || echo "(no log yet)"

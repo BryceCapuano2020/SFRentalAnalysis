@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Host-side scrape schedule (every 2h). Rendered + installed by
+  `make schedule-install`; placeholders below are substituted at install time.
+  Runs the venv python module directly (launchd has a minimal PATH) with the
+  claude-cli scam backend on the host subscription login. If the db is down at
+  fire time the runner exits nonzero and launchd simply retries on the interval.
+-->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.sfrentals.scrape</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>__REPO__/backend/.venv/bin/python</string>
+        <string>-m</string>
+        <string>sfrentals.runner</string>
+        <string>once</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>__REPO__/backend</string>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <!-- __CLAUDE_DIR__ holds the `claude` CLI; rest is launchd's usual minimal PATH. -->
+        <key>PATH</key>
+        <string>__CLAUDE_DIR__:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+        <key>SCAM_LLM_BACKEND</key>
+        <string>claude-cli</string>
+    </dict>
+
+    <!-- Fire every 2h. RunAtLoad off: install doesn't force a cycle. -->
+    <key>StartInterval</key>
+    <integer>7200</integer>
+    <key>RunAtLoad</key>
+    <false/>
+
+    <!-- Single combined log. -->
+    <key>StandardOutPath</key>
+    <string>__HOME__/Library/Logs/sfrentals-scrape.log</string>
+    <key>StandardErrorPath</key>
+    <string>__HOME__/Library/Logs/sfrentals-scrape.log</string>
+</dict>
+</plist>
