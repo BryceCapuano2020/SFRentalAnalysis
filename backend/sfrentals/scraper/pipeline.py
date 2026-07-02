@@ -11,7 +11,7 @@ from ..config import settings
 from ..db import connect
 from ..geo import neighborhoods
 from ..scam import backend as scam_backend
-from ..scam import gate
+from ..scam import gate, rules
 from . import detail, index, repost
 from .client import BlockedError, PoliteClient
 
@@ -81,7 +81,17 @@ def _run(client: PoliteClient, backend, dsn: str | None) -> CycleResult:
                     res.parse_errors += 1
                     log.warning("parse_error", post_id=it.cl_post_id, err=str(exc))
 
-            verdicts = gate.classify_batch([(p, None) for p in parsed_list], backend)
+            # Resolve neighborhood + comp median up front so the below-market
+            # rule has context; reuse the hood on persist (no second lookup).
+            hoods = {
+                p.cl_post_id: (neighborhoods.resolve(conn, p.lat, p.lng)
+                               if p.lat is not None and p.lng is not None else None)
+                for p in parsed_list
+            }
+            reqs = [(p, persist.neighborhood_comp_median(
+                        conn, hoods[p.cl_post_id], rules.COMP_MIN_SAMPLE))
+                    for p in parsed_list]
+            verdicts = gate.classify_batch(reqs, backend)
             for parsed, verdict in zip(parsed_list, verdicts):
                 if verdict.decision == "reject":
                     persist.record_rejected(conn, parsed.cl_post_id, verdict)
@@ -91,8 +101,7 @@ def _run(client: PoliteClient, backend, dsn: str | None) -> CycleResult:
                         res.rejected_llm += 1
                     continue
 
-                hood_id = (neighborhoods.resolve(conn, parsed.lat, parsed.lng)
-                           if parsed.lat is not None and parsed.lng is not None else None)
+                hood_id = hoods[parsed.cl_post_id]
                 sig = repost.signature(parsed.lat, parsed.lng, parsed.title, parsed.body)
                 group_id = persist.match_repost_group(conn, sig)
                 persist.upsert_listing(conn, parsed, hood_id, sig, group_id)

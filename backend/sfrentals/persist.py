@@ -125,6 +125,25 @@ def upsert_listing(conn: psycopg.Connection, listing: ParsedListing,
         )
 
 
+# --- COMPS (scam gate, step 5) --------------------------------------------
+
+def neighborhood_comp_median(conn: psycopg.Connection, neighborhood_id: int | None,
+                             min_sample: int) -> int | None:
+    """Median active rent for a neighborhood from mv_neighborhood_stats, or None
+    when the hood is unknown or its comp sample is too thin to trust. Feeds the
+    stage-1 below-market rule (self-gating on data availability)."""
+    if neighborhood_id is None:
+        return None
+    row = conn.execute(
+        "SELECT round(median_rent)::int, inventory FROM mv_neighborhood_stats "
+        "WHERE neighborhood_id = %s",
+        (neighborhood_id,),
+    ).fetchone()
+    if not row or row[0] is None or row[1] < min_sample:
+        return None
+    return row[0]
+
+
 # --- LIFECYCLE (step 8) ----------------------------------------------------
 
 def delist(conn: psycopg.Connection, post_ids: list[int]) -> int:

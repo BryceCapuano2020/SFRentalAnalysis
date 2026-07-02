@@ -1,5 +1,3 @@
-import dataclasses
-
 import pytest
 
 from sfrentals.models import ParsedListing
@@ -52,34 +50,65 @@ def test_missing_price_is_ambiguous():
     assert rules.evaluate(mk(price=None)).decision == "ambiguous"
 
 
-def test_below_market_but_plausible_price_is_ambiguous():
-    # In the hard-reject band's plausible range but below auto-pass floor
-    # (PRICE_MIN) → demoted from auto-pass to LLM, not rejected.
-    assert rules.evaluate(mk(price=200)).decision == "ambiguous"
-
-
-@pytest.mark.parametrize("price", [1_500_000, 840_000, 110_000, 80_000, 50_001, 99, 0])
+@pytest.mark.parametrize("price", [1_500_000, 840_000, 110_000, 80_000, 50_001,
+                                   999, 800, 500, 175, 99, 0])
 def test_implausible_price_auto_rejects(price):
     r = rules.evaluate(mk(price=price))
     assert r.decision == "reject" and r.reason_code == "implausible_price"
 
 
-@pytest.mark.parametrize("price", [100, 50_000])
+@pytest.mark.parametrize("price,rejected", [(999, True), (1000, False)])
+def test_price_floor_boundary(price, rejected):
+    # $1,000 hard floor: 999 is junk/scam bait; 1000 clears the floor.
+    r = rules.evaluate(mk(price=price))
+    assert (r.reason_code == "implausible_price") == rejected
+
+
+@pytest.mark.parametrize("price", [1000, 50_000])
 def test_price_gate_boundaries_are_plausible(price):
     # Inclusive bounds: exactly at the edges is not an implausible-price reject.
     assert rules.evaluate(mk(price=price)).reason_code != "implausible_price"
 
 
-def test_price_rule_disabled_by_default(monkeypatch):
-    # Deeply below-market + no photos, but comps rule is off → still ambiguous
-    # (not a rule reject) per DESIGN bootstrap.
-    r = rules.evaluate(mk(price=800, image_count=0), comp_median=4000)
-    assert r.decision == "ambiguous"
+# --- Room / SRO keyword rule (reason_code room_not_apartment) ---
+
+@pytest.mark.parametrize("title,body", [
+    ("Private SRO Room", "shared bathroom down the hall"),          # real title
+    ("LARGE Spacious Single Room", "Single Room, quiet building"),  # real title
+    ("Room for rent in the Mission", "furnished room, shared kitchen"),
+    ("Cozy space", "private room available now, shared bath"),
+    ("Great location", "rooms available in a Victorian"),
+])
+def test_room_offer_auto_rejects(title, body):
+    # Priced like a real apartment ($1,800) but still a room → rejected.
+    r = rules.evaluate(mk(title=title, body=body, price=1800))
+    assert r.decision == "reject" and r.reason_code == "room_not_apartment"
 
 
-def test_price_rule_when_enabled_rejects(monkeypatch):
-    # settings is a frozen dataclass → swap in a replaced copy.
-    monkeypatch.setattr(rules, "settings",
-                        dataclasses.replace(rules.settings, price_rule_enabled=True))
-    r = rules.evaluate(mk(price=800, image_count=0), comp_median=4000)
-    assert r.decision == "reject" and r.reason_code == "below_market"
+@pytest.mark.parametrize("title,body", [
+    ("Spacious 2-Bedroom apartment", "large bedroom, in-unit laundry"),
+    ("Great building for roommates", "bring your roommate, plenty of space"),
+    ("Sunny 1BR", "big living room and dining room in a bright flat"),
+])
+def test_room_keyword_false_positives_pass(title, body):
+    # Legit apartment copy that merely contains room/roommate must not trip.
+    assert rules.evaluate(mk(title=title, body=body)).reason_code != "room_not_apartment"
+
+
+# --- Comps-based below-market rule (comp_median from mv_neighborhood_stats) ---
+
+@pytest.mark.parametrize("price,decision,code", [
+    (1200, "reject", "below_market_scam"),       # 24% of 5000 → auto-reject
+    (1250, "reject", "below_market_scam"),        # exactly 25% (<=) → auto-reject
+    (1300, "ambiguous", "below_market_review"),   # 26% → LLM decides
+    (1950, "ambiguous", "below_market_review"),   # 39% → LLM decides
+    (2050, "pass", "clean"),                       # 41% → above band, clean
+])
+def test_below_market_comps_thresholds(price, decision, code):
+    r = rules.evaluate(mk(price=price), comp_median=5000)
+    assert r.decision == decision and r.reason_code == code
+
+
+def test_comps_rule_inert_without_median():
+    # No hood / thin sample upstream → comp_median None → rule inert (auto-pass).
+    assert rules.evaluate(mk(price=1200), comp_median=None).decision == "pass"

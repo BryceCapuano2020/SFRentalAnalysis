@@ -5,6 +5,7 @@ import pytest
 from sfrentals import persist
 from sfrentals.geo import neighborhoods
 from sfrentals.models import ParsedListing, Verdict
+from sfrentals.scam import rules
 from sfrentals.scraper import repost
 
 pytestmark = pytest.mark.db
@@ -125,3 +126,25 @@ def test_refresh_matviews(db):
     persist.refresh_matviews(db)
     n = db.execute("SELECT count(*) FROM mv_neighborhood_stats").fetchone()[0]
     assert n >= 1
+
+
+# --- comp median sourcing (feeds the stage-1 below-market rule) ---
+
+def test_comp_median_none_without_hood(db):
+    assert persist.neighborhood_comp_median(db, None, rules.COMP_MIN_SAMPLE) is None
+
+
+def test_comp_median_thin_sample_is_none(db):
+    for i in range(rules.COMP_MIN_SAMPLE - 1):  # one short of the trust threshold
+        _persist(db, mk(pid=i + 1, price=3000))
+    persist.refresh_matviews(db)
+    hood = neighborhoods.resolve(db, 37.7749, -122.4194)
+    assert persist.neighborhood_comp_median(db, hood, rules.COMP_MIN_SAMPLE) is None
+
+
+def test_comp_median_returned_with_enough_comps(db):
+    for i, price in enumerate([2000, 3000, 4000, 5000, 6000]):
+        _persist(db, mk(pid=i + 1, price=price))
+    persist.refresh_matviews(db)
+    hood = neighborhoods.resolve(db, 37.7749, -122.4194)
+    assert persist.neighborhood_comp_median(db, hood, rules.COMP_MIN_SAMPLE) == 4000

@@ -1,17 +1,19 @@
-"""Stage-1 deterministic scam rules (DESIGN §5).
+"""Stage-1 deterministic scam/junk gate (DESIGN §5).
 
 High-precision auto-REJECT signals only — false positives are unrecoverable
 (§6), so anything short of a strong signal is deferred to the LLM as
-'ambiguous'. Obvious-clean listings auto-PASS. The comps-based below-market
-rule is implemented but gated off (settings.price_rule_enabled) until enough
-data accrues to bootstrap medians.
+'ambiguous'. Obvious-clean listings auto-PASS.
+
+Three gates keep the dataset apartment-pure: a hard price floor (scam bait /
+miscategorized posts), a room/SRO keyword rule (private rooms mislabeled as
+apartments), and a comps-based below-market rule (self-gating — inert until a
+neighborhood has a trustworthy comp sample).
 """
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
 
-from ..config import settings
 from ..models import ParsedListing
 
 # --- High-precision scam language (wire/off-platform, absent-landlord) ---
@@ -35,14 +37,33 @@ _OFFPLATFORM_FUNNEL = re.compile(
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 _PHONE = re.compile(r"\b\d{3}[\s.\-]\d{3}[\s.\-]\d{4}\b")
 
-# Auto-pass plausibility band for a real SF rent (USD/month).
-PRICE_MIN, PRICE_MAX = 300, 30000
-# Hard-reject band: values outside this are typo'd/miscategorized (for-sale
-# posts, price typos) — junk, not rentals. Wider than the auto-pass band so
-# genuinely high-end but real rents still route to the LLM, not auto-reject.
-GATE_PRICE_MIN, GATE_PRICE_MAX = 100, 50000
-# Below-market factor for the (disabled) comps rule.
-BELOW_MARKET_FACTOR = 0.5
+# --- Room / SRO offers miscategorized as apartments ---
+# Word-boundary offer phrasing only — must NOT hit "bedroom", "living room", or a
+# passing "roommate" mention in a normal apartment listing.
+_ROOM_OFFER = re.compile(
+    r"\bSRO\b"
+    r"|\b(?:private|single|furnished|shared)\s+room\b"
+    r"|\brooms?\s+(?:for\s+rent|available|to\s+rent)\b"
+    r"|\bshared\s+(?:bath(?:room)?|kitchen)\b",
+    re.I,
+)
+
+# Hard price floor/ceiling (USD/month). Below the floor a "rental" is scam bait
+# or a miscategorized room/SRO — junk, not an apartment. The wide ceiling still
+# routes genuine high-end rents to the LLM rather than auto-rejecting them.
+GATE_PRICE_MIN, GATE_PRICE_MAX = 1000, 50000
+# Auto-pass plausibility band: within it, with photos and no scam signals, a
+# listing is obviously clean. Narrower on top so high-end rents defer to the LLM.
+PRICE_MIN, PRICE_MAX = GATE_PRICE_MIN, 30000
+
+# --- Comps-based below-market rule (DESIGN §5) ---
+# Self-gating: inert unless the listing's neighborhood has >= COMP_MIN_SAMPLE
+# active comps (thin/absent sample → comp_median is None upstream). Deep
+# discounts are scam bait; a false reject is unrecoverable (§6), so the milder
+# tier defers to the LLM rather than rejecting outright.
+COMP_MIN_SAMPLE = 5
+BELOW_MARKET_AMBIGUOUS_FACTOR = 0.40  # price < 40% of comp median → LLM decides
+BELOW_MARKET_REJECT_FACTOR = 0.25     # price <= 25% of comp median → auto-reject
 
 
 @dataclass(frozen=True)
@@ -62,7 +83,7 @@ def evaluate(listing: ParsedListing, comp_median: int | None = None) -> RuleResu
     has_photos = listing.image_count > 0
 
     # --- Auto-REJECT: high-precision signals ---
-    # Implausible price → miscategorized/typo'd, never a real rental.
+    # Hard price floor/ceiling → scam bait or miscategorized, never an apartment.
     if listing.price is not None and not (
             GATE_PRICE_MIN <= listing.price <= GATE_PRICE_MAX):
         return RuleResult("reject", "implausible_price")
@@ -74,11 +95,16 @@ def evaluate(listing: ParsedListing, comp_median: int | None = None) -> RuleResu
     if not has_photos and (_OFFPLATFORM_FUNNEL.search(text)
                            or _EMAIL.search(text) or _PHONE.search(text)):
         return RuleResult("reject", "offplatform_no_photos")
-    # Comps-based below-market signal (disabled until data accrues).
-    if (settings.price_rule_enabled and comp_median and listing.price
-            and listing.price <= BELOW_MARKET_FACTOR * comp_median
-            and (_has_offplatform(text) or not has_photos)):
-        return RuleResult("reject", "below_market")
+    # Room / SRO offer mislabeled as an apartment (checked before auto-PASS so a
+    # plausibly-priced room with photos is still rejected).
+    if _ROOM_OFFER.search(text):
+        return RuleResult("reject", "room_not_apartment")
+    # Comps-based below-market signal. Inert without a trustworthy comp median.
+    if comp_median and listing.price is not None:
+        if listing.price <= BELOW_MARKET_REJECT_FACTOR * comp_median:
+            return RuleResult("reject", "below_market_scam")
+        if listing.price < BELOW_MARKET_AMBIGUOUS_FACTOR * comp_median:
+            return RuleResult("ambiguous", "below_market_review")
 
     # --- Auto-PASS: obvious clean ---
     price_ok = listing.price is not None and PRICE_MIN <= listing.price <= PRICE_MAX

@@ -33,8 +33,6 @@ class Settings:
     scam_llm_backend: str | None = None
     claude_cli_bin: str = "claude"
     claude_cli_timeout_s: float = 120.0
-    # Comps-based price rule stays disabled until data accrues (DESIGN §5).
-    price_rule_enabled: bool = False
     # Scheduler
     scrape_interval_hours: int = 2
 
