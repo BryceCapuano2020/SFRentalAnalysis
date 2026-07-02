@@ -69,10 +69,14 @@ def fetch(client: PoliteClient, cfg=settings, batch_size: int = 360,
           max_pages: int = 20) -> list[IndexItem]:
     """Fetch + decode index pages for the configured subarea/category.
 
-    Paginates via the sapi 'batch' page cursor until a short/empty page or
-    max_pages (safety cap) is reached.
+    Paginates the sapi 'batch' cursor, stopping when the response's own
+    ``totalResultCount`` is exhausted (primary signal) or a short/empty page /
+    ``max_pages`` cap is hit. Safety net: a 400 on page N>0 (Craigslist's reply
+    to over-pagination) ends the walk gracefully; a 400/403 on page 0 is a real
+    failure and propagates.
     """
     items: list[IndexItem] = []
+    seen = total = 0
     page = 0
     while page < max_pages:
         # batch = area-offset-size-PAGE-0; the 4th field is the page cursor.
@@ -84,14 +88,20 @@ def fetch(client: PoliteClient, cfg=settings, batch_size: int = 360,
             "sb": f"/{cfg.subarea}",
         }
         resp = client.get(SAPI_URL, **params)
+        if resp.status_code == 400 and page > 0:
+            log.warning("index_page_400", page=page, seen=seen)
+            break
         resp.raise_for_status()
         payload = resp.json()
-        page_items = payload["data"].get("items", [])
+        data = payload["data"]
+        page_items = data.get("items", [])
         if not page_items:
             break
         items.extend(decode(payload, cfg.hostname, cfg.subarea))
+        seen += len(page_items)
+        total = total or data.get("totalResultCount") or 0
         page += 1
-        if len(page_items) < batch_size:
+        if (total and seen >= total) or len(page_items) < batch_size:
             break
     log.info("index_fetched", pages=page, items=len(items))
     return items
