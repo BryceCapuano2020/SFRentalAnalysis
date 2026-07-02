@@ -28,6 +28,11 @@ class Settings:
     miss_limit: int = 3
     # Scam gate
     llm_model: str = "claude-haiku-4-5"
+    # Stage-2 LLM backend: 'api' | 'claude-cli' | None (auto-resolve). See
+    # scam/backend.py for the resolution order (documented in .env.example).
+    scam_llm_backend: str | None = None
+    claude_cli_bin: str = "claude"
+    claude_cli_timeout_s: float = 120.0
     # Comps-based price rule stays disabled until data accrues (DESIGN §5).
     price_rule_enabled: bool = False
     # Scheduler
@@ -41,6 +46,7 @@ class Settings:
                 "postgresql://sfrentals:sfrentals@localhost:5432/sfrentals",
             ),
             anthropic_api_key=os.environ.get("ANTHROPIC_API_KEY"),
+            scam_llm_backend=os.environ.get("SCAM_LLM_BACKEND"),
         )
 
 

@@ -10,6 +10,7 @@ from .. import persist
 from ..config import settings
 from ..db import connect
 from ..geo import neighborhoods
+from ..scam import backend as scam_backend
 from ..scam import gate
 from . import detail, index, repost
 from .client import BlockedError, PoliteClient
@@ -29,19 +30,20 @@ class CycleResult:
     parse_errors: int = 0
 
 
-def run_cycle(client: PoliteClient | None = None, llm_client=None,
+def run_cycle(client: PoliteClient | None = None, backend=None,
               dsn: str | None = None) -> CycleResult:
     """Run one full scrape cycle. Uses its own PoliteClient if none supplied."""
     own_client = client is None
     client = client or PoliteClient()
+    backend = backend or scam_backend.resolve()
     try:
-        return _run(client, llm_client, dsn)
+        return _run(client, backend, dsn)
     finally:
         if own_client:
             client.__exit__(None, None, None)
 
 
-def _run(client: PoliteClient, llm_client, dsn: str | None) -> CycleResult:
+def _run(client: PoliteClient, backend, dsn: str | None) -> CycleResult:
     with connect(dsn) as conn:
         run_id = persist.start_run(conn)
         conn.commit()
@@ -64,6 +66,9 @@ def _run(client: PoliteClient, llm_client, dsn: str | None) -> CycleResult:
 
             persisted_ids: list[int] = []
             expired_ids: list[int] = []
+            # Fetch + parse all detail pages, then gate them in one batch so the
+            # stage-2 LLM resolves every ambiguous listing in a single call.
+            parsed_list: list = []
             for it in new_items:
                 resp = client.get(it.url)
                 res.pages += 1
@@ -71,15 +76,15 @@ def _run(client: PoliteClient, llm_client, dsn: str | None) -> CycleResult:
                     expired_ids.append(it.cl_post_id)
                     continue
                 try:
-                    parsed = detail.parse(resp.text, it)
+                    parsed_list.append(detail.parse(resp.text, it))
                 except ValueError as exc:
                     res.parse_errors += 1
                     log.warning("parse_error", post_id=it.cl_post_id, err=str(exc))
-                    continue
 
-                verdict = gate.classify(parsed, comp_median=None, llm_client=llm_client)
+            verdicts = gate.classify_batch([(p, None) for p in parsed_list], backend)
+            for parsed, verdict in zip(parsed_list, verdicts):
                 if verdict.decision == "reject":
-                    persist.record_rejected(conn, it.cl_post_id, verdict)
+                    persist.record_rejected(conn, parsed.cl_post_id, verdict)
                     if verdict.stage == "rule":
                         res.rejected_rule += 1
                     else:
@@ -91,7 +96,7 @@ def _run(client: PoliteClient, llm_client, dsn: str | None) -> CycleResult:
                 sig = repost.signature(parsed.lat, parsed.lng, parsed.title, parsed.body)
                 group_id = persist.match_repost_group(conn, sig)
                 persist.upsert_listing(conn, parsed, hood_id, sig, group_id)
-                persisted_ids.append(it.cl_post_id)
+                persisted_ids.append(parsed.cl_post_id)
                 res.new += 1
 
             # Lifecycle: delist expired outright; sweep absent actives.

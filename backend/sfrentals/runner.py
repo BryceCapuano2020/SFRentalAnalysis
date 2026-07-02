@@ -17,6 +17,7 @@ from .config import settings
 from .db import connect
 from .geo import neighborhoods
 from .logging import configure
+from .scam import backend as scam_backend
 from .scraper.pipeline import run_cycle
 
 log = structlog.get_logger(__name__)
@@ -37,6 +38,7 @@ def bootstrap() -> None:
     with connect() as conn:
         n = neighborhoods.seed(conn)
     log.info("seeded_neighborhoods", count=n)
+    scam_backend.resolve()  # fail loudly at startup on a bad LLM-backend config
 
 
 def serve() -> None:

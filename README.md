@@ -34,8 +34,23 @@ renders a graceful "no data yet" state rather than erroring.
   meaningful shape. Refuses to run if listings already exist unless `--force`;
   `make seed-demo ARGS=--wipe` replaces existing data. Never mixed silently with
   real scrapes.
-- **`make scrape-once`** — one real scrape cycle against Craigslist (needs
-  `ANTHROPIC_API_KEY`). The scheduler runs this every ~2h automatically.
+- **`make scrape-once`** — one real scrape cycle against Craigslist. The
+  scheduler runs this every ~2h automatically.
+
+### LLM backend (stage-2 scam gate)
+
+The ambiguous middle of the scam gate is classified by an LLM. Two backends,
+selected via `SCAM_LLM_BACKEND` (see `.env.example`):
+
+- **`api`** — Anthropic SDK; needs a real `ANTHROPIC_API_KEY`.
+- **`claude-cli`** — headless Claude Code CLI on your subscription login (no
+  API key); batches a whole cycle's ambiguous listings into one `claude -p`
+  call. **Host-only** — the CLI isn't in the docker scraper container, so
+  containerized scrapes must use `api` mode (a `claude-cli` selection there
+  fails loudly at startup).
+
+Unset auto-resolves: real API key → `api`; else CLI on PATH → `claude-cli`;
+else `api`.
 
 ## Local development
 

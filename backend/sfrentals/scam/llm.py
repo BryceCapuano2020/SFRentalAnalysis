@@ -48,6 +48,19 @@ class LLMVerdict:
         self.reason_code = reason_code
 
 
+# Fail-open sentinel: any backend error maps here (the gate treats it as PASS).
+FAILOPEN = LLMVerdict("needs_review", 0.0, "llm_error")
+
+
+def verdict_from(d: dict) -> LLMVerdict:
+    """Coerce a raw verdict dict (from SDK tool_use input or CLI JSON)."""
+    return LLMVerdict(
+        str(d.get("verdict", "needs_review")),
+        float(d.get("confidence", 0.0)),
+        str(d.get("reason_code", "unspecified")),
+    )
+
+
 def _prompt(listing: ParsedListing, comp_median: int | None) -> str:
     comp = f"neighborhood median rent for this size: ${comp_median}\n" if comp_median else ""
     return (
@@ -78,12 +91,7 @@ def classify(listing: ParsedListing, comp_median: int | None = None,
         )
         for block in msg.content:
             if getattr(block, "type", None) == "tool_use":
-                d = block.input
-                return LLMVerdict(
-                    str(d.get("verdict", "needs_review")),
-                    float(d.get("confidence", 0.0)),
-                    str(d.get("reason_code", "unspecified")),
-                )
+                return verdict_from(block.input)
         log.warning("llm_no_tool_use", post_id=listing.cl_post_id)
         return LLMVerdict("needs_review", 0.0, "no_tool_use")
     except Exception as exc:  # fail-open
