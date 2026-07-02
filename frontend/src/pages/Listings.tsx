@@ -51,6 +51,7 @@ export function Listings() {
   const [maxPrice, setMaxPrice] = useState<string>('');
   const [hasConcession, setHasConcession] = useState(false);
   const [goodValue, setGoodValue] = useState(false);
+  const [new24, setNew24] = useState(false);
   const [sortKey, setSortKey] = useState<SortKey>('posted');
   const [sortDesc, setSortDesc] = useState(true);
   const [page, setPage] = useState(1);
@@ -63,11 +64,24 @@ export function Listings() {
       max_price: maxPrice ? Number(maxPrice) : undefined,
       has_concession: hasConcession || undefined,
       value: goodValue ? 'good' : undefined,
+      first_seen_hours: new24 ? 24 : undefined,
       sort: `${sortDesc ? '-' : ''}${sortKey}` as ListingSort,
       page,
     }),
-    [hood, beds, minPrice, maxPrice, hasConcession, goodValue, sortKey, sortDesc, page],
+    [hood, beds, minPrice, maxPrice, hasConcession, goodValue, new24, sortKey, sortDesc, page],
   );
+
+  // Deep-link to the RSS feed with the current hood/beds/max-price/concession
+  // filters; params ordered deterministically to match the feed contract.
+  const rssHref = useMemo(() => {
+    const p = new URLSearchParams();
+    if (hood !== undefined) p.set('hood', String(hood));
+    if (beds !== undefined) p.set('beds', String(beds));
+    if (maxPrice) p.set('max_price', maxPrice);
+    if (hasConcession) p.set('has_concession', 'true');
+    const qs = p.toString();
+    return `/feeds/listings.rss${qs ? `?${qs}` : ''}`;
+  }, [hood, beds, maxPrice, hasConcession]);
 
   const { data, isLoading, isError } = useListings(filter);
 
@@ -178,6 +192,28 @@ export function Listings() {
         >
           Good value
         </button>
+        <div className="field check">
+          <input
+            id="l-new24"
+            type="checkbox"
+            checked={new24}
+            onChange={(e) => {
+              setNew24(e.target.checked);
+              resetPage();
+            }}
+          />
+          <label htmlFor="l-new24">New 24h</label>
+        </div>
+        <a
+          className="rss-link"
+          href={rssHref}
+          target="_blank"
+          rel="noreferrer"
+          title="Subscribe to new listings (RSS)"
+          aria-label="RSS feed for the current filters"
+        >
+          RSS
+        </a>
       </div>
 
       <AsyncState

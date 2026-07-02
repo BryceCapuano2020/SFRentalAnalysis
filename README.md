@@ -52,6 +52,26 @@ selected via `SCAM_LLM_BACKEND` (see `.env.example`):
 Unset auto-resolves: real API key → `api`; else CLI on PATH → `claude-cli`;
 else `api`.
 
+## Feeds
+
+Follow new listings without an account. Both feeds serve **active** listings
+first seen in the **last 7 days**, newest first (capped at 50), and accept the
+same optional filters: `hood` (neighborhood id), `beds`, `max_price`,
+`has_concession`.
+
+| Feed | URL |
+|------|-----|
+| RSS 2.0 (`application/rss+xml`)      | `http://localhost:8000/feeds/listings.rss` |
+| JSON Feed 1.1 (`application/feed+json`) | `http://localhost:8000/feeds/listings.json` |
+
+```sh
+# Studios under $2500 in neighborhood 12, with a concession, as RSS:
+http://localhost:8000/feeds/listings.rss?hood=12&beds=0&max_price=2500&has_concession=true
+```
+
+The Listings page has an **RSS** link that deep-links the current filters, plus
+a **New 24h** quick filter (backed by `/api/listings?first_seen_hours=24`).
+
 ## Local development
 
 ```sh

@@ -208,6 +208,7 @@ export interface ListingsFilter {
   active?: boolean;
   has_concession?: boolean;
   value?: 'good'; // vs_market <= -0.10
+  first_seen_hours?: number; // only listings first seen within this window
   sort?: ListingSort;
   page?: number;
 }

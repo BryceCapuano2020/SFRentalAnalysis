@@ -38,6 +38,7 @@ def listings(
     active: bool | None = None,
     has_concession: bool | None = None,
     value: Literal["good"] | None = None,
+    first_seen_hours: int | None = Query(None, gt=0),
     sort: Sort | None = None,
     page: int = Query(1, ge=1),
     conn: psycopg.Connection = Depends(get_conn),
@@ -45,5 +46,5 @@ def listings(
     return q.listings(
         conn, hood=hood, beds=beds, min_price=min_price, max_price=max_price,
         min_sqft=min_sqft, active=active, has_concession=has_concession,
-        value=value, sort=sort, page=page,
+        value=value, first_seen_hours=first_seen_hours, sort=sort, page=page,
     )

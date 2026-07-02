@@ -301,6 +301,18 @@ def test_listings_sort_and_filters(db):
     assert priced["total"] == 1 and priced["data"][0]["cl_post_id"] == 3
 
 
+def test_listings_first_seen_hours_window(db):
+    h = hoods(db)[0]
+    ins(db, 1, h, seen=0.2)                       # ~5h ago → within 24h
+    ins(db, 2, h, seen=0.9)                       # ~22h ago → within 24h
+    ins(db, 3, h, seen=2)                         # 2d ago → excluded
+    db.commit()
+    r = client.get("/api/listings", params={"first_seen_hours": 24}).json()
+    assert {d["cl_post_id"] for d in r["data"]} == {1, 2}
+    assert client.get(
+        "/api/listings", params={"first_seen_hours": 0}).status_code == 422
+
+
 def test_listings_rejects_bad_sort(db):
     assert client.get("/api/listings", params={"sort": "bogus"}).status_code == 422
 
