@@ -14,6 +14,8 @@
 import { get } from './http';
 import type {
   ApiClient,
+  BudgetFilter,
+  BudgetResponse,
   DistributionResponse,
   GeoFilter,
   GeoListing,
@@ -40,6 +42,7 @@ export const httpClient: ApiClient = {
   distribution: (f: StatsFilter) =>
     get<DistributionResponse>('/stats/distribution', f),
   inventory: (f) => get<InventoryResponse>('/stats/inventory', f),
+  budget: (f: BudgetFilter) => get<BudgetResponse>('/stats/budget', f),
   priceCuts: (f) => get<PriceCutsResponse>('/stats/price-cuts', f),
   scamRate: (f) => get<ScamRateResponse>('/stats/scam-rate', f),
   listings: (f: ListingsFilter) => get<Paginated<Listing>>('/listings', f),

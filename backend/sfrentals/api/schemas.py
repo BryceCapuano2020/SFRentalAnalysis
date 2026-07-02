@@ -64,6 +64,26 @@ class InventoryResponse(BaseModel):
     counts: list[InventoryCount]
 
 
+class BudgetNeighborhood(BaseModel):
+    neighborhood_id: int
+    name: str
+    affordable: int
+    total: int
+    pct: float
+
+
+class BudgetResponse(BaseModel):
+    max_price: int
+    beds: int | None
+    total_active: int
+    affordable: int
+    affordable_pct: float
+    neighborhoods: list[BudgetNeighborhood]
+    beds_mix: list[InventoryCount]
+    median_sqft_affordable: int | None
+    median_sqft_overall: int | None
+
+
 class ScamRatePoint(BaseModel):
     day: date
     rejected_rule: int

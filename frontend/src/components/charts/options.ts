@@ -2,6 +2,7 @@
 
 import type { EChartsOption } from 'echarts';
 import type {
+  BudgetResponse,
   DistributionResponse,
   InventoryResponse,
   ScamRateResponse,
@@ -9,7 +10,7 @@ import type {
   VelocityResponse,
 } from '../../api/types';
 import { PALETTE } from '../Chart';
-import { bedsLabel, fmtUsd } from '../../utils/format';
+import { bedsLabel, fmtInt, fmtPct, fmtUsd } from '../../utils/format';
 
 // Keeps single-category bars from ballooning to full plot width (e.g. one day
 // of scrape data, or a hood/bed filter with a single bucket).
@@ -179,6 +180,123 @@ export function scamRateOption(res: ScamRateResponse): EChartsOption {
         data: res.points.map((p) => p.scam_rate),
         lineStyle: { color: PALETTE[0], width: 2 },
         itemStyle: { color: PALETTE[0] },
+      },
+    ],
+  };
+}
+
+// --- budget explorer -------------------------------------------------------
+
+// Pine ramp: light → strong pine (matches --pine..--pine-strong). t in [0,1].
+const PINE_LIGHT = [122, 168, 152];
+const PINE_DARK = [15, 71, 54];
+function pineRamp(t: number): string {
+  const c = PINE_LIGHT.map((lo, i) => Math.round(lo + (PINE_DARK[i] - lo) * t));
+  return `rgb(${c[0]}, ${c[1]}, ${c[2]})`;
+}
+
+// Horizontal affordable-% bar, most-affordable first. Top N only; already
+// ordered by the API, we reverse for ECharts' bottom→top category axis so #1
+// lands on top, and ramp the pine so the top bar is darkest.
+export function budgetHoodOption(
+  res: BudgetResponse,
+  topN = 15,
+): EChartsOption {
+  const ordered = [...res.neighborhoods.slice(0, topN)].reverse();
+  const n = ordered.length;
+  return {
+    // Fixed left gutter matched to the label truncate width → deterministic,
+    // no clipping of long neighborhood names.
+    grid: { left: 132, right: 52, top: 8, bottom: 28, containLabel: false },
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: { type: 'shadow' },
+      formatter: (p: unknown) => {
+        const h = ordered[(p as { dataIndex: number }[])[0].dataIndex];
+        return `${h.name}<br/><b>${fmtPct(h.pct)}</b> affordable · ${
+          h.affordable
+        }/${h.total}`;
+      },
+    },
+    xAxis: {
+      type: 'value',
+      max: 1,
+      axisLabel: { formatter: (v: number) => `${Math.round(v * 100)}%` },
+    },
+    yAxis: {
+      type: 'category',
+      data: ordered.map((h) => h.name),
+      // Cap long names with an ellipsis so they never overflow the gutter; the
+      // tooltip carries the full name.
+      axisLabel: { fontSize: 11, width: 118, overflow: 'truncate', margin: 8 },
+    },
+    series: [
+      {
+        type: 'bar',
+        data: ordered.map((h, i) => ({
+          value: h.pct,
+          itemStyle: {
+            color: pineRamp(n > 1 ? i / (n - 1) : 1),
+            borderRadius: [0, 2, 2, 0],
+          },
+        })),
+        barMaxWidth: 18,
+        label: {
+          show: true,
+          position: 'right',
+          formatter: (p: unknown) => fmtPct((p as { value: number }).value),
+          color: '#5a6660',
+          fontSize: 11,
+        },
+      },
+    ],
+  };
+}
+
+// Beds mix under budget — vertical mini bars.
+export function budgetBedsOption(res: BudgetResponse): EChartsOption {
+  return {
+    tooltip: { trigger: 'axis' },
+    xAxis: {
+      type: 'category',
+      data: res.beds_mix.map((c) => bedsLabel(c.beds)),
+    },
+    yAxis: { type: 'value' },
+    series: [
+      {
+        type: 'bar',
+        data: res.beds_mix.map((c) => c.count),
+        itemStyle: { color: PALETTE[0], borderRadius: [2, 2, 0, 0] },
+        barMaxWidth: BAR_MAX_WIDTH,
+      },
+    ],
+  };
+}
+
+// Median sqft under budget vs the whole market — two bars (pine vs muted).
+export function budgetSqftOption(res: BudgetResponse): EChartsOption {
+  const data = [
+    { name: 'Under budget', value: res.median_sqft_affordable ?? 0 },
+    { name: 'Whole market', value: res.median_sqft_overall ?? 0 },
+  ];
+  return {
+    tooltip: {
+      trigger: 'axis',
+      valueFormatter: (v) => `${fmtInt(v as number)} sqft`,
+    },
+    xAxis: { type: 'category', data: data.map((d) => d.name) },
+    yAxis: { type: 'value' },
+    series: [
+      {
+        type: 'bar',
+        data: data.map((d, i) => ({
+          value: d.value,
+          itemStyle: {
+            color: i === 0 ? PALETTE[0] : '#c9cdc7',
+            borderRadius: [2, 2, 0, 0],
+          },
+        })),
+        barMaxWidth: 56,
       },
     ],
   };

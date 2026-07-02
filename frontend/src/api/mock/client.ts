@@ -3,6 +3,9 @@
 
 import type {
   ApiClient,
+  BudgetFilter,
+  BudgetNeighborhood,
+  BudgetResponse,
   DistributionResponse,
   GeoFilter,
   GeoListing,
@@ -150,6 +153,67 @@ export const mockClient: ApiClient = {
     return delay({ counts });
   },
 
+  async budget(f: BudgetFilter): Promise<BudgetResponse> {
+    // Active market = the standing listing set (dom <= 90), optionally one bed.
+    const universe = buildListings().filter(
+      (l) =>
+        (l.days_on_market ?? 0) <= 90 &&
+        l.price != null &&
+        (f.beds === undefined || l.beds === f.beds),
+    );
+    const under = (l: Listing) => (l.price ?? Infinity) <= f.max_price;
+    const affordableRows = universe.filter(under);
+
+    const byHood = new Map<number, { affordable: number; total: number }>();
+    for (const l of universe) {
+      const id = hoodId(l.neighborhood);
+      if (id == null) continue;
+      const e = byHood.get(id) ?? { affordable: 0, total: 0 };
+      e.total++;
+      if (under(l)) e.affordable++;
+      byHood.set(id, e);
+    }
+    // Well-sampled markets rank ahead of thin ones, then by share, then count
+    // (mirrors queries.budget / BUDGET_MIN_SAMPLE).
+    const MIN_SAMPLE = 5;
+    const neighborhoods: BudgetNeighborhood[] = [...byHood.entries()]
+      .map(([id, e]) => ({
+        neighborhood_id: id,
+        name: NEIGHBORHOODS.find((n) => n.id === id)!.name,
+        affordable: e.affordable,
+        total: e.total,
+        pct: e.total ? +(e.affordable / e.total).toFixed(4) : 0,
+      }))
+      .sort(
+        (a, b) =>
+          Number(b.total >= MIN_SAMPLE) - Number(a.total >= MIN_SAMPLE) ||
+          b.pct - a.pct ||
+          b.affordable - a.affordable ||
+          a.name.localeCompare(b.name),
+      );
+
+    const bedsMap = new Map<number, number>();
+    for (const l of affordableRows)
+      if (l.beds != null) bedsMap.set(l.beds, (bedsMap.get(l.beds) ?? 0) + 1);
+    const beds_mix = [...bedsMap.entries()]
+      .map(([beds, count]) => ({ beds, count }))
+      .sort((a, b) => a.beds - b.beds);
+
+    const total = universe.length;
+    const affordable = affordableRows.length;
+    return delay({
+      max_price: f.max_price,
+      beds: f.beds ?? null,
+      total_active: total,
+      affordable,
+      affordable_pct: total ? +(affordable / total).toFixed(4) : 0,
+      neighborhoods,
+      beds_mix,
+      median_sqft_affordable: median(affordableRows.map((l) => l.sqft)),
+      median_sqft_overall: median(universe.map((l) => l.sqft)),
+    });
+  },
+
   async priceCuts(f: Pick<StatsFilter, 'window'>): Promise<PriceCutsResponse> {
     const days = windowDays(f.window);
     const rand = rng(days + 41);
@@ -284,6 +348,13 @@ export const mockClient: ApiClient = {
 function hoodId(name: string | null): number | null {
   const n = NEIGHBORHOODS.find((h) => h.name === name);
   return n ? n.id : null;
+}
+
+function median(vals: (number | null)[]): number | null {
+  const xs = vals.filter((v): v is number => v != null).sort((a, b) => a - b);
+  if (!xs.length) return null;
+  const m = Math.floor(xs.length / 2);
+  return Math.round(xs.length % 2 ? xs[m] : (xs[m - 1] + xs[m]) / 2);
 }
 
 function sortListings(rows: Listing[], sort?: string): Listing[] {

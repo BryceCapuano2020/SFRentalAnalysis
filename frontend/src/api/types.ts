@@ -81,6 +81,26 @@ export interface InventoryResponse {
   counts: InventoryCount[];
 }
 
+export interface BudgetNeighborhood {
+  neighborhood_id: number;
+  name: string;
+  affordable: number;
+  total: number;
+  pct: number; // affordable / total, 0..1
+}
+
+export interface BudgetResponse {
+  max_price: number;
+  beds: number | null;
+  total_active: number;
+  affordable: number;
+  affordable_pct: number; // affordable / total_active, 0..1
+  neighborhoods: BudgetNeighborhood[];
+  beds_mix: InventoryCount[]; // beds distribution under budget
+  median_sqft_affordable: number | null;
+  median_sqft_overall: number | null;
+}
+
 export interface PriceCutPoint {
   day: string;
   reposts: number;
@@ -187,12 +207,18 @@ export interface ListingsFilter {
   page?: number;
 }
 
+export interface BudgetFilter {
+  max_price: number;
+  beds?: number;
+}
+
 export interface ApiClient {
   trends(f: StatsFilter): Promise<TrendsResponse>;
   neighborhoodStats(): Promise<NeighborhoodStatsResponse>;
   velocity(f: StatsFilter): Promise<VelocityResponse>;
   distribution(f: StatsFilter): Promise<DistributionResponse>;
   inventory(f: Pick<StatsFilter, 'hood'>): Promise<InventoryResponse>;
+  budget(f: BudgetFilter): Promise<BudgetResponse>;
   priceCuts(f: Pick<StatsFilter, 'window'>): Promise<PriceCutsResponse>;
   scamRate(f: Pick<StatsFilter, 'window'>): Promise<ScamRateResponse>;
   listings(f: ListingsFilter): Promise<Paginated<Listing>>;

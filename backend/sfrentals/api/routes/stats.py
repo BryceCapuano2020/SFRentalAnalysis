@@ -4,12 +4,14 @@ from __future__ import annotations
 from typing import Literal
 
 import psycopg
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 
 from .. import queries as q
 from ..deps import get_conn
 from ..schemas import (
     ConcessionStatsResponse,
+
+    BudgetResponse,
     DistributionResponse,
     InventoryResponse,
     NeighborhoodStat,
@@ -51,6 +53,12 @@ def distribution(hood: int | None = None, beds: int | None = None,
 @router.get("/inventory", response_model=InventoryResponse)
 def inventory(hood: int | None = None, conn: psycopg.Connection = Depends(get_conn)):
     return q.inventory(conn, hood)
+
+
+@router.get("/budget", response_model=BudgetResponse)
+def budget(max_price: int = Query(..., gt=0), beds: int | None = None,
+           conn: psycopg.Connection = Depends(get_conn)):
+    return q.budget(conn, max_price, beds)
 
 
 @router.get("/scam-rate", response_model=ScamRateResponse)

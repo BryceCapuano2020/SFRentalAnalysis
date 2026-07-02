@@ -26,6 +26,11 @@ _SORT_COLS = {
     "dom": "days_on_market",
 }
 
+# Budget explorer: neighborhoods below this active-listing count are demoted in
+# the affordability ranking so a lone 1/1 = 100% hood can't top a well-sampled
+# one. They still appear — just after the statistically meaningful markets.
+BUDGET_MIN_SAMPLE = 5
+
 
 def since_of(window: str | None) -> datetime | None:
     """Window param → cutoff timestamp; None (omitted) = all history."""
@@ -161,6 +166,75 @@ def distribution(conn: psycopg.Connection, hood: int | None, beds: int | None,
                  else sum(1 for p in prices if bmin <= p < bmax))
         buckets.append({"min": round(bmin), "max": round(bmax), "count": count})
     return {"buckets": buckets}
+
+
+def budget(conn: psycopg.Connection, max_price: int, beds: int | None) -> dict:
+    """"What does $X get me?" over ACTIVE, priced listings (optionally one bed
+    count): affordable count + share of market, per-neighborhood affordability,
+    beds mix under budget, and median sqft under budget vs the whole market. The
+    market universe = active listings with a price (matching the beds filter)."""
+    p = {"max": max_price, "beds": beds}
+
+    total, affordable, sqft_aff, sqft_all = conn.execute(
+        """
+        SELECT count(*),
+               count(*) FILTER (WHERE price <= %(max)s),
+               percentile_cont(0.5) WITHIN GROUP (ORDER BY sqft)
+                 FILTER (WHERE price <= %(max)s AND sqft IS NOT NULL),
+               percentile_cont(0.5) WITHIN GROUP (ORDER BY sqft)
+                 FILTER (WHERE sqft IS NOT NULL)
+        FROM listings
+        WHERE delisted_at IS NULL AND price IS NOT NULL
+          AND (%(beds)s::int IS NULL OR beds = %(beds)s)
+        """,
+        p,
+    ).fetchone()
+
+    # Per-neighborhood, most-affordable first (bar descends). Well-sampled
+    # markets rank ahead of thin ones (BUDGET_MIN_SAMPLE), then by share, then by
+    # raw affordable count so a big market outranks a 1/1 = 100% fluke.
+    hoods = conn.execute(
+        """
+        SELECT n.id, n.name,
+               count(*) FILTER (WHERE l.price <= %(max)s) AS affordable,
+               count(*) AS total
+        FROM listings l JOIN neighborhoods n ON n.id = l.neighborhood_id
+        WHERE l.delisted_at IS NULL AND l.price IS NOT NULL
+          AND (%(beds)s::int IS NULL OR l.beds = %(beds)s)
+        GROUP BY n.id, n.name
+        ORDER BY (count(*) >= %(min_sample)s) DESC,
+                 (count(*) FILTER (WHERE l.price <= %(max)s))::float / count(*) DESC,
+                 count(*) FILTER (WHERE l.price <= %(max)s) DESC, n.name
+        """,
+        {**p, "min_sample": BUDGET_MIN_SAMPLE},
+    ).fetchall()
+
+    beds_mix = conn.execute(
+        """
+        SELECT beds, count(*) FROM listings
+        WHERE delisted_at IS NULL AND price IS NOT NULL AND price <= %(max)s
+          AND beds IS NOT NULL
+          AND (%(beds)s::int IS NULL OR beds = %(beds)s)
+        GROUP BY beds ORDER BY beds
+        """,
+        p,
+    ).fetchall()
+
+    return {
+        "max_price": max_price,
+        "beds": beds,
+        "total_active": total,
+        "affordable": affordable,
+        "affordable_pct": round(affordable / total, 4) if total else 0.0,
+        "neighborhoods": [
+            {"neighborhood_id": nid, "name": name, "affordable": aff,
+             "total": tot, "pct": round(aff / tot, 4) if tot else 0.0}
+            for nid, name, aff, tot in hoods
+        ],
+        "beds_mix": [{"beds": b, "count": c} for b, c in beds_mix],
+        "median_sqft_affordable": round(sqft_aff) if sqft_aff is not None else None,
+        "median_sqft_overall": round(sqft_all) if sqft_all is not None else None,
+    }
 
 
 def inventory(conn: psycopg.Connection, hood: int | None) -> dict:

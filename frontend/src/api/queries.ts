@@ -9,6 +9,8 @@ import {
 } from '@tanstack/react-query';
 import { api } from './index';
 import type {
+  BudgetFilter,
+  BudgetResponse,
   DistributionResponse,
   GeoFilter,
   GeoListing,
@@ -96,6 +98,14 @@ export function useInventory(hood?: number): UseQueryResult<InventoryResponse> {
   return useQuery({
     queryKey: ['inventory', hood],
     queryFn: () => api.inventory({ hood }),
+    staleTime: STALE,
+  });
+}
+
+export function useBudget(f: BudgetFilter): UseQueryResult<BudgetResponse> {
+  return useQuery({
+    queryKey: ['budget', f],
+    queryFn: () => api.budget(f),
     staleTime: STALE,
   });
 }

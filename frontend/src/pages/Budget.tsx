@@ -1,0 +1,164 @@
+// Budget explorer — "What does $X get me?". A monthly budget maps to what it
+// buys across SF's active market: share affordable, affordability by
+// neighborhood, beds mix under budget, and median size vs the whole market.
+// State is URL-serialized like the dashboard filters (DESIGN.md §9).
+
+import { useEffect, useState } from 'react';
+import { Chart } from '../components/Chart';
+import { AsyncState, Card } from '../components/ui';
+import {
+  budgetBedsOption,
+  budgetHoodOption,
+  budgetSqftOption,
+} from '../components/charts/options';
+import { useBudget } from '../api/queries';
+import { BED_OPTIONS } from '../state/filters';
+import { BUDGET_PRESETS, useBudgetState } from '../state/budget';
+import { bedsLabel, fmtInt, fmtPct, fmtUsd } from '../utils/format';
+
+export function Budget() {
+  const { state, update } = useBudgetState();
+  const [draft, setDraft] = useState(String(state.maxPrice));
+
+  // reflect URL-driven changes (presets, deep links) back into the input.
+  useEffect(() => setDraft(String(state.maxPrice)), [state.maxPrice]);
+
+  // debounce free typing into the URL/query so we don't refetch per keystroke.
+  useEffect(() => {
+    const n = Number(draft);
+    if (!draft || !Number.isFinite(n) || n <= 0 || n === state.maxPrice) return;
+    const t = setTimeout(() => update({ maxPrice: Math.round(n) }), 350);
+    return () => clearTimeout(t);
+  }, [draft, state.maxPrice, update]);
+
+  const { data, isLoading, isError } = useBudget({
+    max_price: state.maxPrice,
+    beds: state.beds,
+  });
+
+  return (
+    <div>
+      <h1 className="page-title">Budget Explorer</h1>
+      <p className="page-desc">
+        What does your monthly budget get you across San Francisco? Affordability
+        is measured over active listings{' '}
+        {state.beds !== undefined ? `· ${bedsLabel(state.beds)}` : '· all beds'}.
+      </p>
+
+      <div className="filterbar">
+        <div className="field">
+          <label htmlFor="b-budget">Monthly budget</label>
+          <div className="input-prefix">
+            <span>$</span>
+            <input
+              id="b-budget"
+              type="number"
+              inputMode="numeric"
+              min={0}
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+            />
+          </div>
+        </div>
+        <div className="field">
+          <label>Quick pick</label>
+          <div className="segmented" role="group" aria-label="Budget presets">
+            {BUDGET_PRESETS.map((p) => (
+              <button
+                key={p}
+                className={state.maxPrice === p ? 'active' : ''}
+                onClick={() => update({ maxPrice: p })}
+              >
+                {fmtUsd(p)}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="field">
+          <label htmlFor="b-beds">Bedrooms</label>
+          <select
+            id="b-beds"
+            value={state.beds ?? ''}
+            onChange={(e) =>
+              update({
+                beds: e.target.value ? Number(e.target.value) : undefined,
+              })
+            }
+          >
+            <option value="">All</option>
+            {BED_OPTIONS.map((b) => (
+              <option key={b} value={b}>
+                {bedsLabel(b)}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      <AsyncState
+        isLoading={isLoading}
+        isError={isError}
+        isEmpty={!!data && data.total_active === 0}
+      >
+        {data && (
+          <>
+            <div className="budget-headline">
+              <span className="lead">
+                <span className="figure">{fmtInt(data.affordable)}</span> of{' '}
+                <span className="figure">{fmtInt(data.total_active)}</span>{' '}
+                active listings fit {fmtUsd(state.maxPrice)}/mo
+              </span>
+              <span className="hero">{fmtPct(data.affordable_pct)}</span>
+              <span className="muted">of the market</span>
+            </div>
+
+            <div className="grid">
+              <Card
+                title="Affordable by neighborhood"
+                sub="share of listings within budget"
+                span={8}
+              >
+                <AsyncState
+                  isLoading={false}
+                  isError={false}
+                  isEmpty={!data.neighborhoods.length}
+                >
+                  <Chart option={budgetHoodOption(data)} height={460} />
+                </AsyncState>
+              </Card>
+
+              <div
+                className="col-4"
+                style={{ display: 'flex', flexDirection: 'column', gap: 16 }}
+              >
+                <Card title="Beds under budget" sub="affordable mix" span={12}>
+                  <AsyncState
+                    isLoading={false}
+                    isError={false}
+                    isEmpty={!data.beds_mix.length}
+                  >
+                    <Chart option={budgetBedsOption(data)} height={210} />
+                  </AsyncState>
+                </Card>
+
+                <Card
+                  title="Median size"
+                  sub={
+                    data.median_sqft_affordable != null
+                      ? `${fmtInt(data.median_sqft_affordable)} vs ${fmtInt(
+                          data.median_sqft_overall,
+                        )} sqft`
+                      : 'sqft'
+                  }
+                  span={12}
+                >
+                  <Chart option={budgetSqftOption(data)} height={210} />
+                </Card>
+              </div>
+            </div>
+          </>
+        )}
+      </AsyncState>
+    </div>
+  );
+}

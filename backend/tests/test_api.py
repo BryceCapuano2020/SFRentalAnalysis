@@ -158,6 +158,60 @@ def test_inventory_active_by_beds(db):
     assert {c["beds"]: c["count"] for c in r["counts"]} == {1: 2, 2: 1}
 
 
+# --- budget ---------------------------------------------------------------
+
+def test_budget_affordability_share_and_hoods(db):
+    a, b = hoods(db)[:2]
+    # hood a: 3 active — two under $3500, one over.  hood b: 1 active under.
+    ins(db, 1, a, price=2500, sqft=600, seen=1)
+    ins(db, 2, a, price=3500, sqft=700, seen=1)      # boundary is inclusive
+    ins(db, 3, a, price=5000, sqft=900, seen=1)
+    ins(db, 4, b, price=3000, sqft=800, seen=1)
+    ins(db, 5, a, price=1000, sqft=400, seen=9, delisted=1)  # delisted → excluded
+    db.commit()
+
+    r = client.get("/api/stats/budget", params={"max_price": 3500}).json()
+    assert r["total_active"] == 4 and r["affordable"] == 3
+    assert r["affordable_pct"] == 0.75
+    hd = {h["neighborhood_id"]: h for h in r["neighborhoods"]}
+    assert (hd[a]["affordable"], hd[a]["total"]) == (2, 3)
+    assert (hd[b]["affordable"], hd[b]["total"], hd[b]["pct"]) == (1, 1, 1.0)
+    # most-affordable hood leads (b at 100% before a at 66%).
+    assert r["neighborhoods"][0]["neighborhood_id"] == b
+    # median sqft: affordable {600,700,800}=700 vs overall {600,700,800,900}=750.
+    assert r["median_sqft_affordable"] == 700 and r["median_sqft_overall"] == 750
+
+
+def test_budget_demotes_thin_neighborhoods(db):
+    # A well-sampled 60%-affordable hood should outrank a lone 1/1 = 100% hood.
+    a, b = hoods(db)[:2]
+    ins(db, 99, b, price=1000, seen=1)               # hood b: 1 listing, 100%
+    for i in range(10):                              # hood a: 10, 6 under budget
+        ins(db, 10 + i, a, price=2000 if i < 6 else 5000, seen=1)
+    db.commit()
+    r = client.get("/api/stats/budget", params={"max_price": 3500}).json()
+    assert r["neighborhoods"][0]["neighborhood_id"] == a   # sampled hood leads
+    assert r["neighborhoods"][-1]["neighborhood_id"] == b   # thin 100% demoted
+
+
+def test_budget_beds_filter_scopes_universe(db):
+    a = hoods(db)[0]
+    ins(db, 1, a, price=3000, beds=1, seen=1)
+    ins(db, 2, a, price=3000, beds=2, seen=1)
+    ins(db, 3, a, price=4000, beds=1, seen=1)
+    db.commit()
+    r = client.get("/api/stats/budget",
+                   params={"max_price": 3500, "beds": 1}).json()
+    assert r["total_active"] == 2 and r["affordable"] == 1   # only 1-beds counted
+    assert {c["beds"] for c in r["beds_mix"]} == {1}
+
+
+def test_budget_requires_positive_price(db):
+    assert client.get("/api/stats/budget").status_code == 422
+    assert client.get("/api/stats/budget",
+                      params={"max_price": 0}).status_code == 422
+
+
 # --- scam-rate ------------------------------------------------------------
 
 def test_scam_rate_per_day_and_overall(db):

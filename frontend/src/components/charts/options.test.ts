@@ -1,6 +1,27 @@
 import { describe, expect, it } from 'vitest';
-import { scamRateOption, trendOption } from './options';
-import type { ScamRateResponse, TrendsResponse } from '../../api/types';
+import { budgetHoodOption, scamRateOption, trendOption } from './options';
+import type {
+  BudgetResponse,
+  ScamRateResponse,
+  TrendsResponse,
+} from '../../api/types';
+
+const budget = (over: Partial<BudgetResponse> = {}): BudgetResponse => ({
+  max_price: 3500,
+  beds: null,
+  total_active: 100,
+  affordable: 40,
+  affordable_pct: 0.4,
+  neighborhoods: [
+    { neighborhood_id: 1, name: 'Sunset', affordable: 9, total: 10, pct: 0.9 },
+    { neighborhood_id: 2, name: 'Mission', affordable: 5, total: 10, pct: 0.5 },
+    { neighborhood_id: 3, name: 'Marina', affordable: 1, total: 10, pct: 0.1 },
+  ],
+  beds_mix: [{ beds: 1, count: 20 }],
+  median_sqft_affordable: 600,
+  median_sqft_overall: 720,
+  ...over,
+});
 
 const trends: TrendsResponse = {
   series: [
@@ -78,5 +99,26 @@ describe('scamRateOption', () => {
       (s) => s.type === 'line',
     );
     expect(line?.showSymbol).toBe(true);
+  });
+});
+
+describe('budgetHoodOption', () => {
+  it('puts the most-affordable hood on top (reversed for ECharts y-axis)', () => {
+    const opt = budgetHoodOption(budget());
+    const cats = (opt.yAxis as { data: string[] }).data;
+    expect(cats[cats.length - 1]).toBe('Sunset'); // #1 renders topmost
+    expect(cats[0]).toBe('Marina');
+  });
+
+  it('caps the bar list at topN', () => {
+    const many = Array.from({ length: 20 }, (_, i) => ({
+      neighborhood_id: i,
+      name: `H${i}`,
+      affordable: 20 - i,
+      total: 20,
+      pct: (20 - i) / 20,
+    }));
+    const opt = budgetHoodOption(budget({ neighborhoods: many }), 15);
+    expect((opt.yAxis as { data: string[] }).data.length).toBe(15);
   });
 });
