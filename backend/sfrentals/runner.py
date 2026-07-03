@@ -3,6 +3,7 @@
 `python -m sfrentals.runner`         → APScheduler loop, every ~2h, max 1 instance.
 `python -m sfrentals.runner once`    → run a single cycle now and exit.
 `python -m sfrentals.runner migrate` → apply migrations + seed neighborhoods.
+`python -m sfrentals.runner backfill-reposts` → group existing active duplicates.
 """
 from __future__ import annotations
 
@@ -12,7 +13,7 @@ import uuid
 import structlog
 from apscheduler.schedulers.blocking import BlockingScheduler
 
-from . import migrate
+from . import migrate, persist
 from .config import settings
 from .db import connect
 from .geo import neighborhoods
@@ -61,6 +62,11 @@ def main(argv: list[str] | None = None) -> None:
         run_cycle()
     elif cmd == "migrate":
         bootstrap()
+    elif cmd == "backfill-reposts":
+        with connect() as conn:
+            n = persist.backfill_repost_groups(conn)
+            conn.commit()
+        log.info("backfilled_repost_groups", updated=n)
     elif cmd == "serve":
         bootstrap()
         serve()

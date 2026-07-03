@@ -62,6 +62,7 @@ class InventoryCount(BaseModel):
 
 class InventoryResponse(BaseModel):
     counts: list[InventoryCount]
+    median_rent: int | None  # median active rent under the hood/beds filter; null if none
 
 
 class BudgetNeighborhood(BaseModel):

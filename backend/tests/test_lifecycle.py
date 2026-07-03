@@ -91,6 +91,40 @@ def test_repost_chaining_links_relisted_unit(db):
     assert groups[0] is not None and groups[0] == groups[1]
 
 
+def test_repost_links_concurrent_active_duplicates(db):
+    # Same unit posted several times at once (all active, none delisted) — the
+    # "1340 Taylor St listed 6x" case that delisted-only matching missed.
+    for pid in (300, 301, 302):
+        _persist(db, mk(pid=pid, price=21420, title="1340 Taylor St - 1370-010",
+                        body=_UNIT_BODY))
+    groups = {r[0] for r in db.execute(
+        "SELECT repost_group_id FROM listings WHERE cl_post_id IN (300,301,302)")}
+    assert len(groups) == 1 and None not in groups
+
+
+def test_backfill_groups_existing_active_duplicates(db):
+    # Pre-fix state: identical active listings that were never grouped.
+    for pid in (400, 401, 402):
+        _persist(db, mk(pid=pid, title="1340 Taylor St - 1370-010", body=_UNIT_BODY))
+    db.execute("UPDATE listings SET repost_group_id = NULL")
+    assert persist.backfill_repost_groups(db) == 3
+    groups = {r[0] for r in db.execute(
+        "SELECT repost_group_id FROM listings WHERE cl_post_id IN (400,401,402)")}
+    assert len(groups) == 1 and None not in groups
+    assert persist.backfill_repost_groups(db) == 0   # idempotent
+
+
+def test_backfill_leaves_distinct_units_ungrouped(db):
+    _persist(db, mk(pid=500, title="Charming 1BR near Dolores Park", body=_UNIT_BODY))
+    _persist(db, mk(pid=501, title="Spacious 3BR house",
+                    body="Large backyard, garage parking, updated bathrooms, "
+                         "dishwasher, close to Ocean Beach, washer dryer included."))
+    db.execute("UPDATE listings SET repost_group_id = NULL")
+    assert persist.backfill_repost_groups(db) == 0
+    assert all(r[0] is None for r in db.execute(
+        "SELECT repost_group_id FROM listings WHERE cl_post_id IN (500,501)"))
+
+
 def test_repost_does_not_link_different_unit(db):
     _persist(db, mk(pid=101, title="Charming 1BR near Dolores Park", body=_UNIT_BODY))
     persist.delist(db, [101])

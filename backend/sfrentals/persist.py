@@ -89,15 +89,18 @@ def record_rejected(conn: psycopg.Connection, post_id: int, verdict: Verdict) ->
 # --- REPOST CHAINING (step 7) ---------------------------------------------
 
 def match_repost_group(conn: psycopg.Connection, signature: str | None) -> uuid.UUID | None:
-    """Find a recent (<=90d) delisted listing whose signature matches; return
-    its repost_group_id (minting one if absent). None when no match."""
+    """Find a matching listing — ACTIVE, or delisted <=90d — whose signature
+    shares this one's geohash cell and near-identical simhash; return its
+    repost_group_id (minting one if absent). Matching actives groups concurrent
+    duplicates (same unit posted many times at once), delisted ones chain
+    relists. None when no match."""
     if not signature:
         return None
     geohash = signature.split(":")[0]
     since = datetime.now(timezone.utc) - REPOST_LOOKBACK
     rows = conn.execute(
         "SELECT cl_post_id, signature, repost_group_id FROM listings "
-        "WHERE delisted_at IS NOT NULL AND delisted_at >= %s "
+        "WHERE (delisted_at IS NULL OR delisted_at >= %s) "
         "AND signature LIKE %s",
         (since, f"{geohash}:%"),
     ).fetchall()
@@ -111,6 +114,59 @@ def match_repost_group(conn: psycopg.Connection, signature: str | None) -> uuid.
                 )
             return group_id
     return None
+
+
+def backfill_repost_groups(conn: psycopg.Connection) -> int:
+    """Idempotently group EXISTING active duplicates that predate concurrent-
+    listing matching. Within each geohash cell, union active listings whose
+    simhashes are within the Hamming threshold and assign every multi-member
+    cluster a repost_group_id (reusing any member's existing id). Returns the
+    count of listings updated; re-running is a no-op. Grouping needs the Python
+    simhash, so this can't be a pure-SQL migration — run once post-deploy."""
+    rows = conn.execute(
+        "SELECT cl_post_id, signature, repost_group_id FROM listings "
+        "WHERE delisted_at IS NULL AND signature IS NOT NULL"
+    ).fetchall()
+    cells: dict[str, list[tuple[int, str, uuid.UUID | None]]] = {}
+    for pid, sig, gid in rows:
+        cells.setdefault(sig.split(":")[0], []).append((pid, sig, gid))
+
+    updated = 0
+    for members in cells.values():
+        if len(members) < 2:
+            continue
+        # Union-find over the cell by simhash proximity.
+        parent = {pid: pid for pid, _, _ in members}
+
+        def find(x: int) -> int:
+            while parent[x] != x:
+                parent[x] = parent[parent[x]]
+                x = parent[x]
+            return x
+
+        for i in range(len(members)):
+            for j in range(i + 1, len(members)):
+                if repost.matches(members[i][1], members[j][1]):
+                    parent[find(members[i][0])] = find(members[j][0])
+
+        clusters: dict[int, list[tuple[int, uuid.UUID | None]]] = {}
+        for pid, _, gid in members:
+            clusters.setdefault(find(pid), []).append((pid, gid))
+
+        for cluster in clusters.values():
+            if len(cluster) < 2:
+                continue
+            group_id = next((g for _, g in cluster if g is not None), None) \
+                or uuid.uuid4()
+            stale = [pid for pid, g in cluster if g != group_id]
+            if stale:
+                conn.execute(
+                    "UPDATE listings SET repost_group_id = %s "
+                    "WHERE cl_post_id = ANY(%s)",
+                    (group_id, stale),
+                )
+                updated += len(stale)
+    return updated
 
 
 # --- PERSIST (step 7) ------------------------------------------------------

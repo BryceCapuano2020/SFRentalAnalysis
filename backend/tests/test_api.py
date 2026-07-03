@@ -155,13 +155,31 @@ def test_distribution_clamps_outlier_to_top_bucket(db):
 
 def test_inventory_active_by_beds(db):
     h = hoods(db)[0]
-    ins(db, 1, h, beds=1, seen=1)
-    ins(db, 2, h, beds=1, seen=1)
-    ins(db, 3, h, beds=2, seen=1)
-    ins(db, 4, h, beds=2, seen=5, delisted=1)   # delisted → excluded
+    ins(db, 1, h, beds=1, price=3000, seen=1)
+    ins(db, 2, h, beds=1, price=5000, seen=1)
+    ins(db, 3, h, beds=2, price=9000, seen=1)
+    ins(db, 4, h, beds=2, price=1000, seen=5, delisted=1)   # delisted → excluded
     db.commit()
     r = client.get("/api/stats/inventory").json()
     assert {c["beds"]: c["count"] for c in r["counts"]} == {1: 2, 2: 1}
+    assert r["median_rent"] == 5000            # median {3000, 5000, 9000}
+
+
+def test_inventory_beds_filter_and_median(db):
+    h = hoods(db)[0]
+    ins(db, 1, h, beds=1, price=3000, seen=1)
+    ins(db, 2, h, beds=1, price=4000, seen=1)
+    ins(db, 3, h, beds=2, price=21000, seen=1)   # inflates a naive all-beds mean
+    db.commit()
+    r = client.get("/api/stats/inventory", params={"beds": 1}).json()
+    assert {c["beds"]: c["count"] for c in r["counts"]} == {1: 2}
+    assert r["median_rent"] == 3500              # true median of {3000, 4000}
+
+
+def test_inventory_median_null_when_empty(db):
+    db.commit()
+    r = client.get("/api/stats/inventory").json()
+    assert r["counts"] == [] and r["median_rent"] is None
 
 
 # --- budget ---------------------------------------------------------------
@@ -336,6 +354,34 @@ def test_listings_min_dom_window_and_sort(db):
     assert doms == sorted(doms)                    # ascending, nulls last
     assert client.get("/api/listings",
                       params={"min_dom": 0}).status_code == 422
+
+
+def test_listings_dom_uses_posted_at(db):
+    # Scraper is new (first_seen ~1d) but the post is 30d old — DOM, the sort and
+    # the min_dom chip must reflect the Craigslist post date, not the scrape date.
+    h = hoods(db)[0]
+    ins(db, 1, h, seen=1, posted=30)               # posted 30d ago
+    ins(db, 2, h, seen=1)                           # no posted_at → DOM from first_seen
+    db.commit()
+    rows = {r["cl_post_id"]: r for r in client.get("/api/listings").json()["data"]}
+    assert rows[1]["days_on_market"] == 30 and rows[2]["days_on_market"] == 1
+    r = client.get("/api/listings", params={"min_dom": 30}).json()
+    assert {d["cl_post_id"] for d in r["data"]} == {1}
+
+
+def test_listings_dom_group_uses_earliest_posted_at(db):
+    import uuid
+    h = hoods(db)[0]
+    g = uuid.uuid4()
+    # Concurrent members; the group's oldest post is 40d back → both rows report
+    # the group's true time on market.
+    ins(db, 1, h, seen=5, posted=40, repost_group=g)
+    ins(db, 2, h, seen=2, posted=3, repost_group=g)
+    db.commit()
+    rows = {r["cl_post_id"]: r for r in client.get("/api/listings").json()["data"]}
+    assert rows[1]["days_on_market"] == 40 and rows[2]["days_on_market"] == 40
+    assert rows[1]["group_first_seen"].startswith(ts(40).date().isoformat())
+    assert rows[2]["group_first_seen"].startswith(ts(40).date().isoformat())
 
 
 def test_listings_rejects_bad_sort(db):
@@ -553,6 +599,13 @@ def test_meta_neighborhoods_dropdown(db):
     r = client.get("/api/meta/neighborhoods").json()
     assert len(r) > 0
     assert all("id" in n and "name" in n for n in r)
+
+
+def test_meta_neighborhoods_sorted_localecompare(db):
+    # localeCompare-equivalent: a space sorts before letters, so a multi-word
+    # prefix precedes its concatenated sibling (the en_US collation inverts this).
+    names = [n["name"] for n in client.get("/api/meta/neighborhoods").json()]
+    assert names.index("West of Twin Peaks") < names.index("Western Addition")
 
 
 # --- listings amenity filters + exposure ----------------------------------

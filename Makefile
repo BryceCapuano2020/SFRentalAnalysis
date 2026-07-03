@@ -1,4 +1,4 @@
-.PHONY: help db-up db-down migrate scrape-once seed-demo api web up down \
+.PHONY: help db-up db-down migrate scrape-once backfill-reposts seed-demo api web up down \
         test test-backend test-frontend verify-ui stress-ui \
         schedule-install schedule-uninstall schedule-status
 
@@ -7,6 +7,7 @@ help:
 	@echo "db-down       Stop and remove the db container"
 	@echo "migrate       Apply DB migrations + seed neighborhoods"
 	@echo "scrape-once   Run a single scrape cycle now"
+	@echo "backfill-reposts  Group existing active duplicate listings (one-off, idempotent)"
 	@echo "seed-demo     Seed synthetic demo data (--wipe to replace: make seed-demo ARGS=--wipe)"
 	@echo "api           Run the analytics API locally (uvicorn, port 8000)"
 	@echo "web           Vite dev server against the real API (port 5173)"
@@ -29,6 +30,11 @@ migrate:
 
 scrape-once:
 	cd backend && python -m sfrentals.runner once
+
+# One-off, idempotent: group existing active duplicates that predate concurrent
+# repost matching. Safe to re-run.
+backfill-reposts:
+	cd backend && python -m sfrentals.runner backfill-reposts
 
 # Idempotent synthetic demo data. `make seed-demo ARGS=--wipe` to replace.
 seed-demo:

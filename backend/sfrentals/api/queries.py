@@ -42,8 +42,14 @@ VS_MARKET_GOOD = -0.10
 # matches the stage-1 gate hard-reject bound (scam.rules.GATE_PRICE_MAX).
 PRICE_CAP = 50000
 
-# days-on-market in whole days from first_seen to delisted (or now, if active).
-_DOM = "extract(epoch from (coalesce(l.delisted_at, now()) - l.first_seen)) / 86400.0"
+# Market start honoring the Craigslist post date: LEAST skips NULLs, so this is
+# min(posted_at, first_seen) when posted_at is set, else first_seen. For a repost
+# group it's the earliest start across all members (groups.group_start) = true
+# time on market; ungrouped rows fall back to their own start. Requires the
+# groups LEFT JOIN (aliased g), present on every query that uses _START/_DOM.
+_START = "COALESCE(g.group_start, LEAST(l.posted_at, l.first_seen))"
+# days-on-market in whole days from the market start to delisted (or now, if active).
+_DOM = f"extract(epoch from (coalesce(l.delisted_at, now()) - {_START})) / 86400.0"
 
 # Signed % of the latest decrease; NULL for non-cut rows so they sort NULLS LAST.
 _CUT_PCT = "CASE WHEN cu.price < cu.prev THEN (cu.price - cu.prev)::float / cu.prev END"
@@ -269,17 +275,33 @@ def budget(conn: psycopg.Connection, max_price: int, beds: int | None) -> dict:
     }
 
 
-def inventory(conn: psycopg.Connection, hood: int | None) -> dict:
+def inventory(conn: psycopg.Connection, hood: int | None,
+              beds: int | None) -> dict:
+    """Active-listing beds mix + the headline median rent under the same
+    hood/beds filter. median_rent is the true median of active prices (null when
+    no priced rows) — the Dashboard KPI, not a mean of per-bed medians."""
+    p = {"hood": hood, "beds": beds}
     rows = conn.execute(
         """
         SELECT beds, count(*) FROM listings
         WHERE delisted_at IS NULL AND beds IS NOT NULL
           AND (%(hood)s::int IS NULL OR neighborhood_id = %(hood)s)
+          AND (%(beds)s::int IS NULL OR beds = %(beds)s)
         GROUP BY beds ORDER BY beds
         """,
-        {"hood": hood},
+        p,
     ).fetchall()
-    return {"counts": [{"beds": b, "count": c} for b, c in rows]}
+    median = conn.execute(
+        """
+        SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY price) FROM listings
+        WHERE delisted_at IS NULL AND price IS NOT NULL
+          AND (%(hood)s::int IS NULL OR neighborhood_id = %(hood)s)
+          AND (%(beds)s::int IS NULL OR beds = %(beds)s)
+        """,
+        p,
+    ).fetchone()[0]
+    return {"counts": [{"beds": b, "count": c} for b, c in rows],
+            "median_rent": round(median) if median is not None else None}
 
 
 def scam_rate(conn: psycopg.Connection, since: datetime | None) -> dict:
@@ -384,8 +406,9 @@ def price_cuts(conn: psycopg.Connection, since: datetime | None) -> dict:
 #           the last distinct price (consecutive equals collapse), so it is the
 #           true previous price.
 #   groups — per repost_group_id: total members (repost_count) and the earliest
-#           first_seen (group_first_seen = true time on market). Counts ALL
-#           members incl. delisted ones — renters care about total repost churn.
+#           market start (group_start = min(posted_at, first_seen) across members
+#           = true time on market). Counts ALL members incl. delisted ones —
+#           renters care about total repost churn.
 _CTES = """
     WITH comps AS (
       SELECT neighborhood_id, beds,
@@ -399,7 +422,7 @@ _CTES = """
     ),
     groups AS (
       SELECT repost_group_id, count(*) AS repost_count,
-             min(first_seen) AS group_first_seen
+             min(LEAST(posted_at, first_seen)) AS group_start
       FROM listings
       WHERE repost_group_id IS NOT NULL
       GROUP BY repost_group_id
@@ -510,7 +533,7 @@ def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
                round({_CUT_PCT}::numeric, 4)::float AS cut_pct,
                CASE WHEN cu.price < cu.prev THEN cu.observed_at END AS cut_since,
                COALESCE(g.repost_count, 1)::int AS repost_count,
-               COALESCE(g.group_first_seen, l.first_seen) AS group_first_seen,
+               {_START} AS group_first_seen,
                l.attrs
         FROM listings l
         LEFT JOIN neighborhoods n ON n.id = l.neighborhood_id
@@ -848,7 +871,12 @@ def last_run(conn: psycopg.Connection) -> dict | None:
 
 
 def neighborhoods(conn: psycopg.Connection) -> list[dict]:
-    rows = conn.execute("SELECT id, name FROM neighborhoods ORDER BY name").fetchall()
+    # COLLATE "C" = byte order (space < letters), matching JS localeCompare so
+    # "West of Twin Peaks" precedes "Western Addition"; the DB's en_US collation
+    # folds spaces and inverts them.
+    rows = conn.execute(
+        'SELECT id, name FROM neighborhoods ORDER BY name COLLATE "C"'
+    ).fetchall()
     return [{"id": i, "name": n} for i, n in rows]
 
 

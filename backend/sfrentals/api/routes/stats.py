@@ -52,8 +52,9 @@ def distribution(hood: int | None = None, beds: int | None = None,
 
 
 @router.get("/inventory", response_model=InventoryResponse)
-def inventory(hood: int | None = None, conn: psycopg.Connection = Depends(get_conn)):
-    return q.inventory(conn, hood)
+def inventory(hood: int | None = None, beds: int | None = None,
+              conn: psycopg.Connection = Depends(get_conn)):
+    return q.inventory(conn, hood, beds)
 
 
 @router.get("/budget", response_model=BudgetResponse)
