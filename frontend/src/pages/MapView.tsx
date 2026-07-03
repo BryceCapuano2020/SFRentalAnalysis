@@ -91,9 +91,19 @@ export function MapView() {
       style: BASEMAP,
       center: SF_CENTER,
       zoom: 11.4,
+      maxZoom: 18, // CARTO raster tops out ~z18-19; beyond renders a grey void.
+      renderWorldCopies: false, // no triple SF across repeated world copies at min zoom.
       attributionControl: { compact: true },
     });
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+
+    // Swallow benign aborted-tile fetches (status 0 / AbortError) from rapid
+    // pan-zoom; surface everything else.
+    map.on('error', (e) => {
+      const err = e.error as (Error & { status?: number }) | undefined;
+      if (err && (err.name === 'AbortError' || err.status === 0)) return;
+      console.error(err ?? e);
+    });
 
     map.on('load', () => {
       map.addSource('hoods', { type: 'geojson', data: EMPTY_FC });
@@ -272,7 +282,8 @@ export function MapView() {
         )}
 
         {showChoropleth && scale && (
-          <div className="map-legend">
+          // pointer-events:none lets clicks reach the attribution button beneath it.
+          <div className="map-legend" style={{ pointerEvents: 'none' }}>
             <div className="ml-title eyebrow">Median rent</div>
             <div className="ml-bar" />
             <div className="ml-scale mono">
