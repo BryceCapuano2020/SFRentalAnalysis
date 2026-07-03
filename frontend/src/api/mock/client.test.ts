@@ -39,6 +39,28 @@ describe('mockClient.listings', () => {
       res.data.every((l) => l.amenities.pets_cat || l.amenities.pets_dog),
     ).toBe(true);
   });
+
+  it('filters to in-unit laundry', async () => {
+    const res = await mockClient.listings({ laundry_in_unit: true });
+    expect(res.total).toBeGreaterThan(0);
+    expect(res.data.every((l) => l.amenities.laundry === 'in_unit')).toBe(true);
+  });
+
+  it('filters to dedicated parking', async () => {
+    const res = await mockClient.listings({ parking: true });
+    expect(res.total).toBeGreaterThan(0);
+    expect(
+      res.data.every((l) =>
+        ['garage', 'off_street', 'carport'].includes(l.amenities.parking ?? ''),
+      ),
+    ).toBe(true);
+  });
+
+  it('filters by housing type', async () => {
+    const res = await mockClient.listings({ housing_type: 'condo' });
+    expect(res.total).toBeGreaterThan(0);
+    expect(res.data.every((l) => l.amenities.housing_type === 'condo')).toBe(true);
+  });
 });
 
 describe('mockClient.trends', () => {

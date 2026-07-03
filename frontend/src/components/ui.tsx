@@ -50,15 +50,17 @@ export function AsyncState({
   isLoading,
   isError,
   isEmpty,
+  emptyMessage = 'No data for this selection',
   children,
 }: {
   isLoading: boolean;
   isError: boolean;
   isEmpty?: boolean;
+  emptyMessage?: ReactNode; // contextual copy for the zero-result state
   children: ReactNode;
 }) {
   if (isLoading) return <div className="state">Loading…</div>;
   if (isError) return <div className="state err">Failed to load data</div>;
-  if (isEmpty) return <div className="state">No data for this selection</div>;
+  if (isEmpty) return <div className="state">{emptyMessage}</div>;
   return <>{children}</>;
 }

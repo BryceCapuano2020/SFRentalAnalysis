@@ -1,11 +1,20 @@
 // Listings browser: filterable/sortable paginated table, rows link to the
-// Craigslist post (DESIGN.md §9). Sort + pagination handled server-side.
+// Craigslist post (DESIGN.md §9). Sort + pagination handled server-side. Full
+// filter state lives in the URL (see state/listingsFilters) so reloads and deep
+// links restore every chip/dropdown/price/sort/page.
 
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { useListings, useNeighborhoods } from '../api/queries';
 import { AsyncState } from '../components/ui';
 import { BED_OPTIONS } from '../state/filters';
-import type { ListingSort, ListingsFilter } from '../api/types';
+import {
+  HOUSING_TYPES,
+  STALE_DOM,
+  filterGuard,
+  toApiFilter,
+  useListingFilters,
+  type SortKey,
+} from '../state/listingsFilters';
 import {
   bedsLabel,
   concessionLabel,
@@ -17,16 +26,8 @@ import {
   fmtVsMarket,
   vsMarketClass,
 } from '../utils/format';
-import type { Listing } from '../api/types';
+import type { HousingType, Listing } from '../api/types';
 
-type SortKey =
-  | 'price'
-  | 'beds'
-  | 'sqft'
-  | 'posted'
-  | 'dom'
-  | 'vs_market'
-  | 'price_cut';
 const HEADERS: { label: string; key?: SortKey; num?: boolean }[] = [
   { label: 'Title' },
   { label: 'Price', key: 'price', num: true },
@@ -39,6 +40,8 @@ const HEADERS: { label: string; key?: SortKey; num?: boolean }[] = [
   { label: 'VS MKT', key: 'vs_market', num: true },
   { label: 'Δ PRICE', key: 'price_cut', num: true },
 ];
+
+const htLabel = (t: HousingType): string => t[0].toUpperCase() + t.slice(1);
 
 // Title/tooltip for the fair-price gauge cell.
 const vsTitle = (l: Listing): string => {
@@ -64,71 +67,42 @@ const repostTitle = (l: Listing): string =>
   )}d`;
 
 const PAGE_SIZE = 25;
-// Stale-listing leverage: active >= this many days on market reads as negotiable.
-const STALE_DOM = 30;
 
 export function Listings() {
   const { data: hoods } = useNeighborhoods();
-  const [hood, setHood] = useState<number | undefined>();
-  const [beds, setBeds] = useState<number | undefined>();
-  const [minPrice, setMinPrice] = useState<string>('');
-  const [maxPrice, setMaxPrice] = useState<string>('');
-  const [hasConcession, setHasConcession] = useState(false);
-  const [goodValue, setGoodValue] = useState(false);
-  const [priceDrops, setPriceDrops] = useState(false);
-  const [new24, setNew24] = useState(false);
-  const [stale, setStale] = useState(false);
-  const [reposted, setReposted] = useState(false);
-  const [petsOk, setPetsOk] = useState(false);
-  const [sortKey, setSortKey] = useState<SortKey>('posted');
-  const [sortDesc, setSortDesc] = useState(true);
-  const [page, setPage] = useState(1);
+  const { filters, update } = useListingFilters();
 
-  const filter: ListingsFilter = useMemo(
-    () => ({
-      hood,
-      beds,
-      min_price: minPrice ? Number(minPrice) : undefined,
-      max_price: maxPrice ? Number(maxPrice) : undefined,
-      has_concession: hasConcession || undefined,
-      has_price_cut: priceDrops || undefined,
-      value: goodValue ? 'good' : undefined,
-      first_seen_hours: new24 ? 24 : undefined,
-      min_dom: stale ? STALE_DOM : undefined,
-      reposted: reposted || undefined,
-      pets: petsOk ? 'any' : undefined,
-      sort: `${sortDesc ? '-' : ''}${sortKey}` as ListingSort,
-      page,
-    }),
-    [hood, beds, minPrice, maxPrice, hasConcession, goodValue, priceDrops, new24, stale, reposted, petsOk, sortKey, sortDesc, page],
-  );
+  const guard = filterGuard(filters);
+  const apiFilter = useMemo(() => toApiFilter(filters), [filters]);
+  // Skip the request entirely for contradictory selections.
+  const { data, isLoading, isError } = useListings(apiFilter, guard === null);
 
   // Deep-link to the RSS feed with the current hood/beds/max-price/concession
   // filters; params ordered deterministically to match the feed contract.
   const rssHref = useMemo(() => {
     const p = new URLSearchParams();
-    if (hood !== undefined) p.set('hood', String(hood));
-    if (beds !== undefined) p.set('beds', String(beds));
-    if (maxPrice) p.set('max_price', maxPrice);
-    if (hasConcession) p.set('has_concession', 'true');
+    if (filters.hood !== undefined) p.set('hood', String(filters.hood));
+    if (filters.beds !== undefined) p.set('beds', String(filters.beds));
+    if (filters.maxPrice) p.set('max_price', filters.maxPrice);
+    if (filters.concession) p.set('has_concession', 'true');
     const qs = p.toString();
     return `/feeds/listings.rss${qs ? `?${qs}` : ''}`;
-  }, [hood, beds, maxPrice, hasConcession]);
-
-  const { data, isLoading, isError } = useListings(filter);
+  }, [filters.hood, filters.beds, filters.maxPrice, filters.concession]);
 
   const onSort = (k?: SortKey) => {
     if (!k) return;
-    if (k === sortKey) setSortDesc((d) => !d);
-    else {
-      setSortKey(k);
-      setSortDesc(true);
-    }
-    setPage(1);
+    if (k === filters.sortKey) update({ sortDesc: !filters.sortDesc });
+    else update({ sortKey: k, sortDesc: true });
   };
 
+  // Honest, filter-specific copy for the zero-result state (undefined = default).
+  const emptyMessage = filters.drops
+    ? 'No price cuts recorded yet'
+    : filters.stale
+    ? 'No listings tracked 30+ days yet'
+    : undefined;
+
   const totalPages = data ? Math.max(1, Math.ceil(data.total / PAGE_SIZE)) : 1;
-  const resetPage = () => setPage(1);
 
   return (
     <div>
@@ -143,11 +117,10 @@ export function Listings() {
           <label htmlFor="l-hood">Neighborhood</label>
           <select
             id="l-hood"
-            value={hood ?? ''}
-            onChange={(e) => {
-              setHood(e.target.value ? Number(e.target.value) : undefined);
-              resetPage();
-            }}
+            value={filters.hood ?? ''}
+            onChange={(e) =>
+              update({ hood: e.target.value ? Number(e.target.value) : undefined })
+            }
           >
             <option value="">All</option>
             {hoods?.map((h) => (
@@ -161,11 +134,10 @@ export function Listings() {
           <label htmlFor="l-beds">Bedrooms</label>
           <select
             id="l-beds"
-            value={beds ?? ''}
-            onChange={(e) => {
-              setBeds(e.target.value ? Number(e.target.value) : undefined);
-              resetPage();
-            }}
+            value={filters.beds ?? ''}
+            onChange={(e) =>
+              update({ beds: e.target.value ? Number(e.target.value) : undefined })
+            }
           >
             <option value="">All</option>
             {BED_OPTIONS.map((b) => (
@@ -176,16 +148,30 @@ export function Listings() {
           </select>
         </div>
         <div className="field">
+          <label htmlFor="l-htype">Housing type</label>
+          <select
+            id="l-htype"
+            value={filters.housingType ?? ''}
+            onChange={(e) =>
+              update({ housingType: (e.target.value || undefined) as HousingType | undefined })
+            }
+          >
+            <option value="">All</option>
+            {HOUSING_TYPES.map((t) => (
+              <option key={t} value={t}>
+                {htLabel(t)}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="field">
           <label htmlFor="l-min">Min price</label>
           <input
             id="l-min"
             type="number"
             placeholder="0"
-            value={minPrice}
-            onChange={(e) => {
-              setMinPrice(e.target.value);
-              resetPage();
-            }}
+            value={filters.minPrice}
+            onChange={(e) => update({ minPrice: e.target.value })}
           />
         </div>
         <div className="field">
@@ -194,94 +180,84 @@ export function Listings() {
             id="l-max"
             type="number"
             placeholder="Any"
-            value={maxPrice}
-            onChange={(e) => {
-              setMaxPrice(e.target.value);
-              resetPage();
-            }}
+            value={filters.maxPrice}
+            onChange={(e) => update({ maxPrice: e.target.value })}
           />
-        </div>
-        <div className="field check">
-          <input
-            id="l-concession"
-            type="checkbox"
-            checked={hasConcession}
-            onChange={(e) => {
-              setHasConcession(e.target.checked);
-              resetPage();
-            }}
-          />
-          <label htmlFor="l-concession">Concessions</label>
         </div>
         <button
           type="button"
-          className={`filter-chip ${goodValue ? 'active' : ''}`}
-          aria-pressed={goodValue}
-          onClick={() => {
-            setGoodValue((v) => !v);
-            resetPage();
-          }}
+          className={`filter-chip ${filters.concession ? 'active' : ''}`}
+          aria-pressed={filters.concession}
+          onClick={() => update({ concession: !filters.concession })}
+        >
+          Concessions
+        </button>
+        <button
+          type="button"
+          className={`filter-chip ${filters.value ? 'active' : ''}`}
+          aria-pressed={filters.value}
+          onClick={() => update({ value: !filters.value })}
         >
           Good value
         </button>
         <button
           type="button"
-          className={`filter-chip ${priceDrops ? 'active' : ''}`}
-          aria-pressed={priceDrops}
-          onClick={() => {
-            setPriceDrops((v) => !v);
-            resetPage();
-          }}
+          className={`filter-chip ${filters.drops ? 'active' : ''}`}
+          aria-pressed={filters.drops}
+          onClick={() => update({ drops: !filters.drops })}
         >
           Price drops
         </button>
         <button
           type="button"
-          className={`filter-chip ${stale ? 'active' : ''}`}
-          aria-pressed={stale}
-          onClick={() => {
-            setStale((v) => !v);
-            resetPage();
-          }}
+          className={`filter-chip ${filters.stale ? 'active' : ''}`}
+          aria-pressed={filters.stale}
+          onClick={() => update({ stale: !filters.stale })}
         >
           30+ days
         </button>
         <button
           type="button"
-          className={`filter-chip ${reposted ? 'active' : ''}`}
-          aria-pressed={reposted}
-          onClick={() => {
-            setReposted((v) => !v);
-            resetPage();
-          }}
+          className={`filter-chip ${filters.reposted ? 'active' : ''}`}
+          aria-pressed={filters.reposted}
+          onClick={() => update({ reposted: !filters.reposted })}
         >
           Reposted
         </button>
         <button
           type="button"
-          className={`filter-chip ${petsOk ? 'active' : ''}`}
-          aria-pressed={petsOk}
-          onClick={() => {
-            setPetsOk((v) => !v);
-            resetPage();
-          }}
+          className={`filter-chip ${filters.pets ? 'active' : ''}`}
+          aria-pressed={filters.pets}
+          onClick={() => update({ pets: !filters.pets })}
         >
           Pets OK
         </button>
-        <div className="field check">
-          <input
-            id="l-new24"
-            type="checkbox"
-            checked={new24}
-            onChange={(e) => {
-              setNew24(e.target.checked);
-              resetPage();
-            }}
-          />
-          <label htmlFor="l-new24">New 24h</label>
-        </div>
+        <button
+          type="button"
+          className={`filter-chip ${filters.laundry ? 'active' : ''}`}
+          aria-pressed={filters.laundry}
+          onClick={() => update({ laundry: !filters.laundry })}
+        >
+          In-unit W/D
+        </button>
+        <button
+          type="button"
+          className={`filter-chip ${filters.parking ? 'active' : ''}`}
+          aria-pressed={filters.parking}
+          onClick={() => update({ parking: !filters.parking })}
+        >
+          Parking
+        </button>
+        <button
+          type="button"
+          className={`filter-chip ${filters.new24 ? 'active' : ''}`}
+          aria-pressed={filters.new24}
+          onClick={() => update({ new24: !filters.new24 })}
+        >
+          New 24h
+        </button>
         <a
-          className="rss-link"
+          className="filter-chip rss-link"
           href={rssHref}
           target="_blank"
           rel="noreferrer"
@@ -292,114 +268,133 @@ export function Listings() {
         </a>
       </div>
 
-      <AsyncState
-        isLoading={isLoading}
-        isError={isError}
-        isEmpty={data?.data.length === 0}
-      >
-        {data && (
-          <>
-            <div className="table-fade">
-              <div className="table-wrap">
-                <table>
-                <thead>
-                  <tr>
-                    {HEADERS.map((h) => (
-                      <th
-                        key={h.label}
-                        className={`${h.key ? 'sortable' : ''} ${h.num ? 'num' : ''}`}
-                        onClick={() => onSort(h.key)}
-                      >
-                        {h.label}
-                        {h.key === sortKey && (
-                          <span className="arrow">{sortDesc ? '▼' : '▲'}</span>
-                        )}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.data.map((l) => (
-                    <tr key={l.cl_post_id}>
-                      <td>
-                        <a
-                          className="link-title"
-                          href={l.url}
-                          target="_blank"
-                          rel="noreferrer"
-                          title={l.title}
-                        >
-                          {l.title}
-                        </a>
-                        {l.concessions.map((c) => (
-                          <span key={c} className="badge-concession">
-                            {concessionLabel(c)}
-                          </span>
-                        ))}
-                        {l.repost_count >= 2 && (
-                          <span className="badge-repost" title={repostTitle(l)}>
-                            REPOSTED x{l.repost_count}
-                          </span>
-                        )}
-                      </td>
-                      <td className="num">{fmtUsd(l.price)}</td>
-                      <td className="num">{bedsLabel(l.beds)}</td>
-                      <td className="num">{l.baths ?? '—'}</td>
-                      <td className="num">{fmtInt(l.sqft)}</td>
-                      <td>{l.neighborhood ?? '—'}</td>
-                      <td>{fmtDate(l.posted_at)}</td>
-                      <td
-                        className={`num ${
-                          (l.days_on_market ?? 0) >= STALE_DOM ? 'dom-stale' : ''
-                        }`}
-                      >
-                        {l.days_on_market == null ? (
-                          '—'
-                        ) : (
-                          <>
-                            {(l.days_on_market ?? 0) >= STALE_DOM && (
-                              <span className="dom-dot" />
+      {guard ? (
+        <div className="state warn">
+          {guard === 'exclusive'
+            ? 'These filters are mutually exclusive — New 24h and 30+ days can’t both match a listing.'
+            : 'Min price is above max price — widen the range to see listings.'}
+        </div>
+      ) : (
+        <AsyncState
+          isLoading={isLoading}
+          isError={isError}
+          isEmpty={data?.data.length === 0}
+          emptyMessage={emptyMessage}
+        >
+          {data && (
+            <>
+              <div className="table-fade">
+                <div className="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        {HEADERS.map((h) => (
+                          <th
+                            key={h.label}
+                            className={`${h.key ? 'sortable' : ''} ${h.num ? 'num' : ''}`}
+                            onClick={() => onSort(h.key)}
+                          >
+                            {h.label}
+                            {h.key === filters.sortKey && (
+                              <span className="arrow">
+                                {filters.sortDesc ? '▼' : '▲'}
+                              </span>
                             )}
-                            {`${l.days_on_market}d`}
-                          </>
-                        )}
-                      </td>
-                      <td
-                        className={`num ${vsMarketClass(l.vs_market)}`}
-                        title={vsTitle(l)}
-                      >
-                        {fmtVsMarket(l.vs_market)}
-                      </td>
-                      <td
-                        className={`num ${l.price_cut ? 'price-cut' : ''}`}
-                        title={cutTitle(l)}
-                      >
-                        {fmtPriceCut(l.price_cut)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-                </table>
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {data.data.map((l) => (
+                        <tr key={l.cl_post_id}>
+                          <td>
+                            <a
+                              className="link-title"
+                              href={l.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              title={l.title}
+                            >
+                              {l.title}
+                            </a>
+                            {l.concessions.map((c) => (
+                              <span key={c} className="badge-concession">
+                                {concessionLabel(c)}
+                              </span>
+                            ))}
+                            {l.repost_count >= 2 && (
+                              <span
+                                className="badge-repost"
+                                title={repostTitle(l)}
+                              >
+                                REPOSTED x{l.repost_count}
+                              </span>
+                            )}
+                          </td>
+                          <td className="num">{fmtUsd(l.price)}</td>
+                          <td className="num">{bedsLabel(l.beds)}</td>
+                          <td className="num">{l.baths ?? '—'}</td>
+                          <td className="num">{fmtInt(l.sqft)}</td>
+                          <td>{l.neighborhood ?? '—'}</td>
+                          <td>{fmtDate(l.posted_at)}</td>
+                          <td
+                            className={`num ${
+                              (l.days_on_market ?? 0) >= STALE_DOM
+                                ? 'dom-stale'
+                                : ''
+                            }`}
+                          >
+                            {l.days_on_market == null ? (
+                              '—'
+                            ) : (
+                              <>
+                                {(l.days_on_market ?? 0) >= STALE_DOM && (
+                                  <span className="dom-dot" />
+                                )}
+                                {`${l.days_on_market}d`}
+                              </>
+                            )}
+                          </td>
+                          <td
+                            className={`num ${vsMarketClass(l.vs_market)}`}
+                            title={vsTitle(l)}
+                          >
+                            {fmtVsMarket(l.vs_market)}
+                          </td>
+                          <td
+                            className={`num ${l.price_cut ? 'price-cut' : ''}`}
+                            title={cutTitle(l)}
+                          >
+                            {fmtPriceCut(l.price_cut)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
-            </div>
-            <div className="pagination">
-              <button disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
-                Prev
-              </button>
-              <span className="count">
-                {page} / {totalPages}
-              </span>
-              <button
-                disabled={page >= totalPages}
-                onClick={() => setPage((p) => p + 1)}
-              >
-                Next
-              </button>
-              <span className="total">{fmtInt(data.total)} listings</span>
-            </div>
-          </>
-        )}
-      </AsyncState>
+              <div className="pagination">
+                <button
+                  disabled={filters.page <= 1}
+                  onClick={() => update({ page: filters.page - 1 })}
+                >
+                  Prev
+                </button>
+                <span className="count">
+                  {filters.page} / {totalPages}
+                </span>
+                <button
+                  disabled={filters.page >= totalPages}
+                  onClick={() => update({ page: filters.page + 1 })}
+                >
+                  Next
+                </button>
+                <span className="total">{fmtInt(data.total)} listings</span>
+              </div>
+            </>
+          )}
+        </AsyncState>
+      )}
     </div>
   );
 }

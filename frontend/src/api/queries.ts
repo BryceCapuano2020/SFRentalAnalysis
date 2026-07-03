@@ -137,11 +137,13 @@ export function usePriceCuts(window: Window): UseQueryResult<PriceCutsResponse> 
 
 export function useListings(
   f: ListingsFilter,
+  enabled = true, // gated off for contradictory filters (no wasted request)
 ): UseQueryResult<Paginated<Listing>> {
   return useQuery({
     queryKey: ['listings', f],
     queryFn: () => api.listings(f),
     staleTime: STALE,
+    enabled,
   });
 }
 

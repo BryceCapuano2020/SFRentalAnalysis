@@ -1075,3 +1075,29 @@ tbody tr:hover {
     padding-right: 8px;
   }
 }
+
+/* === Appended: Listings filter-page rules (self-contained) ================ */
+
+/* RSS control reads as a chip but stays clearly a link (pine + external arrow). */
+a.filter-chip.rss-link {
+  display: inline-flex;
+  align-items: center;
+  color: var(--pine);
+  text-decoration: none;
+}
+a.filter-chip.rss-link::after {
+  content: '↗';
+  margin-left: 5px;
+  font-size: 11px;
+}
+a.filter-chip.rss-link:hover {
+  color: var(--pine);
+  text-decoration: none;
+}
+
+/* Contradictory-filter notice: warns instead of firing a doomed query. */
+.state.warn {
+  color: var(--warn);
+  text-align: center;
+  padding: 0 16px;
+}
