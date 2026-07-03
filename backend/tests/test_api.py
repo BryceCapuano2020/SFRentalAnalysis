@@ -756,5 +756,143 @@ def test_market_empty_db_is_safe(db):
     assert len(body["supply"]) == 14
 
 
+# --- listing detail -------------------------------------------------------
+
+def test_detail_active_full_blocks(db):
+    # Active listing with a comp bucket (>= COMP_MIN_SAMPLE), a price history, and
+    # a repost group → every block populated, post_mortem null.
+    import uuid
+    a = hoods(db)[0]
+    g = uuid.uuid4()
+    # subject: beds=1, price 2700; bucket also has 4 comps → n=5, median 3000.
+    ins(db, 1, a, price=2700, beds=1, seen=12, repost_group=g)
+    for i, p in enumerate((3000, 3000, 3000, 4000)):
+        ins(db, 10 + i, a, price=p, beds=1, seen=1)
+    ins(db, 2, a, price=2600, beds=1, seen=3, delisted=1, repost_group=g)  # delisted member
+    ph(db, 1, (3000, 10), (2700, 3))                 # -10% total cut
+    db.commit()
+
+    r = client.get("/api/listings/1").json()
+    assert r["listing"]["cl_post_id"] == 1 and r["listing"]["price"] == 2700
+    # active row: archive extras null.
+    assert r["listing"]["delisted_at"] is None
+    assert r["listing"]["final_price"] is None and r["listing"]["total_cut_pct"] is None
+    # timeline ascending.
+    assert [p["price"] for p in r["price_timeline"]] == [3000, 2700]
+    c = r["comps"]
+    assert c["n"] == 5 and c["median"] == 3000 and c["p25"] == 3000 and c["p75"] == 3000
+    assert c["percentile"] == round(1 / 5, 4)        # only the 2700 subject <= 2700
+    rg = r["repost_group"]
+    assert rg["total_listings"] == 2
+    assert [m["cl_post_id"] for m in rg["members"]] == [1, 2]  # by first_seen
+    assert next(m for m in rg["members"] if m["is_self"])["cl_post_id"] == 1
+    assert next(m for m in rg["members"] if m["cl_post_id"] == 2)["delisted_at"] is not None
+    lc = r["lifecycle"]
+    assert lc["status"] == "active" and lc["delisted_at"] is None
+    assert lc["days_on_market"] == r["listing"]["days_on_market"]
+    assert r["post_mortem"] is None
+
+
+def test_detail_minimal_active_no_comps_no_history(db):
+    # Lone listing: thin bucket → comps stats null but n present; no history/group.
+    a = hoods(db)[0]
+    ins(db, 1, a, price=3000, beds=2, seen=1)
+    db.commit()
+    r = client.get("/api/listings/1").json()
+    assert r["price_timeline"] == []
+    assert r["repost_group"] is None and r["post_mortem"] is None
+    c = r["comps"]
+    assert c["n"] == 1 and c["median"] is None and c["percentile"] is None
+
+
+def test_detail_delisted_post_mortem(db):
+    a = hoods(db)[0]
+    ins(db, 1, a, price=2700, beds=1, seen=20, delisted=2)
+    ph(db, 1, (3000, 18), (2850, 9), (2700, 3))      # 3000 → 2700 = -10%
+    db.commit()
+    r = client.get("/api/listings/1").json()
+    assert r["lifecycle"]["status"] == "delisted"
+    assert r["listing"]["final_price"] == 2700       # archive extras surfaced
+    assert r["listing"]["total_cut_pct"] == -0.1
+    pm = r["post_mortem"]
+    assert pm["final_price"] == 2700 and pm["initial_price"] == 3000
+    assert pm["total_cut_pct"] == -0.1 and pm["days_tracked"] == 18  # 20d - 2d
+
+
+def test_detail_delisted_no_cut_total_null(db):
+    # Single price_history row → no cut computable; post_mortem cut null.
+    a = hoods(db)[0]
+    ins(db, 1, a, price=3000, beds=1, seen=10, delisted=1)
+    ph(db, 1, (3000, 9))
+    db.commit()
+    r = client.get("/api/listings/1").json()
+    assert r["post_mortem"]["total_cut_pct"] is None
+    assert r["post_mortem"]["initial_price"] == 3000
+    assert r["listing"]["total_cut_pct"] is None     # <2 observations
+
+
+def test_detail_404_unknown_and_rejected(db):
+    a = hoods(db)[0]
+    ins(db, 1, a, price=3000, beds=1, seen=1)
+    db.execute(
+        "INSERT INTO rejected_listings (cl_post_id, stage, reason_code) "
+        "VALUES (777, 'rule', 'x')")
+    db.commit()
+    assert client.get("/api/listings/999999").status_code == 404   # unknown
+    assert client.get("/api/listings/777").status_code == 404      # rejected
+    assert client.get("/api/listings/1").status_code == 200        # exists
+    # int path param can't be shadowed by /listings/geo.
+    assert client.get("/api/listings/geo").status_code == 200
+
+
+# --- delisted browsing (status param) -------------------------------------
+
+def test_listings_status_delisted_sort_and_extras(db):
+    a = hoods(db)[0]
+    ins(db, 1, a, price=3000, beds=1, seen=20, delisted=5)
+    ins(db, 2, a, price=2500, beds=1, seen=30, delisted=2)   # gone more recently
+    ins(db, 3, a, price=4000, beds=1, seen=10)               # active → excluded
+    ph(db, 1, (3300, 18), (3000, 6))                         # -9.09% total
+    db.commit()
+
+    r = client.get("/api/listings", params={"status": "delisted"}).json()
+    assert r["total"] == 2
+    assert [d["cl_post_id"] for d in r["data"]] == [2, 1]    # delisted_at desc
+    d1 = next(d for d in r["data"] if d["cl_post_id"] == 1)
+    assert d1["delisted_at"] is not None and d1["final_price"] == 3000
+    assert d1["total_cut_pct"] == round(-300 / 3300, 4)
+    d2 = next(d for d in r["data"] if d["cl_post_id"] == 2)
+    assert d2["total_cut_pct"] is None                       # no history
+
+
+def test_listings_status_active_and_default_unchanged(db):
+    a = hoods(db)[0]
+    ins(db, 1, a, price=3000, beds=1, seen=2)
+    ins(db, 2, a, price=2500, beds=1, seen=20, delisted=1)
+    db.commit()
+    # status=active restricts to live rows.
+    active = client.get("/api/listings", params={"status": "active"}).json()
+    assert {d["cl_post_id"] for d in active["data"]} == {1}
+    # default (no status) preserves legacy behavior: returns both.
+    both = client.get("/api/listings").json()
+    assert {d["cl_post_id"] for d in both["data"]} == {1, 2}
+
+
+def test_listings_status_delisted_filters_apply(db):
+    a, b = hoods(db)[:2]
+    ins(db, 1, a, price=3000, beds=1, seen=20, delisted=2)
+    ins(db, 2, a, price=6000, beds=2, seen=20, delisted=3)   # beds/price filtered out
+    ins(db, 3, b, price=3000, beds=1, seen=20, delisted=4)   # hood filtered out
+    db.commit()
+    r = client.get("/api/listings",
+                   params={"status": "delisted", "hood": a, "beds": 1,
+                           "max_price": 4000}).json()
+    assert {d["cl_post_id"] for d in r["data"]} == {1}
+    # active-only window ignored for the archive (would else empty it).
+    r2 = client.get("/api/listings",
+                    params={"status": "delisted", "min_dom": 5}).json()
+    assert r2["total"] == 3
+
+
 def test_health():
     assert client.get("/health").json() == {"status": "ok"}

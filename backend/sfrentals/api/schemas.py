@@ -3,6 +3,7 @@ Field names/shapes must match exactly — the UI is the source of truth."""
 from __future__ import annotations
 
 from datetime import date, datetime
+from typing import Literal
 
 from pydantic import BaseModel
 
@@ -147,6 +148,10 @@ class Listing(BaseModel):
     repost_count: int        # total listings in this row's repost group (1 = ungrouped)
     group_first_seen: datetime  # earliest first_seen in the group = true time on market
     amenities: Amenities
+    # Delisted-archive extras — null on active rows (status=delisted / detail).
+    delisted_at: datetime | None = None
+    final_price: int | None = None     # == price for delisted rows
+    total_cut_pct: float | None = None  # (last-first)/first over price_history; null if <2 obs
 
 
 class ListingsResponse(BaseModel):
@@ -245,3 +250,62 @@ class MarketResponse(BaseModel):
     amenities: list[MarketAmenity]
     reposted_share: float
     coverage: MarketCoverage
+
+
+# --- listing detail --------------------------------------------------------
+
+class PriceTimelinePoint(BaseModel):
+    price: int
+    observed_at: datetime
+
+
+class ListingComps(BaseModel):
+    """Market context over ACTIVE neighborhood x beds comps. Stats null below
+    COMP_MIN_SAMPLE; n is always present so the UI can show sample honesty."""
+    n: int
+    median: int | None
+    p25: int | None
+    p75: int | None
+    percentile: float | None  # this listing's price rank in the bucket [0,1]; null if thin
+
+
+class RepostMember(BaseModel):
+    cl_post_id: int
+    title: str
+    price: int | None
+    first_seen: datetime
+    delisted_at: datetime | None
+    is_self: bool
+
+
+class RepostGroup(BaseModel):
+    group_id: str            # repost_group_id (uuid)
+    total_listings: int      # active + delisted members
+    group_first_seen: datetime  # min LEAST(posted_at, first_seen) = true market start
+    members: list[RepostMember]  # ordered by first_seen
+
+
+class Lifecycle(BaseModel):
+    posted_at: datetime | None
+    first_seen: datetime
+    last_seen: datetime
+    delisted_at: datetime | None
+    days_on_market: int | None       # group-aware, per the listings-query convention
+    status: Literal["active", "delisted"]
+
+
+class PostMortem(BaseModel):
+    """Delisted-only outcome summary (null while active)."""
+    final_price: int | None
+    initial_price: int | None        # first price_history observation
+    total_cut_pct: float | None      # (final-initial)/initial; null if no net cut
+    days_tracked: int                # whole days first_seen → delisted_at
+
+
+class ListingDetailResponse(BaseModel):
+    listing: Listing
+    price_timeline: list[PriceTimelinePoint]  # ascending
+    comps: ListingComps
+    repost_group: RepostGroup | None          # null when ungrouped
+    lifecycle: Lifecycle
+    post_mortem: PostMortem | None            # null while active

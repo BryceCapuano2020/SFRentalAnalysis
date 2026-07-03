@@ -4,11 +4,11 @@ from __future__ import annotations
 from typing import Literal
 
 import psycopg
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from .. import queries as q
 from ..deps import get_conn
-from ..schemas import GeoListing, ListingsResponse
+from ..schemas import GeoListing, ListingDetailResponse, ListingsResponse
 
 router = APIRouter()
 
@@ -51,6 +51,7 @@ def listings(
     laundry_in_unit: bool | None = None,
     parking: bool | None = None,
     housing_type: HousingType | None = None,
+    status: Literal["active", "delisted"] | None = None,
     sort: Sort | None = None,
     page: int = Query(1, ge=1),
     conn: psycopg.Connection = Depends(get_conn),
@@ -61,5 +62,18 @@ def listings(
         has_price_cut=has_price_cut, value=value,
         first_seen_hours=first_seen_hours, min_dom=min_dom, reposted=reposted,
         pets=pets, laundry_in_unit=laundry_in_unit, parking=parking,
-        housing_type=housing_type, sort=sort, page=page,
+        housing_type=housing_type, status=status, sort=sort, page=page,
     )
+
+
+# Declared after the static /listings and /listings/geo routes so the int path
+# param can't shadow them. Serves both active and delisted (archive) listings.
+@router.get("/listings/{cl_post_id}", response_model=ListingDetailResponse)
+def listing_detail(
+    cl_post_id: int,
+    conn: psycopg.Connection = Depends(get_conn),
+):
+    detail = q.listing_detail(conn, cl_post_id)
+    if detail is None:
+        raise HTTPException(status_code=404, detail="listing not found")
+    return detail

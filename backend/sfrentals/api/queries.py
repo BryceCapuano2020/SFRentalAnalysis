@@ -438,8 +438,65 @@ _CTES = """
       ) t
       WHERE prev IS NOT NULL AND price <> prev
       ORDER BY cl_post_id, observed_at DESC, id DESC
+    ),
+    ph AS (
+      -- Per-listing price span: earliest→latest observed price + sample count,
+      -- for final/initial price and the whole-lifecycle total_cut_pct.
+      SELECT cl_post_id,
+             (array_agg(price ORDER BY observed_at, id))[1] AS first_price,
+             (array_agg(price ORDER BY observed_at DESC, id DESC))[1] AS last_price,
+             count(*) AS n
+      FROM price_history GROUP BY cl_post_id
     )
 """
+
+
+# Shared row projection (list + detail). Requires the _CTES joins (comps c,
+# cuts cu, groups g, ph) and neighborhoods n. delisted_at/final_price/
+# total_cut_pct are the delisted-archive extras — null on active rows.
+_ROW_SELECT = f"""
+    SELECT l.cl_post_id, l.title, l.price, l.beds, l.baths::float, l.sqft,
+           n.name AS neighborhood, l.posted_at, l.first_seen,
+           round({_DOM})::int AS days_on_market, l.url, l.concessions,
+           round((l.price / c.median - 1)::numeric, 4)::float AS vs_market,
+           c.n::int AS comp_count,
+           CASE WHEN cu.price < cu.prev THEN cu.price - cu.prev END AS cut_amount,
+           round({_CUT_PCT}::numeric, 4)::float AS cut_pct,
+           CASE WHEN cu.price < cu.prev THEN cu.observed_at END AS cut_since,
+           COALESCE(g.repost_count, 1)::int AS repost_count,
+           {_START} AS group_first_seen,
+           l.attrs, l.delisted_at,
+           CASE WHEN ph.n >= 2
+                THEN round((ph.last_price - ph.first_price)::numeric
+                           / ph.first_price, 4)::float END AS total_cut_pct
+    FROM listings l
+    LEFT JOIN neighborhoods n ON n.id = l.neighborhood_id
+    LEFT JOIN comps c ON c.neighborhood_id = l.neighborhood_id AND c.beds = l.beds
+    LEFT JOIN cuts cu ON cu.cl_post_id = l.cl_post_id
+    LEFT JOIN groups g ON g.repost_group_id = l.repost_group_id
+    LEFT JOIN ph ON ph.cl_post_id = l.cl_post_id
+"""
+
+
+def _row(r: tuple) -> dict:
+    """Map a _ROW_SELECT tuple to the Listing shape. final_price/total_cut_pct
+    are surfaced only for delisted rows (a "final" price is meaningless while
+    active); delisted_at is the raw column (null on actives)."""
+    delisted = r[20]
+    return {
+        "cl_post_id": r[0], "title": r[1], "price": r[2], "beds": r[3],
+        "baths": r[4], "sqft": r[5], "neighborhood": r[6], "posted_at": r[7],
+        "first_seen": r[8], "days_on_market": r[9], "url": r[10],
+        "concessions": r[11], "vs_market": r[12],
+        "comp_count": r[13] if r[12] is not None else None,
+        "price_cut": ({"amount": r[14], "pct": r[15], "since": r[16]}
+                      if r[14] is not None else None),
+        "repost_count": r[17], "group_first_seen": r[18],
+        "amenities": _amenities(r[19]),
+        "delisted_at": delisted,
+        "final_price": r[2] if delisted is not None else None,
+        "total_cut_pct": r[21] if delisted is not None else None,
+    }
 
 
 def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
@@ -450,6 +507,7 @@ def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
              reposted: bool | None, pets: str | None,
              laundry_in_unit: bool | None, parking: bool | None,
              housing_type: str | None, sort: str | None,
+             status: str | None = None,
              page: int, page_size: int = 25) -> dict:
     where, params = ["TRUE"], {"comp_min": COMP_MIN_SAMPLE}
     if hood is not None:
@@ -462,15 +520,25 @@ def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
         where.append("l.price <= %(max_price)s"); params["max_price"] = max_price
     if min_sqft is not None:
         where.append("l.sqft >= %(min_sqft)s"); params["min_sqft"] = min_sqft
-    if first_seen_hours is not None:
-        where.append("l.first_seen >= now() - make_interval(hours => %(fsh)s)")
-        params["fsh"] = first_seen_hours
-    if min_dom is not None:
-        # Stale-listing leverage: long-listed actives are negotiable. Restrict to
-        # active (frozen DOM on delisted rows isn't leverage) and match the
-        # displayed rounded days_on_market at the boundary.
-        where.append(f"l.delisted_at IS NULL AND round({_DOM}) >= %(min_dom)s")
-        params["min_dom"] = min_dom
+    # status: 'delisted' browses the archive (delisted_at IS NOT NULL, default
+    # sort delisted_at desc); 'active' restricts to live rows. Omitted preserves
+    # legacy behavior (no status filter — honors the `active` bool below).
+    if status == "active":
+        where.append("l.delisted_at IS NULL")
+    elif status == "delisted":
+        where.append("l.delisted_at IS NOT NULL")
+    # Active-only leverage windows; meaningless on frozen delisted rows, so they
+    # are IGNORED when status=delisted (documented contract).
+    if status != "delisted":
+        if first_seen_hours is not None:
+            where.append("l.first_seen >= now() - make_interval(hours => %(fsh)s)")
+            params["fsh"] = first_seen_hours
+        if min_dom is not None:
+            # Stale-listing leverage: long-listed actives are negotiable. Restrict
+            # to active (frozen DOM on delisted rows isn't leverage) and match the
+            # displayed rounded days_on_market at the boundary.
+            where.append(f"l.delisted_at IS NULL AND round({_DOM}) >= %(min_dom)s")
+            params["min_dom"] = min_dom
     if active is True:
         where.append("l.delisted_at IS NULL")
     elif active is False:
@@ -514,52 +582,141 @@ def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
         params,
     ).fetchone()[0]
 
-    order = "l.first_seen DESC"
     if sort:
         desc = sort.startswith("-")
         col = _SORT_COLS[sort[1:] if desc else sort]
         order = f"{col} {'DESC' if desc else 'ASC'} NULLS LAST"
+    elif status == "delisted":
+        order = "l.delisted_at DESC"   # archive: most-recently-gone first
+    else:
+        order = "l.first_seen DESC"
 
     params |= {"limit": page_size, "offset": (page - 1) * page_size}
     rows = conn.execute(
         f"""
         {_CTES}
-        SELECT l.cl_post_id, l.title, l.price, l.beds, l.baths::float, l.sqft,
-               n.name AS neighborhood, l.posted_at, l.first_seen,
-               round({_DOM})::int AS days_on_market, l.url, l.concessions,
-               round((l.price / c.median - 1)::numeric, 4)::float AS vs_market,
-               c.n::int AS comp_count,
-               CASE WHEN cu.price < cu.prev THEN cu.price - cu.prev END AS cut_amount,
-               round({_CUT_PCT}::numeric, 4)::float AS cut_pct,
-               CASE WHEN cu.price < cu.prev THEN cu.observed_at END AS cut_since,
-               COALESCE(g.repost_count, 1)::int AS repost_count,
-               {_START} AS group_first_seen,
-               l.attrs
-        FROM listings l
-        LEFT JOIN neighborhoods n ON n.id = l.neighborhood_id
-        LEFT JOIN comps c ON c.neighborhood_id = l.neighborhood_id
-                         AND c.beds = l.beds
-        LEFT JOIN cuts cu ON cu.cl_post_id = l.cl_post_id
-        LEFT JOIN groups g ON g.repost_group_id = l.repost_group_id
+        {_ROW_SELECT}
         WHERE {clause}
         ORDER BY {order}, l.cl_post_id
         LIMIT %(limit)s OFFSET %(offset)s
         """,
         params,
     ).fetchall()
-    data = [
-        {"cl_post_id": r[0], "title": r[1], "price": r[2], "beds": r[3],
-         "baths": r[4], "sqft": r[5], "neighborhood": r[6], "posted_at": r[7],
-         "first_seen": r[8], "days_on_market": r[9], "url": r[10],
-         "concessions": r[11], "vs_market": r[12],
-         "comp_count": r[13] if r[12] is not None else None,
-         "price_cut": ({"amount": r[14], "pct": r[15], "since": r[16]}
-                       if r[14] is not None else None),
-         "repost_count": r[17], "group_first_seen": r[18],
-         "amenities": _amenities(r[19])}
-        for r in rows
+    return {"data": [_row(r) for r in rows], "page": page, "total": total}
+
+
+# --- listing detail --------------------------------------------------------
+
+def listing_detail(conn: psycopg.Connection, cl_post_id: int) -> dict | None:
+    """Per-listing intelligence for active OR delisted listings. None → 404
+    (unknown or rejected ids are never in `listings`). Response shape is
+    additive-friendly: an A2 `leverage` block can slot in without breaking it."""
+    row = conn.execute(
+        f"{_CTES} {_ROW_SELECT} WHERE l.cl_post_id = %(pid)s",
+        {"pid": cl_post_id, "comp_min": COMP_MIN_SAMPLE},
+    ).fetchone()
+    if row is None:
+        return None
+    listing = _row(row)
+
+    hood, beds, price, posted_at, first_seen, last_seen, delisted_at, gid = \
+        conn.execute(
+            "SELECT neighborhood_id, beds, price, posted_at, first_seen, "
+            "last_seen, delisted_at, repost_group_id "
+            "FROM listings WHERE cl_post_id = %s", (cl_post_id,),
+        ).fetchone()
+    status = "delisted" if delisted_at is not None else "active"
+
+    timeline = [
+        {"price": p, "observed_at": o}
+        for p, o in conn.execute(
+            "SELECT price, observed_at FROM price_history "
+            "WHERE cl_post_id = %s ORDER BY observed_at, id", (cl_post_id,),
+        ).fetchall()
     ]
-    return {"data": data, "page": page, "total": total}
+
+    post_mortem = None
+    if delisted_at is not None:
+        initial = timeline[0]["price"] if timeline else None
+        cut = (round((price - initial) / initial, 4)
+               if initial and price is not None and price < initial else None)
+        post_mortem = {
+            "final_price": price, "initial_price": initial, "total_cut_pct": cut,
+            "days_tracked": round((delisted_at - first_seen).total_seconds() / 86400),
+        }
+
+    return {
+        "listing": listing,
+        "price_timeline": timeline,
+        "comps": _listing_comps(conn, hood, beds, price),
+        "repost_group": _repost_group(conn, gid, cl_post_id),
+        "lifecycle": {
+            "posted_at": posted_at, "first_seen": first_seen,
+            "last_seen": last_seen, "delisted_at": delisted_at,
+            "days_on_market": listing["days_on_market"], "status": status,
+        },
+        "post_mortem": post_mortem,
+    }
+
+
+def _listing_comps(conn: psycopg.Connection, hood: int | None, beds: int | None,
+                   price: int | None) -> dict:
+    """Market context over ACTIVE hood x beds comps. Stats null below
+    COMP_MIN_SAMPLE (sample honesty) but n is always returned. percentile =
+    share of the active bucket priced at/below this listing (its price rank)."""
+    if hood is None or beds is None:
+        return {"n": 0, "median": None, "p25": None, "p75": None,
+                "percentile": None}
+    n, median, p25, p75, pct = conn.execute(
+        """
+        SELECT count(*),
+               percentile_cont(0.5)  WITHIN GROUP (ORDER BY price),
+               percentile_cont(0.25) WITHIN GROUP (ORDER BY price),
+               percentile_cont(0.75) WITHIN GROUP (ORDER BY price),
+               count(*) FILTER (WHERE price <= %(price)s)::float
+                 / NULLIF(count(*), 0)
+        FROM listings
+        WHERE delisted_at IS NULL AND price IS NOT NULL
+          AND neighborhood_id = %(hood)s AND beds = %(beds)s
+        """,
+        {"hood": hood, "beds": beds, "price": price},
+    ).fetchone()
+    if n < COMP_MIN_SAMPLE:
+        return {"n": n, "median": None, "p25": None, "p75": None,
+                "percentile": None}
+    return {
+        "n": n, "median": round(median), "p25": round(p25), "p75": round(p75),
+        "percentile": round(pct, 4) if pct is not None and price is not None
+        else None,
+    }
+
+
+def _repost_group(conn: psycopg.Connection, gid, self_id: int) -> dict | None:
+    """Repost cohort (active + delisted members), earliest first. group_first_seen
+    is the group's true market start (min LEAST(posted_at, first_seen))."""
+    if gid is None:
+        return None
+    rows = conn.execute(
+        """
+        SELECT cl_post_id, title, price, first_seen, delisted_at,
+               min(LEAST(posted_at, first_seen)) OVER () AS group_start,
+               count(*) OVER () AS total
+        FROM listings WHERE repost_group_id = %s
+        ORDER BY first_seen, cl_post_id
+        """,
+        (gid,),
+    ).fetchall()
+    if not rows:
+        return None
+    return {
+        "group_id": str(gid), "total_listings": rows[0][6],
+        "group_first_seen": rows[0][5],
+        "members": [
+            {"cl_post_id": r[0], "title": r[1], "price": r[2], "first_seen": r[3],
+             "delisted_at": r[4], "is_self": r[0] == self_id}
+            for r in rows
+        ],
+    }
 
 
 def listings_geo(conn: psycopg.Connection, *, beds: int | None,
