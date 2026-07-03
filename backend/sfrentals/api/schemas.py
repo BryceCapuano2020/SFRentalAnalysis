@@ -152,6 +152,8 @@ class Listing(BaseModel):
     delisted_at: datetime | None = None
     final_price: int | None = None     # == price for delisted rows
     total_cut_pct: float | None = None  # (last-first)/first over price_history; null if <2 obs
+    # Negotiation leverage tier (A2); null when thin data (insufficient_data).
+    leverage_tier: Literal["strong", "moderate", "limited"] | None = None
 
 
 class ListingsResponse(BaseModel):
@@ -302,6 +304,50 @@ class PostMortem(BaseModel):
     days_tracked: int                # whole days first_seen → delisted_at
 
 
+# --- leverage (A2) ---------------------------------------------------------
+# Each component carries its raw inputs so the UI can show the work.
+
+class LevPricePosition(BaseModel):
+    percentile: float | None  # price rank in the active comp bucket; null if thin
+    n: int                    # comp bucket size (>= COMP_MIN_SAMPLE, else 0)
+
+
+class LevMarketTime(BaseModel):
+    ratio: float | None       # dom / norm_median; null when both norm buckets thin
+    dom: int
+    norm_median: float | None  # median days-to-delist for the chosen scope
+    norm_n: int | None
+    scope: Literal["neighborhood", "citywide"] | None
+
+
+class LevCuts(BaseModel):
+    count: int                # number of downward price changes observed
+    cumulative_pct: float     # net (last-initial)/initial, clamped <= 0
+
+
+class LevRepost(BaseModel):
+    group_size: int           # repost group members (1 = ungrouped)
+    group_days: int | None    # days since the group's first sighting
+
+
+class LevCompetition(BaseModel):
+    active_comps: int         # active comps in the bucket = renter alternatives
+
+
+class LeverageComponents(BaseModel):
+    price_position: LevPricePosition
+    market_time: LevMarketTime
+    cuts: LevCuts
+    repost_persistence: LevRepost
+    competition: LevCompetition
+
+
+class Leverage(BaseModel):
+    tier: Literal["strong", "moderate", "limited"] | None
+    reason: str | None = None  # "insufficient_data" when tier is null
+    components: LeverageComponents
+
+
 class ListingDetailResponse(BaseModel):
     listing: Listing
     price_timeline: list[PriceTimelinePoint]  # ascending
@@ -309,3 +355,60 @@ class ListingDetailResponse(BaseModel):
     repost_group: RepostGroup | None          # null when ungrouped
     lifecycle: Lifecycle
     post_mortem: PostMortem | None            # null while active
+    leverage: Leverage
+
+
+# --- negotiation dashboard (A2) --------------------------------------------
+
+class DelistByBeds(BaseModel):
+    beds: int
+    median_days: float | None
+    n: int
+
+
+class DelistByHood(BaseModel):
+    neighborhood_id: int
+    name: str
+    median_days: float | None
+    n: int
+
+
+class TimeToDelist(BaseModel):
+    by_beds: list[DelistByBeds]
+    by_hood: list[DelistByHood]
+
+
+class FirstCut(BaseModel):
+    median_days: float | None
+    n: int
+
+
+class CutDepthBucket(BaseModel):
+    min: float           # magnitude fraction, e.g. 0.05 = 5%
+    max: float
+    count: int
+
+
+class BiggestCut(BaseModel):
+    cl_post_id: int
+    title: str
+    price: int | None
+    initial_price: int | None
+    cut_pct: float | None  # net (final-initial)/initial, negative
+    neighborhood: str | None
+    days_on_market: int | None
+
+
+class LeverageMix(BaseModel):
+    strong: int
+    moderate: int
+    limited: int
+    insufficient: int
+
+
+class NegotiationResponse(BaseModel):
+    time_to_delist: TimeToDelist
+    days_to_first_cut: FirstCut
+    cut_depth: list[CutDepthBucket]
+    biggest_active_cuts: list[BiggestCut]
+    leverage_mix: LeverageMix

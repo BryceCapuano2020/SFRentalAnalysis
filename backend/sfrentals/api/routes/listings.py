@@ -52,6 +52,7 @@ def listings(
     parking: bool | None = None,
     housing_type: HousingType | None = None,
     status: Literal["active", "delisted"] | None = None,
+    leverage: Literal["strong", "moderate"] | None = None,
     sort: Sort | None = None,
     page: int = Query(1, ge=1),
     conn: psycopg.Connection = Depends(get_conn),
@@ -62,7 +63,8 @@ def listings(
         has_price_cut=has_price_cut, value=value,
         first_seen_hours=first_seen_hours, min_dom=min_dom, reposted=reposted,
         pets=pets, laundry_in_unit=laundry_in_unit, parking=parking,
-        housing_type=housing_type, status=status, sort=sort, page=page,
+        housing_type=housing_type, status=status, leverage_tier=leverage,
+        sort=sort, page=page,
     )
 
 

@@ -54,7 +54,7 @@ def refresh_matviews() -> None:
     """Plain (non-concurrent) refresh on an autocommit conn — CONCURRENTLY
     cannot run in a transaction; plain always works and needs no prior state."""
     with psycopg.connect(settings.database_url, autocommit=True) as c:
-        for mv in ("mv_price_trends", "mv_neighborhood_stats"):
+        for mv in ("mv_price_trends", "mv_neighborhood_stats", "mv_delist_norms"):
             c.execute(f"REFRESH MATERIALIZED VIEW {mv}")
 
 

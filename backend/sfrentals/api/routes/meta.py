@@ -6,9 +6,18 @@ from fastapi import APIRouter, Depends
 
 from .. import queries as q
 from ..deps import get_conn
+from ...leverage import methodology
 from ..schemas import LastRun, Neighborhood
 
 router = APIRouter()
+
+
+@router.get("/methodology")
+def methodology_endpoint() -> dict:
+    # Machine-readable leverage methodology, sourced verbatim from the named
+    # constants in leverage.py — the /methodology page renders this so the docs
+    # can never drift from the scoring code. Static; no DB needed.
+    return methodology()
 
 
 @router.get("/last-run", response_model=LastRun | None)

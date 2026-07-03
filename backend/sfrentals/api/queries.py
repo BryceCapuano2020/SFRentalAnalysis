@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 
 import psycopg
 
+from .. import leverage
 from ..scam.rules import COMP_MIN_SAMPLE
 from ..scraper.amenities import PARKING_HAS
 
@@ -395,6 +396,185 @@ def price_cuts(conn: psycopg.Connection, since: datetime | None) -> dict:
     }
 
 
+# --- negotiation dashboard -------------------------------------------------
+
+# Group-aware market start + trailing-90d delisted set, shared by the
+# time-to-delist rollups. min(posted_at, first_seen) across a repost group =
+# true time on market (matches _START / mv_delist_norms).
+_NEG_DTD_CTE = """
+    WITH g AS (
+      SELECT repost_group_id, min(LEAST(posted_at, first_seen)) AS gs
+      FROM listings WHERE repost_group_id IS NOT NULL GROUP BY 1
+    ),
+    d AS (
+      SELECT l.neighborhood_id, l.beds,
+             extract(epoch from (l.delisted_at
+               - COALESCE(g.gs, LEAST(l.posted_at, l.first_seen)))) / 86400.0 AS dtd
+      FROM listings l LEFT JOIN g ON g.repost_group_id = l.repost_group_id
+      WHERE l.delisted_at IS NOT NULL
+        AND l.delisted_at >= now() - interval '90 days'
+        AND l.beds IS NOT NULL
+        AND (%(hood)s::int IS NULL OR l.neighborhood_id = %(hood)s)
+        AND (%(beds)s::int IS NULL OR l.beds = %(beds)s)
+    )
+"""
+
+# Cut-depth histogram edges (magnitude of the net cut, as fractions). Right-open
+# bins; the last is unbounded above.
+_CUT_DEPTH_EDGES = [0.02, 0.05, 0.10, 0.15]
+
+
+def negotiation(conn: psycopg.Connection, hood: int | None,
+                beds: int | None) -> dict:
+    """Negotiation-intelligence dashboard, honoring optional hood/beds filters:
+    time-to-delist by beds and by hood, days-to-first-cut, cut-depth histogram,
+    the biggest active cuts, and the active leverage-tier mix."""
+    p = {"hood": hood, "beds": beds}
+
+    by_beds = [
+        {"beds": b, "median_days": round(m, 1) if m is not None else None, "n": n}
+        for b, m, n in conn.execute(
+            _NEG_DTD_CTE + """
+            SELECT beds, percentile_cont(0.5) WITHIN GROUP (ORDER BY dtd), count(*)
+            FROM d GROUP BY beds ORDER BY beds
+            """, p).fetchall()
+    ]
+    by_hood = [
+        {"neighborhood_id": nid, "name": name,
+         "median_days": round(m, 1) if m is not None else None, "n": n}
+        for nid, name, m, n in conn.execute(
+            _NEG_DTD_CTE + """
+            SELECT d.neighborhood_id, nb.name,
+                   percentile_cont(0.5) WITHIN GROUP (ORDER BY dtd), count(*)
+            FROM d JOIN neighborhoods nb ON nb.id = d.neighborhood_id
+            GROUP BY d.neighborhood_id, nb.name ORDER BY nb.name
+            """, p).fetchall()
+    ]
+
+    # Days from market start to the FIRST observed price decrease, per listing.
+    fc_med, fc_n = conn.execute(
+        """
+        WITH g AS (
+          SELECT repost_group_id, min(LEAST(posted_at, first_seen)) AS gs
+          FROM listings WHERE repost_group_id IS NOT NULL GROUP BY 1
+        ),
+        ch AS (
+          SELECT cl_post_id, price, observed_at,
+                 lag(price) OVER (PARTITION BY cl_post_id
+                                  ORDER BY observed_at, id) AS prev
+          FROM price_history
+        ),
+        fc AS (
+          SELECT cl_post_id, min(observed_at) FILTER (WHERE price < prev) AS at
+          FROM ch GROUP BY cl_post_id
+        )
+        SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY days), count(*)
+        FROM (
+          SELECT extract(epoch from (fc.at
+                   - COALESCE(g.gs, LEAST(l.posted_at, l.first_seen)))) / 86400.0
+                   AS days
+          FROM listings l
+          JOIN fc ON fc.cl_post_id = l.cl_post_id
+          LEFT JOIN g ON g.repost_group_id = l.repost_group_id
+          WHERE fc.at IS NOT NULL
+            AND (%(hood)s::int IS NULL OR l.neighborhood_id = %(hood)s)
+            AND (%(beds)s::int IS NULL OR l.beds = %(beds)s)
+        ) x
+        """, p).fetchone()
+    days_to_first_cut = {
+        "median_days": round(fc_med, 1) if fc_med is not None else None,
+        "n": fc_n,
+    }
+
+    # Cut-depth histogram over listings with a NET cut (magnitude = -total_cut_pct).
+    filters = " ,".join(
+        f"count(*) FILTER (WHERE mag >= {lo} AND mag < {hi})"
+        for lo, hi in zip([0.0] + _CUT_DEPTH_EDGES, _CUT_DEPTH_EDGES + [1e9])
+    )
+    depth_counts = conn.execute(
+        f"""
+        WITH tot AS (
+          SELECT cl_post_id,
+                 (array_agg(price ORDER BY observed_at, id))[1] AS first_price,
+                 (array_agg(price ORDER BY observed_at DESC, id DESC))[1] AS last_price,
+                 count(*) AS n
+          FROM price_history GROUP BY cl_post_id
+        ),
+        cut AS (
+          SELECT -(t.last_price - t.first_price)::float / t.first_price AS mag
+          FROM tot t JOIN listings l ON l.cl_post_id = t.cl_post_id
+          WHERE t.n >= 2 AND t.last_price < t.first_price
+            AND (%(hood)s::int IS NULL OR l.neighborhood_id = %(hood)s)
+            AND (%(beds)s::int IS NULL OR l.beds = %(beds)s)
+        )
+        SELECT {filters} FROM cut
+        """, p).fetchone()
+    edges = [0.0] + _CUT_DEPTH_EDGES + [1.0]
+    cut_depth = [
+        {"min": edges[i], "max": edges[i + 1], "count": depth_counts[i]}
+        for i in range(len(_CUT_DEPTH_EDGES) + 1)
+    ]
+
+    biggest_active_cuts = [
+        {"cl_post_id": cid, "title": title, "price": price,
+         "initial_price": init, "cut_pct": round(pct, 4) if pct is not None else None,
+         "neighborhood": name, "days_on_market": round(dom) if dom is not None else None}
+        for cid, title, price, init, pct, name, dom in conn.execute(
+            """
+            WITH g AS (
+              SELECT repost_group_id, min(LEAST(posted_at, first_seen)) AS gs
+              FROM listings WHERE repost_group_id IS NOT NULL GROUP BY 1
+            ),
+            tot AS (
+              SELECT cl_post_id,
+                     (array_agg(price ORDER BY observed_at, id))[1] AS first_price,
+                     (array_agg(price ORDER BY observed_at DESC, id DESC))[1] AS last_price,
+                     count(*) AS n
+              FROM price_history GROUP BY cl_post_id
+            )
+            SELECT l.cl_post_id, l.title, l.price, t.first_price,
+                   (t.last_price - t.first_price)::float / t.first_price AS cut_pct,
+                   n.name,
+                   extract(epoch from (now()
+                     - COALESCE(g.gs, LEAST(l.posted_at, l.first_seen)))) / 86400.0
+              AS dom
+            FROM listings l
+            JOIN tot t ON t.cl_post_id = l.cl_post_id
+            LEFT JOIN neighborhoods n ON n.id = l.neighborhood_id
+            LEFT JOIN g ON g.repost_group_id = l.repost_group_id
+            WHERE l.delisted_at IS NULL AND t.n >= 2 AND t.last_price < t.first_price
+              AND (%(hood)s::int IS NULL OR l.neighborhood_id = %(hood)s)
+              AND (%(beds)s::int IS NULL OR l.beds = %(beds)s)
+            ORDER BY cut_pct ASC, l.cl_post_id
+            LIMIT 10
+            """, p).fetchall()
+    ]
+
+    mix = {"strong": 0, "moderate": 0, "limited": 0, "insufficient": 0}
+    rows = conn.execute(
+        f"""
+        {_CTES}
+        SELECT ({_LEV_TIER_SQL}) AS tier, count(*)
+        {_ROW_JOINS}
+        WHERE l.delisted_at IS NULL
+          AND (%(hood)s::int IS NULL OR l.neighborhood_id = %(hood)s)
+          AND (%(beds)s::int IS NULL OR l.beds = %(beds)s)
+        GROUP BY 1
+        """,
+        {**p, "comp_min": COMP_MIN_SAMPLE, **_lev_params()},
+    ).fetchall()
+    for tier, count in rows:
+        mix["insufficient" if tier is None else tier] = count
+
+    return {
+        "time_to_delist": {"by_beds": by_beds, "by_hood": by_hood},
+        "days_to_first_cut": days_to_first_cut,
+        "cut_depth": cut_depth,
+        "biggest_active_cuts": biggest_active_cuts,
+        "leverage_mix": mix,
+    }
+
+
 # --- listings --------------------------------------------------------------
 
 # Two set-wise CTEs joined once per row (no N+1):
@@ -447,13 +627,60 @@ _CTES = """
              (array_agg(price ORDER BY observed_at DESC, id DESC))[1] AS last_price,
              count(*) AS n
       FROM price_history GROUP BY cl_post_id
+    ),
+    pos AS (
+      -- Each ACTIVE listing's price rank in its hood x beds bucket (cume_dist =
+      -- share priced at/below it, matching _listing_comps.percentile). Feeds
+      -- leverage.price_position. Null-hood/beds/price rows are excluded.
+      SELECT cl_post_id,
+             cume_dist() OVER (PARTITION BY neighborhood_id, beds
+                               ORDER BY price) AS pctile
+      FROM listings
+      WHERE delisted_at IS NULL AND price IS NOT NULL
+        AND neighborhood_id IS NOT NULL AND beds IS NOT NULL
+    ),
+    cutcnt AS (
+      -- Count of downward price changes over each listing's history (leverage.cuts).
+      SELECT cl_post_id, count(*) FILTER (WHERE price < prev) AS n_cuts
+      FROM (
+        SELECT cl_post_id, price,
+               lag(price) OVER (PARTITION BY cl_post_id
+                                ORDER BY observed_at, id) AS prev
+        FROM price_history
+      ) t
+      GROUP BY cl_post_id
     )
 """
 
 
-# Shared row projection (list + detail). Requires the _CTES joins (comps c,
-# cuts cu, groups g, ph) and neighborhoods n. delisted_at/final_price/
-# total_cut_pct are the delisted-archive extras — null on active rows.
+# Shared joins for the list/detail row projection AND the count query (so the
+# leverage filter/tier expression resolves everywhere). Requires the _CTES.
+# dnh = the hood x beds delist-norm row; dnc = the citywide (NULL-hood) per-beds
+# fallback row — both from the mv_delist_norms matview.
+_ROW_JOINS = """
+    FROM listings l
+    LEFT JOIN neighborhoods n ON n.id = l.neighborhood_id
+    LEFT JOIN comps c ON c.neighborhood_id = l.neighborhood_id AND c.beds = l.beds
+    LEFT JOIN cuts cu ON cu.cl_post_id = l.cl_post_id
+    LEFT JOIN groups g ON g.repost_group_id = l.repost_group_id
+    LEFT JOIN ph ON ph.cl_post_id = l.cl_post_id
+    LEFT JOIN pos ON pos.cl_post_id = l.cl_post_id
+    LEFT JOIN cutcnt cc ON cc.cl_post_id = l.cl_post_id
+    LEFT JOIN mv_delist_norms dnh
+      ON dnh.neighborhood_id = l.neighborhood_id AND dnh.beds = l.beds
+    LEFT JOIN mv_delist_norms dnc
+      ON dnc.neighborhood_id IS NULL AND dnc.beds = l.beds
+"""
+
+# Whole-lifecycle net price change, rounded — mirrored by leverage.cuts and the
+# tier's cut-depth point so the SQL filter and the Python block never diverge.
+_TOTAL_CUT_PCT = ("CASE WHEN ph.n >= 2 THEN round((ph.last_price - ph.first_price)"
+                  "::numeric / ph.first_price, 4)::float END")
+
+
+# Shared row projection (list + detail): the Listing columns (r[0..21]) followed
+# by the raw leverage inputs (r[22..27]) that _leverage() feeds to
+# leverage.assess() for the tier + detail block. Requires _ROW_JOINS.
 _ROW_SELECT = f"""
     SELECT l.cl_post_id, l.title, l.price, l.beds, l.baths::float, l.sqft,
            n.name AS neighborhood, l.posted_at, l.first_seen,
@@ -466,16 +693,65 @@ _ROW_SELECT = f"""
            COALESCE(g.repost_count, 1)::int AS repost_count,
            {_START} AS group_first_seen,
            l.attrs, l.delisted_at,
-           CASE WHEN ph.n >= 2
-                THEN round((ph.last_price - ph.first_price)::numeric
-                           / ph.first_price, 4)::float END AS total_cut_pct
-    FROM listings l
-    LEFT JOIN neighborhoods n ON n.id = l.neighborhood_id
-    LEFT JOIN comps c ON c.neighborhood_id = l.neighborhood_id AND c.beds = l.beds
-    LEFT JOIN cuts cu ON cu.cl_post_id = l.cl_post_id
-    LEFT JOIN groups g ON g.repost_group_id = l.repost_group_id
-    LEFT JOIN ph ON ph.cl_post_id = l.cl_post_id
+           {_TOTAL_CUT_PCT} AS total_cut_pct,
+           pos.pctile AS lev_pctile,
+           COALESCE(cc.n_cuts, 0)::int AS lev_cut_count,
+           dnh.median_days AS lev_hood_median, dnh.n::int AS lev_hood_n,
+           dnc.median_days AS lev_city_median, dnc.n::int AS lev_city_n
+    {_ROW_JOINS}
 """
+
+
+# SQL rendering of leverage.assess()'s tier, parameterized by the leverage
+# module's constants (bound via _lev_params) — used ONLY for the WHERE filter and
+# the leverage_mix rollup, so list/detail display stay Python-sourced. A test
+# asserts this agrees with leverage.assess() over seeded rows.
+_LEV_PCTILE = f"CASE WHEN c.n >= %(comp_min)s THEN pos.pctile END"
+_LEV_NORM = ("CASE WHEN dnh.n >= %(lev_norm_min)s THEN dnh.median_days "
+             "WHEN dnc.n >= %(lev_norm_min)s THEN dnc.median_days END")
+_LEV_POINTS = f"""(
+    (CASE WHEN round({_DOM}) / NULLIF({_LEV_NORM}, 0) > %(lev_stale_ratio)s
+          THEN 1 ELSE 0 END)
+  + (CASE WHEN COALESCE(cc.n_cuts, 0) >= 1 THEN 1 ELSE 0 END)
+  + (CASE WHEN {_TOTAL_CUT_PCT} <= -%(lev_cut_depth)s THEN 1 ELSE 0 END)
+  + (CASE WHEN COALESCE(g.repost_count, 1) >= %(lev_repost_size)s THEN 1 ELSE 0 END)
+  + (CASE WHEN {_LEV_PCTILE} >= %(lev_price_hi)s
+          AND COALESCE(c.n, 0) >= %(lev_comp_hi)s THEN 1 ELSE 0 END)
+)"""
+_LEV_TIER_SQL = f"""
+    CASE WHEN {_LEV_PCTILE} IS NULL AND {_LEV_NORM} IS NULL THEN NULL
+         WHEN {_LEV_POINTS} >= %(lev_strong_min)s THEN 'strong'
+         WHEN {_LEV_POINTS} >= %(lev_moderate_min)s THEN 'moderate'
+         ELSE 'limited' END
+"""
+
+
+def _lev_params() -> dict:
+    """Leverage thresholds as query params — single source is leverage.py."""
+    return {
+        "lev_norm_min": leverage.NORM_MIN_SAMPLE,
+        "lev_stale_ratio": leverage.STALE_RATIO,
+        "lev_cut_depth": leverage.CUT_DEPTH,
+        "lev_repost_size": leverage.REPOST_SIZE,
+        "lev_price_hi": leverage.PRICE_POSITION_HI,
+        "lev_comp_hi": leverage.COMPETITION_HI,
+        "lev_strong_min": leverage.STRONG_MIN_POINTS,
+        "lev_moderate_min": leverage.MODERATE_MIN_POINTS,
+    }
+
+
+def _leverage(r: tuple) -> dict:
+    """leverage.assess() over a _ROW_SELECT tuple (r[22..27] are the raw inputs)."""
+    group_days = None
+    if r[18] is not None:
+        group_days = max(0, round(
+            (datetime.now(timezone.utc) - r[18]).total_seconds() / 86400))
+    return leverage.assess(
+        percentile=r[22], comp_n=r[13], dom=r[9],
+        hood_median=r[24], hood_n=r[25], city_median=r[26], city_n=r[27],
+        cut_count=r[23], total_cut_pct=r[21],
+        group_size=r[17], group_days=group_days,
+    )
 
 
 def _row(r: tuple) -> dict:
@@ -496,6 +772,7 @@ def _row(r: tuple) -> dict:
         "delisted_at": delisted,
         "final_price": r[2] if delisted is not None else None,
         "total_cut_pct": r[21] if delisted is not None else None,
+        "leverage_tier": _leverage(r)["tier"],
     }
 
 
@@ -507,9 +784,10 @@ def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
              reposted: bool | None, pets: str | None,
              laundry_in_unit: bool | None, parking: bool | None,
              housing_type: str | None, sort: str | None,
-             status: str | None = None,
+             status: str | None = None, leverage_tier: str | None = None,
              page: int, page_size: int = 25) -> dict:
-    where, params = ["TRUE"], {"comp_min": COMP_MIN_SAMPLE}
+    where = ["TRUE"]
+    params = {"comp_min": COMP_MIN_SAMPLE, **_lev_params()}
     if hood is not None:
         where.append("l.neighborhood_id = %(hood)s"); params["hood"] = hood
     if beds is not None:
@@ -570,15 +848,17 @@ def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
         # NULL median comparison is false → thin buckets excluded, as intended.
         where.append("l.price <= %(good_factor)s * c.median")
         params["good_factor"] = 1 + VS_MARKET_GOOD
+    # Leverage tier: 'strong' matches strong only; 'moderate' matches strong +
+    # moderate (the negotiable set). Computed in SQL so pagination stays correct;
+    # the expression mirrors leverage.assess() (asserted by tests).
+    if leverage_tier == "strong":
+        where.append(f"({_LEV_TIER_SQL}) = 'strong'")
+    elif leverage_tier == "moderate":
+        where.append(f"({_LEV_TIER_SQL}) IN ('strong', 'moderate')")
     clause = " AND ".join(where)
 
     total = conn.execute(
-        f"{_CTES} SELECT count(*) FROM listings l "
-        "LEFT JOIN comps c ON c.neighborhood_id = l.neighborhood_id "
-        "AND c.beds = l.beds "
-        "LEFT JOIN cuts cu ON cu.cl_post_id = l.cl_post_id "
-        "LEFT JOIN groups g ON g.repost_group_id = l.repost_group_id "
-        f"WHERE {clause}",
+        f"{_CTES} SELECT count(*) {_ROW_JOINS} WHERE {clause}",
         params,
     ).fetchone()[0]
 
@@ -656,6 +936,7 @@ def listing_detail(conn: psycopg.Connection, cl_post_id: int) -> dict | None:
             "days_on_market": listing["days_on_market"], "status": status,
         },
         "post_mortem": post_mortem,
+        "leverage": _leverage(row),
     }
 
 
