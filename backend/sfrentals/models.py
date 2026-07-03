@@ -7,11 +7,16 @@ from datetime import datetime
 
 @dataclass(frozen=True)
 class IndexItem:
-    """A post id + URL discovered in the search index (DIFF stage input)."""
+    """A post id + URL discovered in the search index (DIFF stage input).
+
+    ``price`` is the sapi's current asking price (None when absent), used to
+    catch in-place price edits on already-known posts without a detail re-fetch.
+    """
 
     cl_post_id: int
     subarea: str
     url: str
+    price: int | None = None
 
 
 @dataclass

@@ -3,6 +3,7 @@
 import pytest
 
 from sfrentals import persist
+from sfrentals.api import queries
 from sfrentals.geo import neighborhoods
 from sfrentals.models import ParsedListing, Verdict
 from sfrentals.scam import rules
@@ -64,7 +65,7 @@ def test_delist_expired(db):
 def test_reappearance_undelists(db):
     _persist(db, mk(pid=5))
     persist.delist(db, [5])
-    persist.touch_seen(db, [5])
+    persist.touch_seen(db, [(5, None)])
     row = db.execute("SELECT delisted_at, miss_count FROM listings WHERE cl_post_id=5").fetchone()
     assert row[0] is None and row[1] == 0
 
@@ -165,3 +166,47 @@ def test_comp_median_is_bed_adjusted(db):
     r = rules.evaluate(mk(pid=999, price=2195, beds=0, title="Remodeled Studio"),
                        comp_median=studio_comp)
     assert r.decision != "reject"
+
+
+# --- touch_seen: in-place index price edits (price-cut capture) -----------
+
+def _ph(db, pid=1):
+    return [r[0] for r in db.execute(
+        "SELECT price FROM price_history WHERE cl_post_id=%s ORDER BY id", (pid,))]
+
+
+def _listings(db, **kw):
+    base = dict(hood=None, beds=None, min_price=None, max_price=None,
+                min_sqft=None, active=None, has_concession=None, has_price_cut=None,
+                value=None, first_seen_hours=None, min_dom=None, reposted=None,
+                sort=None, page=1)
+    return queries.listings(db, **{**base, **kw})["data"]
+
+
+def test_touch_seen_index_price_cut_updates_and_surfaces(db):
+    _persist(db, mk(pid=1, price=3000))
+    persist.touch_seen(db, [(1, 2800)])  # landlord lowered the asking price
+    assert db.execute("SELECT price FROM listings WHERE cl_post_id=1").fetchone()[0] == 2800
+    assert _ph(db) == [3000, 2800]  # baseline + the new observation
+    row = next(r for r in _listings(db, has_price_cut=True) if r["cl_post_id"] == 1)
+    assert row["price"] == 2800 and row["price_cut"]["amount"] == -200
+
+
+def test_touch_seen_unchanged_price_no_history(db):
+    _persist(db, mk(pid=1, price=3000))
+    persist.touch_seen(db, [(1, 3000)])
+    assert _ph(db) == [3000]  # no duplicate observation
+
+
+def test_touch_seen_out_of_band_price_ignored(db):
+    _persist(db, mk(pid=1, price=3000))
+    persist.touch_seen(db, [(1, 80000)])  # above the implausible-price ceiling
+    assert db.execute("SELECT price FROM listings WHERE cl_post_id=1").fetchone()[0] == 3000
+    assert _ph(db) == [3000]
+
+
+def test_touch_seen_null_index_price_ignored(db):
+    _persist(db, mk(pid=1, price=3000))
+    persist.touch_seen(db, [(1, None)])
+    assert db.execute("SELECT price FROM listings WHERE cl_post_id=1").fetchone()[0] == 3000
+    assert _ph(db) == [3000]

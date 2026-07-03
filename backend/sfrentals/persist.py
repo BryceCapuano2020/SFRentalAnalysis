@@ -11,6 +11,7 @@ import structlog
 
 from .config import settings
 from .models import ParsedListing, Verdict
+from .scam.rules import GATE_PRICE_MAX, GATE_PRICE_MIN
 from .scraper import repost
 
 log = structlog.get_logger(__name__)
@@ -27,15 +28,51 @@ def known_ids(conn: psycopg.Connection) -> tuple[set[int], set[int]]:
     return listings, rejected
 
 
-def touch_seen(conn: psycopg.Connection, ids: list[int]) -> None:
-    """Mark already-known listings present this cycle (no re-fetch needed)."""
-    if not ids:
+def touch_seen(conn: psycopg.Connection, items: list[tuple[int, int | None]]) -> None:
+    """Mark already-known listings present this cycle, and record in-place price
+    edits from the index without a detail re-fetch.
+
+    ``items`` is (cl_post_id, index_price) pairs. All are timestamp-touched.
+    Where the index price is present, plausible (within the implausible-price
+    gate), and differs from the stored price, ``listings.price`` is updated and a
+    ``price_history`` row appended — this is what feeds the price-cut lag. Equal
+    or absent prices touch timestamps only (no history spam). An out-of-band
+    price is logged and left unapplied (full re-gate is out of scope)."""
+    if not items:
         return
     conn.execute(
         "UPDATE listings SET last_seen = now(), miss_count = 0, delisted_at = NULL "
         "WHERE cl_post_id = ANY(%s)",
-        (ids,),
+        ([pid for pid, _ in items],),
     )
+    priced, out_of_band = [], []
+    for pid, price in items:
+        if price is None:
+            continue
+        (priced if GATE_PRICE_MIN <= price <= GATE_PRICE_MAX
+         else out_of_band).append((pid, price))
+    if out_of_band:
+        log.warning("index_price_out_of_band", posts=out_of_band,
+                    band=(GATE_PRICE_MIN, GATE_PRICE_MAX))
+    if not priced:
+        return
+    # Set-wise: update only the rows whose stored price actually changed, then
+    # append a history row for each (RETURNING yields exactly the changed set).
+    changed = conn.execute(
+        """
+        UPDATE listings l SET price = i.price
+        FROM unnest(%s::bigint[], %s::int[]) AS i(cl_post_id, price)
+        WHERE l.cl_post_id = i.cl_post_id AND l.price IS DISTINCT FROM i.price
+        RETURNING l.cl_post_id, l.price
+        """,
+        ([pid for pid, _ in priced], [pr for _, pr in priced]),
+    ).fetchall()
+    if changed:
+        conn.execute(
+            "INSERT INTO price_history (cl_post_id, price) "
+            "SELECT * FROM unnest(%s::bigint[], %s::int[])",
+            ([pid for pid, _ in changed], [pr for _, pr in changed]),
+        )
 
 
 # --- REJECTED LEDGER (step 5) ---------------------------------------------

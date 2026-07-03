@@ -55,11 +55,16 @@ def decode(payload: dict, hostname: str = settings.hostname,
             slug_payload = _tagged(item, 6)
             slug = slug_payload[0] if slug_payload else "d"
             post_id = min_id + item[0]
+            # item[3] = asking price; a sentinel <= 0 (observed -1) means no price.
+            raw_price = item[3]
+            price = (int(raw_price) if isinstance(raw_price, (int, float))
+                     and raw_price > 0 else None)
             url = (
                 f"https://{hostname}.craigslist.org/{subarea}/"
                 f"{settings.category}/d/{slug}/{post_id}.html"
             )
-            out.append(IndexItem(cl_post_id=post_id, subarea=subarea, url=url))
+            out.append(IndexItem(cl_post_id=post_id, subarea=subarea, url=url,
+                                 price=price))
         except (IndexError, KeyError, TypeError, ValueError) as exc:
             log.warning("index_decode_skip", err=str(exc))
     return out

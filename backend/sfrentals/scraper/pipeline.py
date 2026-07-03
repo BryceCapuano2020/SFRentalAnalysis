@@ -60,7 +60,9 @@ def _run(client: PoliteClient, backend, dsn: str | None) -> CycleResult:
             new_items = [it for it in items
                          if it.cl_post_id not in listing_ids
                          and it.cl_post_id not in rejected_ids]
-            persist.touch_seen(conn, present_known)
+            # Carry index price so in-place edits update listings + price_history.
+            persist.touch_seen(conn, [(it.cl_post_id, it.price) for it in items
+                                      if it.cl_post_id in listing_ids])
             log.info("diff", index=len(index_ids), new=len(new_items),
                      known=len(present_known))
 
