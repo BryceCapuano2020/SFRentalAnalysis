@@ -118,3 +118,38 @@ describe('mockClient.scamRate', () => {
     expect(res.overall_rate).toBeLessThan(0.3);
   });
 });
+
+describe('mockClient.listingDetail', () => {
+  it('rejects an unknown id (simulated 404)', async () => {
+    await expect(mockClient.listingDetail(123)).rejects.toThrow(/404/);
+  });
+
+  it('returns a coherent detail for a real row', async () => {
+    const { data } = await mockClient.listings({ page: 1 });
+    const id = data[0].cl_post_id;
+    const d = await mockClient.listingDetail(id);
+    expect(d.listing.cl_post_id).toBe(id);
+    expect(d.price_timeline.length).toBeGreaterThanOrEqual(1);
+    expect(d.leverage.components.market_time.dom).toBeGreaterThanOrEqual(0);
+    // Tier and its listing mirror agree.
+    expect(d.listing.leverage_tier).toBe(d.leverage.tier);
+    // Null tier ⇔ insufficient_data reason.
+    expect(d.leverage.tier == null).toBe(d.leverage.reason === 'insufficient_data');
+  });
+
+  it('keeps comps honest: stats null when the bucket is thin', async () => {
+    const { data } = await mockClient.listings({ page: 1 });
+    for (const row of data) {
+      const d = await mockClient.listingDetail(row.cl_post_id);
+      if (d.comps.n < 4) expect(d.comps.median).toBeNull();
+      else expect(d.comps.median).toBeGreaterThan(0);
+    }
+  });
+
+  it('surfaces a repost group for a reposted listing', async () => {
+    const { data } = await mockClient.listings({ reposted: true, page: 1 });
+    const d = await mockClient.listingDetail(data[0].cl_post_id);
+    expect(d.repost_group).not.toBeNull();
+    expect(d.repost_group!.members.some((m) => m.is_self)).toBe(true);
+  });
+});

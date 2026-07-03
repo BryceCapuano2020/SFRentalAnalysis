@@ -18,6 +18,7 @@ import type {
   InventoryResponse,
   LastRun,
   Listing,
+  ListingDetail,
   ListingsFilter,
   MarketResponse,
   Neighborhood,
@@ -183,5 +184,20 @@ export function useNeighborhoodsGeo(): UseQueryResult<HoodCollection> {
     queryKey: ['neighborhoods-geo'],
     queryFn: () => api.neighborhoodsGeo(),
     staleTime: Infinity, // polygons are static
+  });
+}
+
+// Per-listing negotiation-intelligence detail. `enabled` gates on a valid id so
+// a bad/missing route param doesn't fire a doomed request. 404s (unknown /
+// rejected listing) surface as isError → the page's graceful not-found state.
+export function useListingDetail(
+  id: number | undefined,
+): UseQueryResult<ListingDetail> {
+  return useQuery({
+    queryKey: ['listing-detail', id],
+    queryFn: () => api.listingDetail(id as number),
+    enabled: id != null && Number.isFinite(id),
+    staleTime: STALE,
+    retry: false, // a 404 is a definitive answer, not a transient failure
   });
 }

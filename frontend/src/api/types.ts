@@ -166,7 +166,13 @@ export interface Listing {
   repost_count: number; // total listings in this row's repost group (1 = ungrouped)
   group_first_seen: string; // earliest first_seen in the group = true time on market
   amenities: Amenities;
+  leverage_tier: LeverageTier | null; // negotiation-leverage bucket; null = insufficient data
+  delisted_at: string | null; // ISO datetime the listing left the market; null = active
+  final_price: number | null; // last observed price before delisting
+  total_cut_pct: number | null; // signed cumulative cut over the tracked life, clamped <= 0
 }
+
+export type LeverageTier = 'strong' | 'moderate' | 'limited';
 
 // --- market overview (GET /api/stats/market) -------------------------------
 // Renter "market at a glance": price percentiles by size, 14-day supply flow,
@@ -325,8 +331,92 @@ export interface ApiClient {
   priceCuts(f: Pick<StatsFilter, 'window'>): Promise<PriceCutsResponse>;
   scamRate(f: Pick<StatsFilter, 'window'>): Promise<ScamRateResponse>;
   listings(f: ListingsFilter): Promise<Paginated<Listing>>;
+  listingDetail(id: number): Promise<ListingDetail>;
   listingsGeo(f: GeoFilter): Promise<GeoListing[]>;
   neighborhoodsGeo(): Promise<HoodCollection>;
   lastRun(): Promise<LastRun | null>;
   neighborhoods(): Promise<Neighborhood[]>;
+}
+
+// --- per-listing detail (GET /api/listings/{cl_post_id}) -------------------
+// Negotiation-intelligence payload for one listing (active OR delisted). No
+// opaque scores: leverage is broken into five components, each carrying its raw
+// inputs + sample size so thin data renders honestly rather than faking rigor.
+
+// Ascending price observations — usually a single point (no changes seen yet).
+export interface PricePoint {
+  price: number;
+  observed_at: string; // ISO datetime
+}
+
+// Active hood×beds comp bucket. Stats null when n < 4 (too thin to trust).
+export interface CompStats {
+  n: number;
+  median: number | null;
+  p25: number | null;
+  p75: number | null;
+  percentile: number | null; // share of the bucket priced <= this listing, 0..1
+}
+
+export interface RepostMember {
+  cl_post_id: number;
+  title: string;
+  price: number | null;
+  first_seen: string;
+  delisted_at: string | null;
+  is_self: boolean;
+}
+
+export interface RepostGroup {
+  group_id: string;
+  total_listings: number;
+  group_first_seen: string;
+  members: RepostMember[];
+}
+
+export interface Lifecycle {
+  posted_at: string | null;
+  first_seen: string;
+  last_seen: string;
+  delisted_at: string | null;
+  days_on_market: number | null;
+  status: 'active' | 'delisted';
+}
+
+export interface PostMortem {
+  final_price: number | null;
+  initial_price: number | null;
+  total_cut_pct: number | null; // signed fraction, clamped <= 0; null = no cuts
+  days_tracked: number;
+}
+
+// The five transparent leverage components — each pairs a signal with its inputs.
+export interface LeverageComponents {
+  price_position: { percentile: number | null; n: number };
+  market_time: {
+    ratio: number | null; // dom / bucket median dom
+    dom: number;
+    norm_median: number | null;
+    norm_n: number | null;
+    scope: 'neighborhood' | 'citywide' | null; // citywide = fallback (flag it)
+  };
+  cuts: { count: number; cumulative_pct: number }; // cumulative_pct signed, <= 0
+  repost_persistence: { group_size: number; group_days: number | null };
+  competition: { active_comps: number };
+}
+
+export interface Leverage {
+  tier: LeverageTier | null;
+  reason: 'insufficient_data' | null; // set when tier is null
+  components: LeverageComponents;
+}
+
+export interface ListingDetail {
+  listing: Listing;
+  price_timeline: PricePoint[]; // ascending
+  comps: CompStats;
+  repost_group: RepostGroup | null;
+  lifecycle: Lifecycle;
+  post_mortem: PostMortem | null;
+  leverage: Leverage;
 }

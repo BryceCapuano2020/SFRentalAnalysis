@@ -1164,3 +1164,341 @@ select:focus-visible {
   font-family: var(--font-mono);
   font-size: 13px;
 }
+
+/* ============================================================================
+   Listing detail — per-listing negotiation intelligence (/listing/:id).
+   Report-table aesthetic: hairlines, mono numerals, tier-coded leverage chip.
+   ========================================================================= */
+.ld {
+  max-width: 960px;
+}
+.ld-back {
+  display: inline-block;
+  color: var(--dim);
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 14px;
+}
+.ld-back:hover {
+  color: var(--pine);
+}
+
+/* Header */
+.ld-head {
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 18px;
+  margin-bottom: 20px;
+}
+.ld-status {
+  font-weight: 700;
+}
+.ld-status.on {
+  color: var(--pos);
+}
+.ld-status.off {
+  color: var(--dim);
+}
+.ld-title {
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  margin: 6px 0 4px;
+  line-height: 1.25;
+}
+.ld-price {
+  font-size: 34px;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.1;
+}
+.ld-specs {
+  color: var(--dim);
+  font-size: 13px;
+  margin-top: 4px;
+}
+.ld-cllink {
+  display: inline-block;
+  margin-top: 12px;
+  color: var(--pine);
+  font-size: 13px;
+  font-weight: 600;
+}
+.ld-clnote {
+  margin-top: 6px;
+  color: var(--faint);
+  font-size: 12px;
+  font-style: italic;
+}
+
+/* Post-mortem banner (delisted) */
+.ld-postmortem {
+  background: var(--pine-wash);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--warn);
+  border-radius: var(--radius);
+  padding: 12px 16px;
+  margin-bottom: 20px;
+}
+.ld-pm-line {
+  font-size: 14px;
+  color: var(--ink);
+  margin-top: 4px;
+}
+
+/* Panels */
+.ld-panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 16px 18px;
+  margin-bottom: 18px;
+}
+.ld-panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 14px;
+}
+.ld-panel-sub {
+  color: var(--dim);
+  font-size: 12px;
+  margin-top: 3px;
+}
+.ld-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 18px;
+}
+.ld-grid > .ld-panel {
+  margin-bottom: 0;
+}
+
+/* Leverage panel + tier chip */
+.ld-tier {
+  flex-shrink: 0;
+  padding: 4px 11px;
+  border-radius: var(--radius);
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+}
+.ld-tier.tier-strong {
+  background: var(--pine);
+  color: #fff;
+}
+.ld-tier.tier-moderate {
+  background: #9a6a1b1a;
+  color: var(--warn);
+  border: 1px solid var(--warn);
+}
+.ld-tier.tier-limited,
+.ld-tier.tier-null {
+  background: transparent;
+  color: var(--faint);
+  border: 1px solid var(--border-strong);
+}
+.ld-insufficient {
+  color: var(--dim);
+  font-size: 13px;
+  padding: 8px 0 12px;
+}
+.ld-components {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed; /* detail column takes the remainder and wraps in place */
+}
+.ld-comp-detail {
+  white-space: normal;
+  word-break: break-word;
+}
+.ld-components tr {
+  border-top: 1px solid var(--border);
+}
+.ld-components tr:first-child {
+  border-top: none;
+}
+.ld-components td {
+  padding: 9px 0;
+  vertical-align: baseline;
+}
+.ld-components tr.muted .ld-comp-name,
+.ld-components tr.muted .ld-comp-val {
+  color: var(--faint);
+}
+.ld-comp-name {
+  font-weight: 600;
+  font-size: 13px;
+  width: 160px;
+}
+.ld-comp-val {
+  width: 64px;
+  text-align: right;
+  padding-right: 18px !important;
+  font-weight: 700;
+  color: var(--pine);
+}
+.ld-components tr.muted .ld-comp-val {
+  color: var(--faint);
+}
+.ld-comp-detail {
+  color: var(--dim);
+  font-size: 12.5px;
+}
+.ld-method {
+  display: inline-block;
+  margin-top: 12px;
+  color: var(--pine);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* Flat/thin-data states */
+.ld-flat {
+  color: var(--dim);
+  font-size: 13px;
+  padding: 22px 4px;
+}
+.ld-flat.dim {
+  color: var(--faint);
+}
+
+/* Market-position band (rent-ladder language) */
+.ld-band {
+  padding: 26px 8px 8px;
+}
+.ld-band-track {
+  position: relative;
+  height: 42px;
+}
+.ld-band .lt-iqr {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  height: 12px;
+  border-radius: 2px;
+  background: rgba(23, 96, 74, 0.28);
+}
+.ld-band .lt-tick.median {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 2px;
+  height: 20px;
+  background: var(--pine-strong);
+}
+.ld-band-mark {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 3px;
+  height: 30px;
+  border-radius: 1px;
+  background: var(--neg);
+}
+.ld-band-price {
+  position: absolute;
+  top: -20px;
+  transform: translateX(-50%);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--neg);
+  white-space: nowrap;
+}
+.ld-band .lt-end {
+  position: absolute;
+  bottom: -18px;
+  font-size: 10px;
+  color: var(--faint);
+  white-space: nowrap;
+}
+.ld-band .lt-end.lo {
+  transform: translateX(-50%);
+}
+.ld-band-caption {
+  margin-top: 26px;
+  color: var(--dim);
+  font-size: 12.5px;
+}
+
+/* Repost chain table */
+.ld-chain-total {
+  flex-shrink: 0;
+  color: var(--warn);
+  font-size: 13px;
+  font-weight: 700;
+}
+.ld-chain {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.ld-chain th {
+  text-align: left;
+  color: var(--dim);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-weight: 600;
+  padding: 6px 10px 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+.ld-chain th.num {
+  text-align: right;
+}
+.ld-chain td {
+  padding: 8px 10px 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+.ld-chain tr.self td {
+  background: var(--pine-wash);
+}
+.ld-chain-title {
+  font-weight: 600;
+}
+.ld-self-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 5px;
+  border: 1px solid var(--pine);
+  border-radius: var(--radius);
+  color: var(--pine);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.ld-chain-span {
+  color: var(--dim);
+  font-size: 12px;
+}
+.ld-notfound {
+  padding: 40px 0;
+}
+
+@media (max-width: 720px) {
+  .ld-grid {
+    grid-template-columns: 1fr;
+  }
+  .ld-grid > .ld-panel {
+    margin-bottom: 0;
+  }
+  .ld-price {
+    font-size: 28px;
+  }
+  .ld-comp-name {
+    width: 108px;
+  }
+  .ld-comp-detail {
+    font-size: 12px;
+  }
+  /* The repost chain has mono date spans that would widen the whole page —
+     let it scroll within its panel instead (leverage table wraps naturally). */
+  .ld-chain {
+    display: block;
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+}

@@ -13,6 +13,8 @@ import type {
   InventoryResponse,
   LastRun,
   Listing,
+  ListingDetail,
+  LeverageTier,
   ListingsFilter,
   MarketResponse,
   Neighborhood,
@@ -371,6 +373,12 @@ export const mockClient: ApiClient = {
     });
   },
 
+  async listingDetail(id: number): Promise<ListingDetail> {
+    const detail = buildDetail(id);
+    if (!detail) throw new Error(`GET /listings/${id} failed: 404 Not Found`);
+    return delay(detail);
+  },
+
   async neighborhoods(): Promise<Neighborhood[]> {
     return delay(NEIGHBORHOODS);
   },
@@ -606,6 +614,10 @@ function buildListings(): Listing[] {
       repost_count: 1,
       group_first_seen: first_seen,
       amenities,
+      leverage_tier: null, // filled after comp buckets settle (see below)
+      delisted_at: null,
+      final_price: null,
+      total_cut_pct: null,
     });
   }
   // Repost chains: ~8% of rows cluster into a group of 2-3 relists (problem unit
@@ -647,4 +659,122 @@ function buildListings(): Listing[] {
   }
   cache = rows;
   return rows;
+}
+
+// --- per-listing detail generator (mock parity with GET /listings/{id}) -----
+// Derives a full ListingDetail from an existing mock row so the detail page runs
+// standalone. Deterministic (row fields are seeded), honest about thin data:
+// comps/leverage stay null when the row's bucket is too small.
+
+const NORM_MEDIAN_DOM = 12; // mock citywide bucket-median DOM for the time signal
+
+function buildDetail(id: number): ListingDetail | null {
+  const l = buildListings().find((r) => r.cl_post_id === id);
+  if (!l) return null;
+
+  const first = l.group_first_seen;
+  const dom = l.days_on_market ?? daysSinceIso(first);
+
+  // Comps: reuse the row's hood×beds bucket (comp_count/vs_market already set).
+  const compN = l.comp_count ?? 0;
+  const hasComps = compN >= 4 && l.price != null && l.vs_market != null;
+  const median = hasComps ? Math.round(l.price! / (1 + l.vs_market!)) : null;
+  const comps: ListingDetail['comps'] = {
+    n: compN,
+    median,
+    p25: median != null ? Math.round(median * 0.9) : null,
+    p75: median != null ? Math.round(median * 1.12) : null,
+    // percentile ≈ position within the bucket implied by vs_market.
+    percentile: hasComps
+      ? +Math.min(1, Math.max(0, 0.5 + l.vs_market! * 2.5)).toFixed(2)
+      : null,
+  };
+
+  // Repost group: synthesize members spanning the group's life when reposted.
+  const repost_group = l.repost_count >= 2 ? buildGroup(l) : null;
+
+  const lifecycle: ListingDetail['lifecycle'] = {
+    posted_at: l.posted_at,
+    first_seen: l.first_seen,
+    last_seen: l.first_seen,
+    delisted_at: null,
+    days_on_market: dom,
+    status: 'active',
+  };
+
+  const components: ListingDetail['leverage']['components'] = {
+    price_position: { percentile: comps.percentile, n: compN },
+    market_time: {
+      ratio: +(dom / NORM_MEDIAN_DOM).toFixed(2),
+      dom,
+      norm_median: NORM_MEDIAN_DOM,
+      norm_n: 41,
+      scope: 'citywide',
+    },
+    cuts: {
+      count: l.price_cut ? 1 : 0,
+      cumulative_pct: l.price_cut ? l.price_cut.pct : 0,
+    },
+    repost_persistence: {
+      group_size: l.repost_count,
+      group_days: daysSinceIso(first),
+    },
+    competition: { active_comps: compN },
+  };
+  // Tier from signal strength: stale + reposted + priced high ⇒ more leverage.
+  const strongSignals =
+    (dom >= 30 ? 1 : 0) +
+    (l.repost_count >= 2 ? 1 : 0) +
+    ((comps.percentile ?? 0) >= 0.6 ? 1 : 0) +
+    (l.price_cut ? 1 : 0);
+  const tier: LeverageTier | null =
+    compN === 0 && dom < 14 && l.repost_count < 2
+      ? null
+      : strongSignals >= 3
+      ? 'strong'
+      : strongSignals >= 1
+      ? 'moderate'
+      : 'limited';
+
+  return {
+    listing: { ...l, leverage_tier: tier },
+    price_timeline: [{ price: l.price ?? 0, observed_at: l.first_seen }],
+    comps,
+    repost_group,
+    lifecycle,
+    post_mortem: null,
+    leverage: {
+      tier,
+      reason: tier === null ? 'insufficient_data' : null,
+      components,
+    },
+  };
+}
+
+function buildGroup(l: Listing): ListingDetail['repost_group'] {
+  const size = l.repost_count;
+  const startDays = daysSinceIso(l.group_first_seen);
+  const members = Array.from({ length: size }, (_, i) => {
+    const isSelf = i === size - 1; // newest relist = the one we're viewing
+    const seenDaysAgo = Math.round((startDays * (size - 1 - i)) / size);
+    return {
+      cl_post_id: isSelf ? l.cl_post_id : l.cl_post_id - (i + 1),
+      title: isSelf ? l.title : `${l.title} (relist ${i + 1})`,
+      price: l.price,
+      first_seen: isoDay(seenDaysAgo) + 'T12:00:00Z',
+      delisted_at: isSelf ? null : isoDay(Math.max(0, seenDaysAgo - 3)) + 'T12:00:00Z',
+      is_self: isSelf,
+    };
+  });
+  return {
+    group_id: `mock-${l.cl_post_id}`,
+    total_listings: size,
+    group_first_seen: l.group_first_seen,
+    members,
+  };
+}
+
+function daysSinceIso(iso: string): number {
+  const now = new Date('2026-07-01T00:00:00Z').getTime();
+  return Math.max(0, Math.round((now - new Date(iso).getTime()) / 86400000));
 }
