@@ -4,6 +4,7 @@
 import { Chart } from '../components/Chart';
 import { FilterBar } from '../components/FilterBar';
 import { MarketPulse } from '../components/MarketPulse';
+import { NegotiationClimate } from '../components/NegotiationClimate';
 import { NeighborhoodTable } from '../components/NeighborhoodTable';
 import { AsyncState, Card, Stat } from '../components/ui';
 import {
@@ -167,6 +168,8 @@ export function Dashboard() {
       </div>
 
       <MarketPulse />
+
+      <NegotiationClimate />
 
       <div className="grid">
         <Card

@@ -787,6 +787,8 @@ function buildGroup(l: Listing): ListingDetail['repost_group'] {
 function daysSinceIso(iso: string): number {
   const now = new Date('2026-07-01T00:00:00Z').getTime();
   return Math.max(0, Math.round((now - new Date(iso).getTime()) / 86400000));
+}
+
 // Mock leverage score: count renter-favoring signals (stale on-market, a recent
 // cut, a repost chain, priced above comps), then bucket. Rows with no comp data
 // and no signals read as unscored (null) so the "—" state renders too.
@@ -821,7 +823,7 @@ function buildDelisted(): DelistedListing[] {
         delisted_at: isoDay(daysAgo) + 'T09:00:00Z',
         final_price: l.price,
         total_cut_pct: cut,
-        leverage_tier: 'moderate',
+        leverage_tier: 'moderate' as const,
       };
     })
     .sort((a, b) => b.delisted_at.localeCompare(a.delisted_at));
@@ -842,3 +844,100 @@ mockClient.listings = async (f) => {
   const start = (page - 1) * 25;
   return delay({ data: rows.slice(start, start + 25), page, total: rows.length });
 };
+// --- negotiation climate (mock) --------------------------------------------
+// Standalone endpoint (not on ApiClient); useNegotiation dispatches on USE_MOCK.
+// Derived from the mock listing set so hood/beds filters propagate and BOTH the
+// sparse and full-data states are reachable — mock carries real cuts so the cut
+// watch panels render under VITE_MOCK=1.
+import type {
+  NegotiationActiveCut,
+  NegotiationFilter,
+  NegotiationResponse,
+} from '../types';
+
+export function mockNegotiation(
+  f: NegotiationFilter,
+): Promise<NegotiationResponse> {
+  const active = buildListings().filter(
+    (l) =>
+      (l.days_on_market ?? 0) <= 90 &&
+      (f.hood === undefined || hoodId(l.neighborhood) === f.hood) &&
+      (f.beds === undefined || l.beds === f.beds),
+  );
+
+  // Time-to-delist proxy: days_on_market medians by beds and by hood.
+  const bedsMap = new Map<number, number[]>();
+  const hoodMap = new Map<number, number[]>();
+  for (const l of active) {
+    const dom = l.days_on_market ?? 0;
+    if (l.beds != null)
+      (bedsMap.get(l.beds) ?? bedsMap.set(l.beds, []).get(l.beds)!).push(dom);
+    const id = hoodId(l.neighborhood);
+    if (id != null) (hoodMap.get(id) ?? hoodMap.set(id, []).get(id)!).push(dom);
+  }
+  const by_beds = [...bedsMap.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([beds, ds]) => ({ beds, median_days: median(ds) ?? 0, n: ds.length }));
+  const by_hood = [...hoodMap.entries()]
+    .map(([id, ds]) => ({
+      neighborhood_id: id,
+      name: NEIGHBORHOODS.find((n) => n.id === id)!.name,
+      median_days: median(ds) ?? 0,
+      n: ds.length,
+    }))
+    .sort((a, b) => b.n - a.n);
+
+  // Cuts: draw from the listings that carry a recent price drop.
+  const cutRows = active.filter((l) => l.price_cut != null);
+  const BINS: [number, number][] = [
+    [0, 0.02],
+    [0.02, 0.05],
+    [0.05, 0.1],
+    [0.1, 0.15],
+    [0.15, 1.0],
+  ];
+  const cut_depth = BINS.map(([min, max]) => ({
+    min,
+    max,
+    count: cutRows.filter((l) => {
+      const m = Math.abs(l.price_cut!.pct);
+      return m >= min && (max === 1.0 ? m <= max : m < max);
+    }).length,
+  }));
+
+  const biggest_active_cuts: NegotiationActiveCut[] = [...cutRows]
+    .sort((a, b) => a.price_cut!.pct - b.price_cut!.pct) // most negative first
+    .slice(0, 10)
+    .map((l) => ({
+      cl_post_id: l.cl_post_id,
+      title: l.title,
+      price: l.price ?? 0,
+      initial_price: (l.price ?? 0) - l.price_cut!.amount, // amount is negative
+      cut_pct: l.price_cut!.pct,
+      neighborhood: l.neighborhood,
+      days_on_market: l.days_on_market ?? 0,
+    }));
+
+  // Leverage mix: stale + cut = strong; stale or cut = moderate; fresh = limited;
+  // never-priced = insufficient.
+  const mix = { strong: 0, moderate: 0, limited: 0, insufficient: 0 };
+  for (const l of active) {
+    const stale = (l.days_on_market ?? 0) >= 30;
+    const cut = l.price_cut != null;
+    if (l.price == null) mix.insufficient++;
+    else if (stale && cut) mix.strong++;
+    else if (stale || cut) mix.moderate++;
+    else mix.limited++;
+  }
+
+  return delay({
+    time_to_delist: { by_beds, by_hood },
+    days_to_first_cut: {
+      median_days: cutRows.length ? 12 : null,
+      n: cutRows.length,
+    },
+    cut_depth,
+    biggest_active_cuts,
+    leverage_mix: mix,
+  });
+}

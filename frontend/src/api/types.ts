@@ -324,8 +324,7 @@ export interface BudgetFilter {
 // Per-listing leverage tier scored server-side from stale DOM, price cuts,
 // reposts, and vs-market. Merged (declaration merging) onto Listing/ListingsFilter
 // to keep the additions self-contained. null tier = insufficient data to score.
-export type LeverageTier = 'strong' | 'moderate' | 'limited';
-
+// (LeverageTier itself is declared with the listing-detail types above.)
 export interface Listing {
   leverage_tier: LeverageTier | null;
 }
@@ -434,6 +433,8 @@ export interface ListingDetail {
   lifecycle: Lifecycle;
   post_mortem: PostMortem | null;
   leverage: Leverage;
+}
+
 // --- Gone: recently-delisted archive feed ---------------------------------
 // Delisted rows are the closest public signal to "what actually rents" — the
 // asking price at the moment a unit disappeared. Archive mode (status=delisted)
@@ -443,7 +444,6 @@ export interface DelistedListing extends Listing {
   delisted_at: string; // ISO datetime the listing dropped off
   final_price: number | null; // == price at delist
   total_cut_pct: number | null; // signed fraction over its life; null if <2 obs
-  leverage_tier?: string; // renter-leverage bucket (unused here)
 }
 
 // Gone-feed query: same core filters as Listings, pinned to archive mode.
@@ -454,4 +454,60 @@ export interface GoneFilter {
   max_price?: number;
   status: 'delisted';
   page?: number;
+}
+
+// --- negotiation climate (GET /api/stats/negotiation) ----------------------
+// Renter-leverage view: how fast listings clear, how soon/deep landlords cut,
+// and the active leverage mix. Metrics are honestly sparse early — buckets
+// carry an `n` and light up automatically as the tracker accrues history.
+
+export type NegotiationFilter = Pick<StatsFilter, 'hood' | 'beds'>;
+
+export interface NegotiationBedsBucket {
+  beds: number; // 0 = studio
+  median_days: number; // median days listed before delisting
+  n: number;
+}
+
+export interface NegotiationHoodBucket {
+  neighborhood_id: number;
+  name: string;
+  median_days: number;
+  n: number;
+}
+
+// Signed-magnitude cut bins (fractions): 0–.02, .02–.05, .05–.10, .10–.15, .15–1.
+export interface NegotiationCutBin {
+  min: number;
+  max: number;
+  count: number;
+}
+
+// Top active listings by cut depth. cut_pct is signed negative (the drop).
+export interface NegotiationActiveCut {
+  cl_post_id: number;
+  title: string;
+  price: number; // current asking
+  initial_price: number;
+  cut_pct: number; // signed fraction, e.g. -0.12
+  neighborhood: string | null;
+  days_on_market: number;
+}
+
+export interface NegotiationLeverageMix {
+  strong: number;
+  moderate: number;
+  limited: number;
+  insufficient: number;
+}
+
+export interface NegotiationResponse {
+  time_to_delist: {
+    by_beds: NegotiationBedsBucket[];
+    by_hood: NegotiationHoodBucket[];
+  };
+  days_to_first_cut: { median_days: number | null; n: number };
+  cut_depth: NegotiationCutBin[];
+  biggest_active_cuts: NegotiationActiveCut[];
+  leverage_mix: NegotiationLeverageMix; // active listings
 }

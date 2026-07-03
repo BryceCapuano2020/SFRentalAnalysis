@@ -1165,7 +1165,7 @@ select:focus-visible {
   font-size: 13px;
 }
 
-/* ==============================================================
+/* =======================================================
    Listing detail — per-listing negotiation intelligence (/listing/:id).
    Report-table aesthetic: hairlines, mono numerals, tier-coded leverage chip.
    ========================================================================= */
@@ -1501,6 +1501,8 @@ select:focus-visible {
     overflow-x: auto;
     white-space: nowrap;
   }
+}
+
 /* ========================================================================
    Negotiation leverage — tier chips + CL external-link affordance
    (feat/browser-leverage). Chip mirrors the concession/repost badge language.
@@ -1537,4 +1539,113 @@ select:focus-visible {
 /* Gone (recently-delisted feed): negative lifetime cut in the report red. */
 .delta-cut {
   color: var(--neg);
+}
+/* ── Negotiation Climate ──────────────────────────────────────────────────
+   Reuses .pulse / .pulse-strip / .grid; adds the leverage stacked bar, the
+   time-to-delist hood bars, and the cut-watch leaderboard. Paper + hairlines,
+   pine/copper/amber accents, mono numerals — no boxes on the metric strip. */
+.neg .card-body { min-height: auto; }
+
+/* Leverage mix — single horizontal stacked bar. */
+.lev { padding: 8px 4px 2px; }
+.lev-bar {
+  display: flex;
+  height: 34px;
+  border-radius: 2px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+.lev-seg {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  font-size: 11px;
+  color: #fff;
+}
+.lev-seg.strong { background: var(--pine); }
+.lev-seg.moderate { background: var(--warn); }
+.lev-seg.limited { background: var(--faint); }
+.lev-seg.insufficient {
+  background: repeating-linear-gradient(
+    45deg,
+    #eef0ed,
+    #eef0ed 4px,
+    #e2e4e0 4px,
+    #e2e4e0 8px
+  );
+  color: var(--dim);
+}
+.lev-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+  margin-top: 12px;
+  font-size: 12px;
+  color: var(--dim);
+}
+.lev-key { display: inline-flex; align-items: center; gap: 6px; }
+.lev-dot { width: 9px; height: 9px; border-radius: 2px; }
+.lev-dot.strong { background: var(--pine); }
+.lev-dot.moderate { background: var(--warn); }
+.lev-dot.limited { background: var(--faint); }
+.lev-dot.insufficient { background: var(--border-strong); }
+.lev-count { color: var(--ink); }
+.lev-note { margin: 12px 0 0; font-size: 12px; color: var(--faint); }
+
+/* Time-to-delist by neighborhood — horizontal hairline bars. */
+.neg-bars { display: flex; flex-direction: column; gap: 9px; padding: 12px 4px 4px; }
+.neg-row {
+  display: grid;
+  grid-template-columns: 148px 1fr 78px;
+  align-items: center;
+  gap: 12px;
+}
+.neg-row.thin { opacity: 0.45; }
+.neg-name {
+  font-size: 12px;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.neg-track {
+  position: relative;
+  height: 14px;
+  background: var(--pine-wash);
+  border-radius: 2px;
+}
+.neg-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  min-width: 2px;
+  background: var(--pine);
+  border-radius: 2px;
+}
+.neg-meta { text-align: right; font-size: 11px; color: var(--dim); }
+.neg-caveat {
+  margin: 12px 6px 2px;
+  font-size: 11px;
+  font-style: italic;
+  color: var(--faint);
+}
+
+/* Cut watch — first-cut stat + depth histogram + active-cut leaderboard. */
+.cut-empty { text-align: center; line-height: 1.5; }
+.cut-lead {
+  display: grid;
+  grid-template-columns: 150px 1fr;
+  gap: 16px;
+  align-items: start;
+  padding: 6px 4px 4px;
+}
+.cut-lead .metric-value { font-size: 30px; }
+.cut-depth .card-sub { margin-bottom: 2px; }
+.cut-table { margin-top: 10px; border-top: 1px solid var(--border); }
+.cut-neg { color: var(--neg); }
+@media (max-width: 700px) {
+  .cut-lead { grid-template-columns: 1fr; }
+  .neg-row { grid-template-columns: 110px 1fr 70px; }
 }

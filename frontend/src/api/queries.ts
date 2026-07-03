@@ -201,6 +201,9 @@ export function useListingDetail(
     enabled: id != null && Number.isFinite(id),
     staleTime: STALE,
     retry: false, // a 404 is a definitive answer, not a transient failure
+  });
+}
+
 // --- Gone: recently-delisted archive feed ----------------------------------
 // Reuses the /listings surface in archive mode (status=delisted). Rows carry
 // delisted_at/final_price/total_cut_pct on top of the normal list shape; the
@@ -214,6 +217,28 @@ export function useDelistedListings(
       api.listings(f as unknown as ListingsFilter) as Promise<
         Paginated<DelistedListing>
       >,
+    staleTime: STALE,
+  });
+}
+
+// --- negotiation climate ----------------------------------------------------
+// Standalone endpoint kept off the ApiClient interface; dispatches on USE_MOCK
+// so the mock path (mockNegotiation) and the live GET share one hook. hood/beds
+// flow through the global filters; run-invalidation applies (key not static).
+import { get } from './http';
+import { USE_MOCK } from './index';
+import { mockNegotiation } from './mock/client';
+import type { NegotiationFilter, NegotiationResponse } from './types';
+
+export function useNegotiation(
+  f: NegotiationFilter,
+): UseQueryResult<NegotiationResponse> {
+  return useQuery({
+    queryKey: ['negotiation', f],
+    queryFn: () =>
+      USE_MOCK
+        ? mockNegotiation(f)
+        : get<NegotiationResponse>('/stats/negotiation', f),
     staleTime: STALE,
   });
 }

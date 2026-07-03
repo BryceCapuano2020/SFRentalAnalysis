@@ -151,6 +151,9 @@ describe('mockClient.listingDetail', () => {
     const d = await mockClient.listingDetail(data[0].cl_post_id);
     expect(d.repost_group).not.toBeNull();
     expect(d.repost_group!.members.some((m) => m.is_self)).toBe(true);
+  });
+});
+
 describe('mockClient.listings status=delisted (Gone feed)', () => {
   it('serves a delisted subset, delisted_at desc, 25-row pages', async () => {
     const res = await mockClient.listings({ status: 'delisted', page: 1 } as never);
