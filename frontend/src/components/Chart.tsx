@@ -19,8 +19,11 @@ const MONO = "'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace";
 const BASE = {
   backgroundColor: 'transparent',
   textStyle: { color: '#5a6660', fontFamily: MONO },
-  grid: { left: 48, right: 20, top: 28, bottom: 36, containLabel: true },
+  // right ~40 keeps the last date/category label from clipping the plot edge.
+  grid: { left: 48, right: 40, top: 28, bottom: 36, containLabel: true },
   tooltip: {
+    // confine keeps tall/wide tooltips inside the viewport (no top/left clip).
+    confine: true,
     backgroundColor: '#ffffff',
     borderColor: '#e2e4e0',
     borderWidth: 1,

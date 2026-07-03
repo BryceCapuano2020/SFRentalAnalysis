@@ -34,17 +34,21 @@ export const fmtSignedPct = (v: number | null | undefined, digits = 0): string =
 export const fmtPct = (v: number | null | undefined, digits = 1): string =>
   v == null ? '—' : `${(v * 100).toFixed(digits)}%`;
 
-// signed percentage for WoW-style deltas.
+// signed percentage for WoW-style deltas. Uses the U+2212 minus glyph; bare 0%.
 export const fmtDelta = (v: number | null | undefined): string => {
   if (v == null) return '—';
-  const s = (v * 100).toFixed(1);
-  return `${v > 0 ? '+' : ''}${s}%`;
+  const abs = (Math.abs(v) * 100).toFixed(1);
+  const sign = v > 0 ? '+' : v < 0 ? '−' : '';
+  return `${sign}${abs}%`;
 };
 
 // Fair-price gauge: signed whole-percent vs the neighborhood×beds comp median.
+// Uses the U+2212 minus glyph; bare 0% (matches fmtDelta's zero handling).
 export const fmtVsMarket = (v: number | null | undefined): string => {
   if (v == null) return '—';
-  return `${v > 0 ? '+' : ''}${Math.round(v * 100)}%`;
+  const abs = Math.abs(Math.round(v * 100));
+  const sign = abs === 0 ? '' : v < 0 ? '−' : '+';
+  return `${sign}${abs}%`;
 };
 
 // Column color: pine when a real discount (<= -5%), muted red when notably over
@@ -72,12 +76,13 @@ export const bedsLabel = (b: number | null | undefined): string => {
 
 export function relativeTime(iso: string, now: Date = new Date()): string {
   const diffMs = now.getTime() - new Date(iso).getTime();
-  const min = Math.round(diffMs / 60000);
+  // Floor throughout: elapsed time reads as "≥ N", never rounds up (91 min → 1 hr).
+  const min = Math.floor(diffMs / 60000);
   if (min < 1) return 'just now';
   if (min < 60) return `${min} min ago`;
-  const hr = Math.round(min / 60);
+  const hr = Math.floor(min / 60);
   if (hr < 24) return `${hr} hr ago`;
-  const days = Math.round(hr / 24);
+  const days = Math.floor(hr / 24);
   return `${days}d ago`;
 };
 

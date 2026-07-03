@@ -1,12 +1,31 @@
 // App chrome: top nav, freshness indicator, mock-mode banner.
 
-import { NavLink, Outlet } from 'react-router-dom';
+import { useEffect } from 'react';
+import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { LastUpdated } from './LastUpdated';
 import { USE_MOCK } from '../api';
 
+// Per-route document titles (centralized here so page files stay untouched).
+const ROUTE_TITLES: Record<string, string> = {
+  '/': 'Dashboard',
+  '/budget': 'Budget',
+  '/listings': 'Listings',
+  '/map': 'Map',
+};
+
 export function Layout() {
+  const { pathname } = useLocation();
+
+  useEffect(() => {
+    const section = ROUTE_TITLES[pathname];
+    document.title = section ? `${section} · SF Rentals` : 'SF Rentals';
+  }, [pathname]);
+
   return (
     <div className="app">
+      <a href="#main-content" className="skip-link">
+        Skip to content
+      </a>
       <header className="topbar">
         <div className="brand">
           SF<span>Rentals</span>
@@ -26,7 +45,7 @@ export function Layout() {
           </div>
         </div>
       </header>
-      <main className="content">
+      <main id="main-content" className="content">
         <Outlet />
       </main>
     </div>

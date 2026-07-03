@@ -1101,3 +1101,66 @@ a.filter-chip.rss-link:hover {
   text-align: center;
   padding: 0 16px;
 }
+
+/* ========================================================================
+   A11y & chrome polish — skip link, keyboard focus rings, small affordances.
+   Appended block (see fix/polish); keep it self-contained.
+   ======================================================================== */
+
+/* Skip link: visually hidden until keyboard focus, then pinned top-left. */
+.skip-link {
+  position: absolute;
+  left: 8px;
+  top: -48px;
+  z-index: 40;
+  padding: 8px 14px;
+  background: var(--surface);
+  color: var(--pine);
+  font-weight: 600;
+  border: 1px solid var(--pine);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  transition: top 0.15s ease;
+}
+.skip-link:focus {
+  top: 8px;
+  text-decoration: none;
+}
+
+/* Keyboard focus rings — pine, consistent across all interactive chrome.
+   :focus-visible only, so mouse clicks stay ring-free. */
+.nav a:focus-visible,
+button:focus-visible,
+.filter-chip:focus-visible,
+select:focus-visible,
+.pagination button:focus-visible {
+  outline: 2px solid var(--pine);
+  outline-offset: 2px;
+}
+/* selects suppress the native ring above; restore a visible pine one. */
+select:focus-visible {
+  border-color: var(--pine);
+}
+
+/* FilterBar reset — quiet text button, pine on hover. */
+.filter-reset {
+  background: transparent;
+  border: none;
+  color: var(--dim);
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  padding: 4px 2px;
+}
+.filter-reset:hover {
+  color: var(--pine);
+}
+
+/* Map toggle IS the .segmented element, so the .segmented button font rule
+   never matches it — set the mono font directly (was falling back to Arial). */
+.map-toggle {
+  font-family: var(--font-mono);
+  font-size: 13px;
+}

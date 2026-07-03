@@ -20,14 +20,15 @@ describe('formatters', () => {
     expect(fmtUsd2(4.5)).toBe('$4.50');
   });
 
-  it('fmtDelta signs and percents', () => {
+  it('fmtDelta signs and percents with the U+2212 minus glyph', () => {
     expect(fmtDelta(0.032)).toBe('+3.2%');
-    expect(fmtDelta(-0.05)).toBe('-5.0%');
+    expect(fmtDelta(-0.05)).toBe('−5.0%');
+    expect(fmtDelta(0)).toBe('0.0%');
     expect(fmtDelta(null)).toBe('—');
   });
 
-  it('fmtVsMarket signs whole percents, em-dash on null', () => {
-    expect(fmtVsMarket(-0.12)).toBe('-12%');
+  it('fmtVsMarket signs whole percents with U+2212, bare 0%, em-dash on null', () => {
+    expect(fmtVsMarket(-0.12)).toBe('−12%');
     expect(fmtVsMarket(0.1)).toBe('+10%');
     expect(fmtVsMarket(0)).toBe('0%');
     expect(fmtVsMarket(null)).toBe('—');
@@ -55,9 +56,14 @@ describe('formatters', () => {
     expect(bedsLabel(2)).toBe('2 BR');
   });
 
-  it('relativeTime buckets minutes/hours', () => {
+  it('relativeTime buckets minutes/hours/days with floor semantics', () => {
     const now = new Date('2026-07-01T12:00:00Z');
     expect(relativeTime('2026-07-01T11:53:00Z', now)).toBe('7 min ago');
     expect(relativeTime('2026-07-01T09:00:00Z', now)).toBe('3 hr ago');
+    // 91 minutes floors to 1 hr, never rounds up to 2.
+    expect(relativeTime('2026-07-01T10:29:00Z', now)).toBe('1 hr ago');
+    // 47 hours floors to 1 day.
+    expect(relativeTime('2026-06-29T13:00:00Z', now)).toBe('1d ago');
+    expect(relativeTime('2026-07-01T11:59:40Z', now)).toBe('just now');
   });
 });

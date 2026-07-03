@@ -39,6 +39,8 @@ export function trendOption(res: TrendsResponse): EChartsOption {
         symbol: 'none',
         silent: true,
         legendHoverLink: false,
+        // Helper series for the band — keep it out of the axis tooltip.
+        tooltip: { show: false },
       },
       {
         name: `${bedsLabel(s.beds)} band`,
@@ -50,6 +52,7 @@ export function trendOption(res: TrendsResponse): EChartsOption {
         symbol: 'none',
         silent: true,
         legendHoverLink: false,
+        tooltip: { show: false },
       },
       {
         name: bedsLabel(s.beds),
@@ -92,7 +95,8 @@ export function distributionOption(res: DistributionResponse): EChartsOption {
       data: labels,
       axisLabel: { interval: 1, rotate: 0 },
     },
-    yAxis: { type: 'value' },
+    // Listing counts are whole numbers — keep sparse data off fractional ticks.
+    yAxis: { type: 'value', minInterval: 1 },
     series: [
       {
         type: 'bar',
@@ -109,7 +113,7 @@ export function velocityOption(res: VelocityResponse): EChartsOption {
   return {
     tooltip: { trigger: 'axis' },
     xAxis: { type: 'category', data: res.distribution.map((d) => d.label) },
-    yAxis: { type: 'value' },
+    yAxis: { type: 'value', minInterval: 1 },
     series: [
       {
         type: 'bar',
@@ -125,8 +129,14 @@ export function inventoryOption(res: InventoryResponse): EChartsOption {
   const sorted = [...res.counts].sort((a, b) => a.beds - b.beds);
   return {
     tooltip: { trigger: 'axis' },
-    xAxis: { type: 'category', data: sorted.map((c) => bedsLabel(c.beds)) },
-    yAxis: { type: 'value' },
+    // interval:0 forces every bed label (1BR/3BR/5BR were silently skipped);
+    // rotate:30 keeps them from colliding.
+    xAxis: {
+      type: 'category',
+      data: sorted.map((c) => bedsLabel(c.beds)),
+      axisLabel: { interval: 0, rotate: 30 },
+    },
+    yAxis: { type: 'value', minInterval: 1 },
     series: [
       {
         type: 'bar',
@@ -144,7 +154,28 @@ export function scamRateOption(res: ScamRateResponse): EChartsOption {
   const single = days.length < 2;
   return {
     legend: { data: ['Rule', 'LLM', 'Scam rate'] },
-    tooltip: { trigger: 'axis' },
+    tooltip: {
+      trigger: 'axis',
+      // Scam rate is a fraction — render it as % to match its axis, not 0.0927.
+      formatter: (params: unknown) => {
+        const arr = params as {
+          marker: string;
+          seriesName: string;
+          value: number;
+          axisValueLabel: string;
+        }[];
+        const rows = arr
+          .map((p) => {
+            const v =
+              p.seriesName === 'Scam rate'
+                ? `${(p.value * 100).toFixed(1)}%`
+                : `${p.value}`;
+            return `${p.marker}${p.seriesName} <b>${v}</b>`;
+          })
+          .join('<br/>');
+        return `${arr[0].axisValueLabel}<br/>${rows}`;
+      },
+    },
     xAxis: { type: 'category', data: days },
     yAxis: [
       { type: 'value', name: 'rejected' },
@@ -228,7 +259,8 @@ export function supplyOption(supply: MarketSupplyPoint[]): EChartsOption {
       formatter: (p: unknown) => {
         const arr = p as { dataIndex: number }[];
         const e = supply[arr[0].dataIndex];
-        return `${e.day}<br/>New <b>${e.new_count}</b> · Delisted <b>${e.delisted_count}</b>`;
+        // MM-DD to match the axis (avoid a stray full-ISO year in the tooltip).
+        return `${e.day.slice(5)}<br/>New <b>${e.new_count}</b> · Delisted <b>${e.delisted_count}</b>`;
       },
     },
     xAxis: { type: 'category', data: days },
@@ -278,8 +310,8 @@ export function budgetHoodOption(
   const n = ordered.length;
   return {
     // Fixed left gutter matched to the label truncate width → deterministic,
-    // no clipping of long neighborhood names.
-    grid: { left: 132, right: 52, top: 8, bottom: 28, containLabel: false },
+    // no clipping of long neighborhood names ("Castro/Upper Market" now fits).
+    grid: { left: 164, right: 52, top: 8, bottom: 28, containLabel: false },
     tooltip: {
       trigger: 'axis',
       axisPointer: { type: 'shadow' },
@@ -293,14 +325,18 @@ export function budgetHoodOption(
     xAxis: {
       type: 'value',
       max: 1,
-      axisLabel: { formatter: (v: number) => `${Math.round(v * 100)}%` },
+      // hideOverlap drops colliding % ticks at narrow widths (no "40%60%80%").
+      axisLabel: {
+        formatter: (v: number) => `${Math.round(v * 100)}%`,
+        hideOverlap: true,
+      },
     },
     yAxis: {
       type: 'category',
       data: ordered.map((h) => h.name),
       // Cap long names with an ellipsis so they never overflow the gutter; the
       // tooltip carries the full name.
-      axisLabel: { fontSize: 11, width: 118, overflow: 'truncate', margin: 8 },
+      axisLabel: { fontSize: 11, width: 150, overflow: 'truncate', margin: 8 },
     },
     series: [
       {
@@ -332,8 +368,9 @@ export function budgetBedsOption(res: BudgetResponse): EChartsOption {
     xAxis: {
       type: 'category',
       data: res.beds_mix.map((c) => bedsLabel(c.beds)),
+      axisLabel: { interval: 0, rotate: 30 },
     },
-    yAxis: { type: 'value' },
+    yAxis: { type: 'value', minInterval: 1 },
     series: [
       {
         type: 'bar',
