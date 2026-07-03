@@ -271,5 +271,6 @@ export function useMethodology(): UseQueryResult<MethodologyResponse> {
         ? mockMethodology()
         : get<MethodologyResponse>('/meta/methodology'),
     staleTime: Infinity,
+    retry: false, // static endpoint — fail fast to the error state, no retry spin
   });
 }

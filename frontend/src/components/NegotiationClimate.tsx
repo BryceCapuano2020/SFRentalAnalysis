@@ -71,7 +71,7 @@ export function NegotiationClimate() {
 
         <Card
           title="Time to delist · by beds"
-          sub="median days on market before delisting"
+          sub="median days before delisting · bar length √-scaled"
           span={4}
         >
           <AsyncState
@@ -85,7 +85,7 @@ export function NegotiationClimate() {
 
         <Card
           title="Time to delist · by neighborhood"
-          sub="top areas by sample · median days"
+          sub="top areas by sample · median days · bar length √-scaled"
           span={8}
         >
           <AsyncState
@@ -136,7 +136,7 @@ function NegTiles({
     <div className="pulse-strip">
       <Tile
         label="Renter leverage"
-        value={fmtPct((strong + moderate) / total)}
+        value={fmtPct((strong + moderate) / total, 0)}
         sub="strong + moderate share"
       />
       <Tile label="Strong signals" value={fmtInt(strong)} sub="high-confidence" />
@@ -226,13 +226,20 @@ function DelistByBeds({ rows }: { rows: NegotiationBedsBucket[] }) {
       },
     },
     xAxis: { type: 'category', data: rows.map((r) => bedsLabel(r.beds)) },
-    yAxis: { type: 'value', name: 'days', nameGap: 22 },
+    // √-scaled height so data-rich short buckets stay readable next to outliers;
+    // axis labels are hidden (transformed units) — real days ride the bar labels.
+    yAxis: { type: 'value', show: false },
     series: [
       {
         type: 'bar',
         barMaxWidth: 42,
+        label: {
+          show: true,
+          position: 'top',
+          formatter: (p) => `${rows[(p as { dataIndex: number }).dataIndex].median_days}d`,
+        },
         data: rows.map((r) => ({
-          value: r.median_days,
+          value: Math.sqrt(r.median_days),
           itemStyle: { color: r.n < MIN_N ? '#c9cdc7' : '#17604a' },
         })),
       },
@@ -253,7 +260,9 @@ function DelistByBeds({ rows }: { rows: NegotiationBedsBucket[] }) {
 // and are called out below rather than dropped silently.
 function DelistByHood({ rows }: { rows: NegotiationHoodBucket[] }) {
   const top = [...rows].sort((a, b) => b.n - a.n).slice(0, 12);
-  const max = Math.max(...top.map((r) => r.median_days), 1);
+  // √-scaled widths keep short data-rich buckets visible next to outliers; the
+  // real median rides the meta label so truth stays in the numbers.
+  const maxRoot = Math.sqrt(Math.max(...top.map((r) => r.median_days), 1));
   const thin = top.filter((r) => r.n < MIN_N).length;
   return (
     <div className="neg-bars">
@@ -268,7 +277,7 @@ function DelistByHood({ rows }: { rows: NegotiationHoodBucket[] }) {
           <div className="neg-track">
             <div
               className="neg-fill"
-              style={{ width: `${(r.median_days / max) * 100}%` }}
+              style={{ width: `${(Math.sqrt(r.median_days) / maxRoot) * 100}%` }}
             />
           </div>
           <div className="neg-meta mono">

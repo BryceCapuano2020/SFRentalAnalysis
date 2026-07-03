@@ -184,9 +184,11 @@ function StaticNotes() {
       <Note title="Scam gate">
         Listings pass a <b>two-stage gate</b> before storage: high-precision
         rules first, then an LLM adjudicates the ambiguous middle. Rejected
-        listings are <b>never persisted</b> — so if a listing has no
-        intelligence page, it was filtered at ingest. On Craigslist a
-        far-below-market price is a scam signal, not a deal.
+        listings are <b>never stored or shown</b> — only a{' '}
+        <b>content-free rejection ledger</b> (id + reason code, no listing
+        content) is kept for audit — so if a listing has no intelligence page,
+        it was filtered at ingest. On Craigslist a far-below-market price is a
+        scam signal, not a deal.
       </Note>
 
       <Note title="Honest-data policy">

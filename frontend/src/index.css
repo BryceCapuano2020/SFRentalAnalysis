@@ -1806,12 +1806,17 @@ select:focus-visible {
   width: 100%;
   border-collapse: collapse;
   font-size: 13px;
+  /* Fixed layout so the key column aligns across all five component cards
+     instead of each table sizing itself to its own longest key. */
+  table-layout: fixed;
 }
 .meth-thresholds td {
   padding: 3px 0;
   border-bottom: 1px solid var(--border);
   color: var(--dim);
+  word-break: break-word;
 }
+.meth-thresholds td:first-child { width: 64%; padding-right: 8px; }
 .meth-thresholds td.num {
   text-align: right;
   color: var(--ink);
