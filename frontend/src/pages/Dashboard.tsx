@@ -3,6 +3,7 @@
 
 import { Chart } from '../components/Chart';
 import { FilterBar } from '../components/FilterBar';
+import { MarketPulse } from '../components/MarketPulse';
 import { NeighborhoodTable } from '../components/NeighborhoodTable';
 import { AsyncState, Card, Stat } from '../components/ui';
 import {
@@ -155,7 +156,11 @@ export function Dashboard() {
             )}
           </AsyncState>
         </Card>
+      </div>
 
+      <MarketPulse />
+
+      <div className="grid">
         <Card
           title="Market velocity"
           sub={medianDom == null ? '' : `median ${medianDom}d on market`}

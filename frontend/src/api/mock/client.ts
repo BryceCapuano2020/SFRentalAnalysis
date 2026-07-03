@@ -14,6 +14,7 @@ import type {
   LastRun,
   Listing,
   ListingsFilter,
+  MarketResponse,
   Neighborhood,
   NeighborhoodStat,
   NeighborhoodStatsResponse,
@@ -151,6 +152,10 @@ export const mockClient: ApiClient = {
       };
     });
     return delay({ counts });
+  },
+
+  async market(): Promise<MarketResponse> {
+    return delay(computeMarket());
   },
 
   async budget(f: BudgetFilter): Promise<BudgetResponse> {
@@ -369,6 +374,103 @@ function median(vals: (number | null)[]): number | null {
   if (!xs.length) return null;
   const m = Math.floor(xs.length / 2);
   return Math.round(xs.length % 2 ? xs[m] : (xs[m - 1] + xs[m]) / 2);
+}
+
+// percentile_cont over a pre-sorted ascending array (linear interpolation).
+function pctl(sorted: number[], q: number): number {
+  if (!sorted.length) return 0;
+  const idx = (sorted.length - 1) * q;
+  const lo = Math.floor(idx);
+  const hi = Math.ceil(idx);
+  return Math.round(sorted[lo] + (sorted[hi] - sorted[lo]) * (idx - lo));
+}
+
+// Realistic market payload derived from the mock listing set — shares/coverage
+// are honest counts; amenity price gaps carry a fixed realistic premium so the
+// premium viz reads clearly in mock mode. Beds bucket collapses 3+.
+function computeMarket(): MarketResponse {
+  const active = buildListings().filter((l) => l.price != null && l.beds != null);
+  const price = (l: Listing) => l.price as number;
+
+  const byBucket = new Map<number, number[]>();
+  for (const l of active) {
+    const b = Math.min(l.beds as number, 3);
+    (byBucket.get(b) ?? byBucket.set(b, []).get(b)!).push(price(l));
+  }
+  const by_beds = [...byBucket.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([b, prices]) => {
+      const s = prices.sort((x, y) => x - y);
+      return {
+        beds: b,
+        label: b === 3 ? '3+' : String(b),
+        count: s.length,
+        p10: pctl(s, 0.1),
+        p25: pctl(s, 0.25),
+        median: pctl(s, 0.5),
+        p75: pctl(s, 0.75),
+        p90: pctl(s, 0.9),
+      };
+    });
+
+  // 14-day supply — short-history shape: older days sparse, recent days busier.
+  const rand = rng(20260701);
+  const supply = [];
+  for (let d = 13; d >= 0; d--) {
+    const recency = (13 - d) / 13;
+    supply.push({
+      day: isoDay(d),
+      new_count: Math.round((6 + recency * 22) * (0.7 + rand() * 0.6)),
+      delisted_count: Math.round((3 + recency * 12) * (0.7 + rand() * 0.6)),
+    });
+  }
+
+  const withCut = active.filter((l) => l.price_cut != null);
+  const cuts = {
+    share_with_cut: +(withCut.length / active.length).toFixed(4),
+    median_cut_pct: withCut.length
+      ? +(median(withCut.map((l) => Math.round(l.price_cut!.pct * 1e4)))! / 1e4).toFixed(4)
+      : null,
+  };
+
+  const has: Record<string, (l: Listing) => boolean> = {
+    pets_any: (l) => l.amenities.pets_cat || l.amenities.pets_dog,
+    cat: (l) => l.amenities.pets_cat,
+    dog: (l) => l.amenities.pets_dog,
+    laundry_in_unit: (l) => l.amenities.laundry === 'in_unit',
+    parking: (l) => ['garage', 'off_street', 'carport'].includes(l.amenities.parking ?? ''),
+    furnished: (l) => l.amenities.furnished,
+    no_smoking: (l) => l.amenities.no_smoking,
+  };
+  const premium: Record<string, number> = {
+    pets_any: -70, cat: -60, dog: -50,
+    laundry_in_unit: 240, parking: 190, furnished: 520, no_smoking: 60,
+  };
+  const amenities = Object.keys(has).map((key) => {
+    const medWithout = median(active.filter((l) => !has[key](l)).map(price));
+    return {
+      key,
+      share: +(active.filter(has[key]).length / active.length).toFixed(4),
+      median_price: medWithout == null ? null : medWithout + premium[key],
+      median_price_without: medWithout,
+    };
+  });
+
+  const disc = (f: (l: Listing) => boolean) =>
+    +(active.filter(f).length / active.length).toFixed(4);
+  return {
+    by_beds,
+    supply,
+    cuts,
+    amenities,
+    reposted_share: +(active.filter((l) => l.repost_count >= 2).length / active.length).toFixed(4),
+    coverage: {
+      active_total: active.length,
+      laundry: disc((l) => l.amenities.laundry != null),
+      parking: disc((l) => l.amenities.parking != null),
+      housing_type: disc((l) => l.amenities.housing_type != null),
+    },
+  };
 }
 
 function sortListings(rows: Listing[], sort?: string): Listing[] {

@@ -24,6 +24,7 @@ import type {
   LastRun,
   Listing,
   ListingsFilter,
+  MarketResponse,
   Neighborhood,
   NeighborhoodStatsResponse,
   Paginated,
@@ -42,6 +43,7 @@ export const httpClient: ApiClient = {
   distribution: (f: StatsFilter) =>
     get<DistributionResponse>('/stats/distribution', f),
   inventory: (f) => get<InventoryResponse>('/stats/inventory', f),
+  market: () => get<MarketResponse>('/stats/market'),
   budget: (f: BudgetFilter) => get<BudgetResponse>('/stats/budget', f),
   priceCuts: (f) => get<PriceCutsResponse>('/stats/price-cuts', f),
   scamRate: (f) => get<ScamRateResponse>('/stats/scam-rate', f),

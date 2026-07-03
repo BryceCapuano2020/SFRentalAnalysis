@@ -19,6 +19,7 @@ import type {
   LastRun,
   Listing,
   ListingsFilter,
+  MarketResponse,
   Neighborhood,
   NeighborhoodStatsResponse,
   Paginated,
@@ -98,6 +99,14 @@ export function useInventory(hood?: number): UseQueryResult<InventoryResponse> {
   return useQuery({
     queryKey: ['inventory', hood],
     queryFn: () => api.inventory({ hood }),
+    staleTime: STALE,
+  });
+}
+
+export function useMarketStats(): UseQueryResult<MarketResponse> {
+  return useQuery({
+    queryKey: ['market'],
+    queryFn: () => api.market(),
     staleTime: STALE,
   });
 }

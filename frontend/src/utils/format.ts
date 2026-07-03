@@ -11,6 +11,26 @@ export const fmtUsd2 = (v: number | null | undefined): string =>
 export const fmtInt = (v: number | null | undefined): string =>
   v == null ? '—' : v.toLocaleString('en-US');
 
+// Compact dollars for tight axes/band ends: "$2.2k", "$950". Uses U+2009 none.
+export const fmtUsdK = (v: number | null | undefined): string => {
+  if (v == null) return '—';
+  return v >= 1000 ? `$${(v / 1000).toFixed(1)}k` : `$${Math.round(v)}`;
+};
+
+// Signed dollars with the U+2212 minus glyph: "+$120" / "−$120".
+export const fmtSignedUsd = (v: number | null | undefined): string => {
+  if (v == null) return '—';
+  const abs = `$${Math.abs(Math.round(v)).toLocaleString('en-US')}`;
+  return v < 0 ? `−${abs}` : `+${abs}`;
+};
+
+// Signed percent from a fraction with the U+2212 minus glyph: "−5%" / "+3%".
+export const fmtSignedPct = (v: number | null | undefined, digits = 0): string => {
+  if (v == null) return '—';
+  const abs = (Math.abs(v) * 100).toFixed(digits);
+  return `${v < 0 ? '−' : '+'}${abs}%`;
+};
+
 export const fmtPct = (v: number | null | undefined, digits = 1): string =>
   v == null ? '—' : `${(v * 100).toFixed(digits)}%`;
 

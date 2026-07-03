@@ -167,6 +167,57 @@ export interface Listing {
   amenities: Amenities;
 }
 
+// --- market overview (GET /api/stats/market) -------------------------------
+// Renter "market at a glance": price percentiles by size, 14-day supply flow,
+// deal/flag prevalence, and beds-standardized amenity price gaps. Coverage
+// fields grow over time (laundry/parking/housing_type have no backfill), so
+// shares must be read against their disclosure coverage.
+
+export interface MarketBedsBucket {
+  beds: number; // 3 = the "3+" bucket
+  label: string; // "0" | "1" | "2" | "3+"
+  count: number;
+  p10: number;
+  p25: number;
+  median: number;
+  p75: number;
+  p90: number;
+}
+
+export interface MarketSupplyPoint {
+  day: string; // ISO date
+  new_count: number;
+  delisted_count: number;
+}
+
+export interface MarketCuts {
+  share_with_cut: number; // active listings whose latest change was a cut, 0..1
+  median_cut_pct: number | null; // signed fraction, e.g. -0.05
+}
+
+export interface MarketAmenity {
+  key: string; // pets_any | cat | dog | laundry_in_unit | parking | furnished | no_smoking
+  share: number; // active-listing share carrying the amenity, 0..1
+  median_price: number | null; // beds-standardized, WITH the amenity
+  median_price_without: number | null; // beds-standardized, WITHOUT it
+}
+
+export interface MarketCoverage {
+  active_total: number;
+  laundry: number; // share of active listings disclosing each field, 0..1
+  parking: number;
+  housing_type: number;
+}
+
+export interface MarketResponse {
+  by_beds: MarketBedsBucket[];
+  supply: MarketSupplyPoint[];
+  cuts: MarketCuts;
+  amenities: MarketAmenity[];
+  reposted_share: number;
+  coverage: MarketCoverage;
+}
+
 export interface Paginated<T> {
   data: T[];
   page: number;
@@ -268,6 +319,7 @@ export interface ApiClient {
   velocity(f: StatsFilter): Promise<VelocityResponse>;
   distribution(f: StatsFilter): Promise<DistributionResponse>;
   inventory(f: Pick<StatsFilter, 'hood'>): Promise<InventoryResponse>;
+  market(): Promise<MarketResponse>;
   budget(f: BudgetFilter): Promise<BudgetResponse>;
   priceCuts(f: Pick<StatsFilter, 'window'>): Promise<PriceCutsResponse>;
   scamRate(f: Pick<StatsFilter, 'window'>): Promise<ScamRateResponse>;

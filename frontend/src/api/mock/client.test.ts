@@ -58,6 +58,23 @@ describe('mockClient.trends', () => {
   });
 });
 
+describe('mockClient.market', () => {
+  it('returns a populated, well-formed market payload', async () => {
+    const m = await mockClient.market();
+    expect(m.by_beds.length).toBeGreaterThan(0);
+    for (const b of m.by_beds) {
+      expect(b.p10).toBeLessThanOrEqual(b.median);
+      expect(b.median).toBeLessThanOrEqual(b.p90);
+    }
+    expect(m.supply.length).toBe(14);
+    expect(m.reposted_share).toBeGreaterThanOrEqual(0);
+    expect(m.coverage.active_total).toBeGreaterThan(0);
+    // amenity premiums carry a with/without gap for the premium viz.
+    const furnished = m.amenities.find((a) => a.key === 'furnished');
+    expect(furnished?.median_price).not.toBe(furnished?.median_price_without);
+  });
+});
+
 describe('mockClient.scamRate', () => {
   it('computes a plausible overall rate', async () => {
     const res = await mockClient.scamRate({ window: '90d' });

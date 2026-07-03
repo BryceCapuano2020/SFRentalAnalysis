@@ -785,3 +785,188 @@ tbody tr:hover {
   outline: none;
   border-color: transparent;
 }
+
+/* --- Market Pulse — "the SF rental market at a glance" -------------------- */
+.pulse {
+  margin: 30px 0 8px;
+}
+.pulse-head {
+  margin-bottom: 14px;
+}
+.pulse-title {
+  font-size: 19px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  margin: 3px 0 0;
+}
+.pulse .grid {
+  margin-bottom: 16px;
+}
+
+/* Rent ladder: shared p10–p90 domain so bands compare directly across sizes. */
+.ladder {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 16px 6px 8px;
+}
+.ladder-row {
+  display: grid;
+  grid-template-columns: 54px 1fr 46px;
+  align-items: center;
+  gap: 14px;
+}
+.ladder-size {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.ladder-track {
+  position: relative;
+  height: 40px;
+}
+.lt-band {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(23, 96, 74, 0.15);
+}
+.lt-iqr {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  height: 12px;
+  border-radius: 2px;
+  background: rgba(23, 96, 74, 0.34);
+}
+.lt-tick {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 2px;
+  height: 20px;
+  border-radius: 1px;
+  background: var(--pine-strong);
+}
+.lt-median {
+  position: absolute;
+  top: -1px;
+  transform: translateX(-50%);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.lt-end {
+  position: absolute;
+  bottom: -1px;
+  font-size: 10px;
+  color: var(--faint);
+  white-space: nowrap;
+}
+.ladder-count {
+  text-align: right;
+  font-size: 12px;
+  color: var(--dim);
+}
+
+/* Deals & flags — open metric tiles (strip language, not boxed cards). */
+.pulse-strip {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+.pulse-tile {
+  padding: 12px 20px 13px;
+  border-right: 1px solid var(--border);
+}
+.pulse-tile:last-child {
+  border-right: none;
+}
+.pulse-tile .metric-value {
+  font-size: 24px;
+}
+@media (max-width: 900px) {
+  .pulse-strip {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .pulse-strip .pulse-tile:nth-child(2n) {
+    border-right: none;
+  }
+}
+
+/* Disclosure coverage — honest about churned-in fields still accruing. */
+.pulse-coverage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 5px 18px;
+  padding: 11px 20px 0;
+  margin-bottom: 16px;
+  font-size: 12px;
+  color: var(--dim);
+}
+.cov-item .mono {
+  color: var(--ink);
+}
+.cov-note {
+  color: var(--faint);
+  font-style: italic;
+}
+
+/* Amenity premiums — diverging signed bars off a shared center axis. */
+.premiums {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 8px 8px;
+}
+.prem-row {
+  display: grid;
+  grid-template-columns: 130px 1fr 74px 50px;
+  align-items: center;
+  gap: 14px;
+}
+.prem-label {
+  font-size: 13px;
+  color: var(--ink);
+}
+.prem-track {
+  position: relative;
+  height: 18px;
+}
+.prem-axis {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--border-strong);
+}
+.prem-bar {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  height: 12px;
+}
+.prem-bar.pos {
+  background: var(--pine);
+  border-radius: 0 2px 2px 0;
+}
+.prem-bar.neg {
+  background: #b3541e;
+  border-radius: 2px 0 0 2px;
+}
+.prem-val {
+  text-align: right;
+  font-size: 13px;
+  color: var(--ink);
+}
+.prem-share {
+  text-align: right;
+  font-size: 12px;
+  color: var(--faint);
+}

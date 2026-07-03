@@ -5,6 +5,7 @@ import type {
   BudgetResponse,
   DistributionResponse,
   InventoryResponse,
+  MarketSupplyPoint,
   PriceCutsResponse,
   ScamRateResponse,
   TrendsResponse,
@@ -209,6 +210,48 @@ export function priceCutsOption(res: PriceCutsResponse): EChartsOption {
         data: res.events.map((e) => e.reposts),
         itemStyle: { color: PALETTE[1], borderRadius: [2, 2, 0, 0] },
         barMaxWidth: BAR_MAX_WIDTH,
+      },
+    ],
+  };
+}
+
+// Supply flow: diverging daily bars — new listings up (pine), delistings down
+// (copper). Short history (a couple days of inflow) reads honestly as sparse
+// bars on a fixed 14-day axis; the shared axis keeps day-2 reality obvious.
+export function supplyOption(supply: MarketSupplyPoint[]): EChartsOption {
+  const days = supply.map((p) => p.day.slice(5)); // MM-DD
+  return {
+    legend: { data: ['New', 'Delisted'] },
+    grid: { left: 40, right: 12, top: 28, bottom: 28, containLabel: true },
+    tooltip: {
+      trigger: 'axis',
+      formatter: (p: unknown) => {
+        const arr = p as { dataIndex: number }[];
+        const e = supply[arr[0].dataIndex];
+        return `${e.day}<br/>New <b>${e.new_count}</b> · Delisted <b>${e.delisted_count}</b>`;
+      },
+    },
+    xAxis: { type: 'category', data: days },
+    yAxis: {
+      type: 'value',
+      axisLabel: { formatter: (v: number) => `${Math.abs(v)}` },
+    },
+    series: [
+      {
+        name: 'New',
+        type: 'bar',
+        stack: 'flow',
+        data: supply.map((p) => p.new_count),
+        itemStyle: { color: PALETTE[0], borderRadius: [2, 2, 0, 0] },
+        barMaxWidth: 16,
+      },
+      {
+        name: 'Delisted',
+        type: 'bar',
+        stack: 'flow',
+        data: supply.map((p) => -p.delisted_count),
+        itemStyle: { color: PALETTE[1], borderRadius: [0, 0, 2, 2] },
+        barMaxWidth: 16,
       },
     ],
   };

@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { budgetHoodOption, scamRateOption, trendOption } from './options';
+import {
+  budgetHoodOption,
+  scamRateOption,
+  supplyOption,
+  trendOption,
+} from './options';
 import type {
   BudgetResponse,
+  MarketSupplyPoint,
   ScamRateResponse,
   TrendsResponse,
 } from '../../api/types';
@@ -99,6 +105,27 @@ describe('scamRateOption', () => {
       (s) => s.type === 'line',
     );
     expect(line?.showSymbol).toBe(true);
+  });
+});
+
+describe('supplyOption', () => {
+  const supply: MarketSupplyPoint[] = [
+    { day: '2026-06-30', new_count: 12, delisted_count: 5 },
+    { day: '2026-07-01', new_count: 20, delisted_count: 8 },
+  ];
+
+  it('diverges delistings below the axis, new above', () => {
+    const opt = supplyOption(supply);
+    const series = opt.series as { name: string; data: number[] }[];
+    const nw = series.find((s) => s.name === 'New');
+    const del = series.find((s) => s.name === 'Delisted');
+    expect(nw?.data).toEqual([12, 20]);
+    expect(del?.data).toEqual([-5, -8]);
+  });
+
+  it('labels the x-axis MM-DD', () => {
+    const opt = supplyOption(supply);
+    expect((opt.xAxis as { data: string[] }).data).toEqual(['06-30', '07-01']);
   });
 });
 
