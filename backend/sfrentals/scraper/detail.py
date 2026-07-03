@@ -11,6 +11,7 @@ from selectolax.parser import HTMLParser
 
 from .. import concessions
 from ..models import IndexItem, ParsedListing
+from . import amenities
 
 log = structlog.get_logger(__name__)
 
@@ -80,6 +81,14 @@ def _parse_attrs(tree: HTMLParser) -> dict:
             for cls in (row.attributes.get("class") or "").split():
                 if cls not in ("attr",):
                     attrs.setdefault(cls, valu.text(strip=True) if valu else True)
+            # Plain typed links (housing type / laundry / parking) carry no label
+            # or flag class; recover the field from the link's search-param and
+            # normalize the phrase to a stable enum.
+            if valu and (a := valu.css_first("a")):
+                key = amenities.field_for_href(a.attributes.get("href"))
+                if key and key not in attrs:
+                    if (norm := amenities.normalize(key, valu.text(strip=True))):
+                        attrs[key] = norm
     return attrs
 
 

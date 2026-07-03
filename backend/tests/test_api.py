@@ -4,6 +4,7 @@ WoW, velocity, scam-rate, price-cuts and the pagination envelope have exact
 assertions."""
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta, timezone
 
 import psycopg
@@ -42,6 +43,11 @@ def ins(db, pid, hood, *, price=3000, beds=1, sqft=650, seen=1.0,
          ts(seen), ts(delisted) if delisted is not None else None,
          ts(posted) if posted is not None else None, repost_group, lat, lng),
     )
+
+
+def set_attrs(db, pid, attrs: dict) -> None:
+    db.execute("UPDATE listings SET attrs = %s WHERE cl_post_id = %s",
+               (json.dumps(attrs), pid))
 
 
 def refresh_matviews() -> None:
@@ -547,6 +553,154 @@ def test_meta_neighborhoods_dropdown(db):
     r = client.get("/api/meta/neighborhoods").json()
     assert len(r) > 0
     assert all("id" in n and "name" in n for n in r)
+
+
+# --- listings amenity filters + exposure ----------------------------------
+
+def test_listings_amenity_filters(db):
+    a = hoods(db)[0]
+    for pid in range(1, 6):
+        ins(db, pid, a, beds=1, seen=1)
+    set_attrs(db, 1, {"pets_cat": "cats ok", "laundry": "in_unit",
+                      "parking": "garage", "housing_type": "condo"})
+    set_attrs(db, 2, {"pets_dog": "dogs ok", "laundry": "on_site",
+                      "parking": "street", "housing_type": "apartment"})
+    set_attrs(db, 3, {"pets_cat": "cats ok", "pets_dog": "dogs ok"})
+    set_attrs(db, 4, {"parking": "off_street", "housing_type": "house"})
+    # pid 5: no attrs
+    db.commit()
+
+    get = lambda p: {r["cl_post_id"]
+                     for r in client.get("/api/listings", params=p).json()["data"]}
+    assert get({"pets": "cat"}) == {1, 3}
+    assert get({"pets": "dog"}) == {2, 3}
+    assert get({"pets": "any"}) == {1, 2, 3}
+    assert get({"laundry_in_unit": "true"}) == {1}
+    assert get({"parking": "true"}) == {1, 4}          # garage + off_street; street out
+    assert get({"housing_type": "condo"}) == {1}
+    assert get({"housing_type": "apartment"}) == {2}
+    assert client.get("/api/listings",
+                      params={"housing_type": "mansion"}).status_code == 422
+    assert client.get("/api/listings",
+                      params={"pets": "bird"}).status_code == 422
+
+
+def test_listings_exposes_amenities_object(db):
+    a = hoods(db)[0]
+    ins(db, 1, a, beds=1, seen=1)
+    ins(db, 2, a, beds=1, seen=1)
+    set_attrs(db, 1, {"pets_cat": "x", "is_furnished": "x", "no_smoking": "x",
+                      "laundry": "in_unit", "parking": "garage",
+                      "housing_type": "loft"})
+    db.commit()
+    rows = {r["cl_post_id"]: r["amenities"]
+            for r in client.get("/api/listings").json()["data"]}
+    assert rows[1] == {"pets_cat": True, "pets_dog": False, "furnished": True,
+                       "no_smoking": True, "laundry": "in_unit",
+                       "parking": "garage", "housing_type": "loft"}
+    # No attrs → all flags false, enums null.
+    assert rows[2] == {"pets_cat": False, "pets_dog": False, "furnished": False,
+                       "no_smoking": False, "laundry": None, "parking": None,
+                       "housing_type": None}
+
+
+# --- market overview ------------------------------------------------------
+
+def test_market_by_beds_percentiles_and_bucket(db):
+    a = hoods(db)[0]
+    # beds=1: five known prices → exact percentile_cont.
+    for i, p in enumerate((2000, 2500, 3000, 3500, 4000)):
+        ins(db, 10 + i, a, price=p, beds=1, seen=1)
+    # beds 3 and 5 collapse into the "3+" bucket.
+    ins(db, 30, a, price=6000, beds=3, seen=1)
+    ins(db, 31, a, price=8000, beds=5, seen=1)
+    ins(db, 40, a, price=9999, beds=1, seen=9, delisted=1)   # delisted → excluded
+    db.commit()
+
+    r = client.get("/api/stats/market").json()
+    by = {b["label"]: b for b in r["by_beds"]}
+    assert by["1"]["count"] == 5
+    assert (by["1"]["p10"], by["1"]["median"], by["1"]["p90"]) == (2200, 3000, 3800)
+    assert by["3+"]["beds"] == 3 and by["3+"]["count"] == 2      # 3br + 5br collapsed
+    assert by["3+"]["median"] == 7000
+
+
+def test_market_supply_last_14_days(db):
+    a = hoods(db)[0]
+    ins(db, 1, a, seen=2)                       # new 2d ago
+    ins(db, 2, a, seen=2)                       # new 2d ago
+    ins(db, 3, a, seen=30, delisted=3)          # delisted 3d ago
+    ins(db, 4, a, seen=40, delisted=20)         # delisted 20d ago → outside window
+    db.commit()
+    r = client.get("/api/stats/market").json()
+    supply = {p["day"]: p for p in r["supply"]}
+    assert len(r["supply"]) == 14
+    assert supply[ts(2).date().isoformat()]["new_count"] == 2
+    assert supply[ts(3).date().isoformat()]["delisted_count"] == 1
+    assert ts(20).date().isoformat() not in supply
+
+
+def test_market_cuts_share_and_median(db):
+    a = hoods(db)[0]
+    for pid in range(1, 5):
+        ins(db, pid, a, beds=1, seen=12)
+    ph(db, 1, (3000, 8), (2700, 3))             # cut -10%
+    ph(db, 2, (4000, 8), (3600, 3))             # cut -10%
+    ph(db, 3, (3000, 5), (3300, 2))             # raise → not a cut
+    # pid 4: no history
+    db.commit()
+    r = client.get("/api/stats/market").json()["cuts"]
+    assert r["share_with_cut"] == 0.5           # 2 of 4 active
+    assert r["median_cut_pct"] == -0.1          # median(-0.10, -0.10)
+
+
+def test_market_amenities_share_and_price_gap(db):
+    a = hoods(db)[0]
+    # beds=1 bucket: 4 with pets (cheaper), 4 without (pricier) → beds-matched.
+    for i, p in enumerate((2000, 2200, 2400, 2600)):
+        ins(db, 10 + i, a, price=p, beds=1, seen=1)
+        set_attrs(db, 10 + i, {"pets_cat": "x"})
+    for i, p in enumerate((3000, 3200, 3400, 3600)):
+        ins(db, 20 + i, a, price=p, beds=1, seen=1)
+    db.commit()
+    r = client.get("/api/stats/market").json()
+    am = {x["key"]: x for x in r["amenities"]}
+    assert set(am) == {"pets_any", "cat", "dog", "laundry_in_unit",
+                       "parking", "furnished", "no_smoking"}
+    cat = am["cat"]
+    assert cat["share"] == 0.5                   # 4 of 8 active
+    assert cat["median_price"] == 2300           # median(2000..2600)
+    assert cat["median_price_without"] == 3300   # median(3000..3600)
+    assert am["dog"]["share"] == 0.0
+
+
+def test_market_reposted_share_and_coverage(db):
+    import uuid
+    a = hoods(db)[0]
+    g = uuid.uuid4()
+    ins(db, 1, a, beds=1, seen=10, repost_group=g)
+    ins(db, 2, a, beds=1, seen=3, repost_group=g)
+    ins(db, 3, a, beds=1, seen=5)                # ungrouped
+    ins(db, 4, a, beds=1, seen=5)
+    set_attrs(db, 1, {"laundry": "in_unit", "parking": "garage",
+                      "housing_type": "condo"})
+    db.commit()
+    r = client.get("/api/stats/market").json()
+    assert r["reposted_share"] == 0.5            # 2 of 4 active in a group >= 2
+    cov = r["coverage"]
+    assert cov["active_total"] == 4
+    assert cov["laundry"] == 0.25 and cov["parking"] == 0.25
+    assert cov["housing_type"] == 0.25
+
+
+def test_market_empty_db_is_safe(db):
+    db.commit()
+    r = client.get("/api/stats/market")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["by_beds"] == [] and body["reposted_share"] == 0.0
+    assert body["cuts"]["share_with_cut"] == 0.0
+    assert len(body["supply"]) == 14
 
 
 def test_health():

@@ -133,6 +133,19 @@ export interface PriceCut {
   since: string; // ISO datetime of the cut
 }
 
+// Compact renter-facing amenity view over the listing's attrs. laundry/parking/
+// housing_type are normalized enums, null when the source listing didn't disclose
+// them (they populate as inventory churns — no historical backfill).
+export interface Amenities {
+  pets_cat: boolean;
+  pets_dog: boolean;
+  furnished: boolean;
+  no_smoking: boolean;
+  laundry: string | null; // in_unit | hookups | on_site | none
+  parking: string | null; // garage | off_street | carport | street | none
+  housing_type: string | null; // apartment | condo | house | ... | other
+}
+
 export interface Listing {
   cl_post_id: number;
   title: string;
@@ -151,6 +164,7 @@ export interface Listing {
   price_cut: PriceCut | null; // latest decrease; null when last change was a raise
   repost_count: number; // total listings in this row's repost group (1 = ungrouped)
   group_first_seen: string; // earliest first_seen in the group = true time on market
+  amenities: Amenities;
 }
 
 export interface Paginated<T> {
@@ -225,9 +239,23 @@ export interface ListingsFilter {
   first_seen_hours?: number; // only listings first seen within this window
   min_dom?: number; // active listings on-market >= N days (stale = negotiable)
   reposted?: boolean; // only rows in a repost group of >= 2 (problem unit / bait)
+  pets?: 'cat' | 'dog' | 'any'; // pets_cat / pets_dog / either
+  laundry_in_unit?: boolean; // laundry === 'in_unit'
+  parking?: boolean; // parking in garage|off_street|carport (non-street/none)
+  housing_type?: HousingType;
   sort?: ListingSort;
   page?: number;
 }
+
+export type HousingType =
+  | 'apartment'
+  | 'condo'
+  | 'house'
+  | 'townhouse'
+  | 'duplex'
+  | 'loft'
+  | 'flat'
+  | 'other';
 
 export interface BudgetFilter {
   max_price: number;

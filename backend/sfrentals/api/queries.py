@@ -10,8 +10,28 @@ from datetime import datetime, timedelta, timezone
 import psycopg
 
 from ..scam.rules import COMP_MIN_SAMPLE
+from ..scraper.amenities import PARKING_HAS
 
 WINDOW_DAYS = {"30d": 30, "90d": 90, "180d": 180, "365d": 365}
+
+# Parking enums (attrs->>'parking') that count as "has parking" for the filter
+# and the market stat — SQL literal list, e.g. ('garage','off_street','carport').
+_PARKING_HAS_SQL = "(" + ",".join(f"'{v}'" for v in PARKING_HAS) + ")"
+
+# Compact renter-facing amenity view over the attrs jsonb. Presence-flag keys
+# mirror what the scraper stores; laundry/parking/housing_type are the
+# normalized enums (null when the source listing didn't disclose them).
+def _amenities(attrs: dict | None) -> dict:
+    a = attrs or {}
+    return {
+        "pets_cat": "pets_cat" in a,
+        "pets_dog": "pets_dog" in a,
+        "furnished": "is_furnished" in a,
+        "no_smoking": "no_smoking" in a,
+        "laundry": a.get("laundry"),
+        "parking": a.get("parking"),
+        "housing_type": a.get("housing_type"),
+    }
 
 # Fair-price gauge: a listing's price vs the median of its active neighborhood x
 # beds comps (same basis as persist.neighborhood_comp_median, min sample
@@ -404,7 +424,9 @@ def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
              active: bool | None, has_concession: bool | None,
              has_price_cut: bool | None, value: str | None,
              first_seen_hours: int | None, min_dom: int | None,
-             reposted: bool | None, sort: str | None,
+             reposted: bool | None, pets: str | None,
+             laundry_in_unit: bool | None, parking: bool | None,
+             housing_type: str | None, sort: str | None,
              page: int, page_size: int = 25) -> dict:
     where, params = ["TRUE"], {"comp_min": COMP_MIN_SAMPLE}
     if hood is not None:
@@ -438,6 +460,20 @@ def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
         # Reposted = the row belongs to a repost group of >= 2 (problem unit or
         # bait pricing). Null repost_count (ungrouped) fails the comparison.
         where.append("g.repost_count >= 2")
+    # Amenity filters over the attrs jsonb (populated as inventory churns).
+    if pets == "cat":
+        where.append("l.attrs ? 'pets_cat'")
+    elif pets == "dog":
+        where.append("l.attrs ? 'pets_dog'")
+    elif pets == "any":
+        where.append("(l.attrs ? 'pets_cat' OR l.attrs ? 'pets_dog')")
+    if laundry_in_unit:
+        where.append("l.attrs->>'laundry' = 'in_unit'")
+    if parking:
+        where.append(f"l.attrs->>'parking' IN {_PARKING_HAS_SQL}")
+    if housing_type is not None:
+        where.append("l.attrs->>'housing_type' = %(housing_type)s")
+        params["housing_type"] = housing_type
     if value == "good":
         # vs_market <= VS_MARKET_GOOD  <=>  price <= (1+VS_MARKET_GOOD)*median;
         # NULL median comparison is false → thin buckets excluded, as intended.
@@ -474,7 +510,8 @@ def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
                round({_CUT_PCT}::numeric, 4)::float AS cut_pct,
                CASE WHEN cu.price < cu.prev THEN cu.observed_at END AS cut_since,
                COALESCE(g.repost_count, 1)::int AS repost_count,
-               COALESCE(g.group_first_seen, l.first_seen) AS group_first_seen
+               COALESCE(g.group_first_seen, l.first_seen) AS group_first_seen,
+               l.attrs
         FROM listings l
         LEFT JOIN neighborhoods n ON n.id = l.neighborhood_id
         LEFT JOIN comps c ON c.neighborhood_id = l.neighborhood_id
@@ -495,7 +532,8 @@ def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
          "comp_count": r[13] if r[12] is not None else None,
          "price_cut": ({"amount": r[14], "pct": r[15], "since": r[16]}
                        if r[14] is not None else None),
-         "repost_count": r[17], "group_first_seen": r[18]}
+         "repost_count": r[17], "group_first_seen": r[18],
+         "amenities": _amenities(r[19])}
         for r in rows
     ]
     return {"data": data, "page": page, "total": total}
@@ -600,6 +638,194 @@ def concession_stats(conn: psycopg.Connection) -> dict:
              "with_concession": w, "rate": round(w / t, 4) if t else 0.0}
             for nid, name, t, w in rows
         ],
+    }
+
+
+# --- market overview -------------------------------------------------------
+
+# Active-listing amenity predicates over attrs jsonb (constant SQL, safe to
+# inline). Keys are the market payload's amenity slugs.
+_AMENITY_PREDICATES: dict[str, str] = {
+    "pets_any": "(attrs ? 'pets_cat' OR attrs ? 'pets_dog')",
+    "cat": "attrs ? 'pets_cat'",
+    "dog": "attrs ? 'pets_dog'",
+    "laundry_in_unit": "attrs->>'laundry' = 'in_unit'",
+    "parking": f"attrs->>'parking' IN {_PARKING_HAS_SQL}",
+    "furnished": "attrs ? 'is_furnished'",
+    "no_smoking": "attrs ? 'no_smoking'",
+}
+
+# beds bucket: 0,1,2 verbatim; 3+ collapses larger units. SQL + display label.
+_BEDS_BUCKET = "CASE WHEN beds >= 3 THEN 3 ELSE beds END"
+
+
+def _weighted_median(pairs: list[tuple[float, float | None]]) -> int | None:
+    """Weighted mean of per-bucket medians (weight, median); None-median and
+    zero-weight buckets skipped. Used to beds-standardize amenity price gaps."""
+    num = den = 0.0
+    for w, v in pairs:
+        if v is not None and w:
+            num += w * v
+            den += w
+    return round(num / den) if den else None
+
+
+def _agg_amenity(rows: list[tuple]) -> dict:
+    """Aggregate per-beds-bucket rows (bucket, total, n_with, med_with,
+    med_without) into a single amenity stat. Share is the raw active share.
+    The with/without medians are beds-standardized: over buckets where BOTH
+    sides have a median (common support) each side is weighted by the bucket's
+    total active count — so the price gap reflects the amenity, not a differing
+    beds mix. Falls back to each side's own-population weighting when no bucket
+    has both sides (e.g. a rare amenity absent from small buckets); documented
+    as less strictly comparable."""
+    total = sum(r[1] for r in rows)
+    n_with = sum(r[2] for r in rows)
+    common = [r for r in rows if r[3] is not None and r[4] is not None]
+    if common:
+        med_with = _weighted_median([(r[1], r[3]) for r in common])
+        med_without = _weighted_median([(r[1], r[4]) for r in common])
+    else:
+        med_with = _weighted_median([(r[2], r[3]) for r in rows])
+        med_without = _weighted_median([(r[1] - r[2], r[4]) for r in rows])
+    return {
+        "share": round(n_with / total, 4) if total else 0.0,
+        "median_price": med_with,
+        "median_price_without": med_without,
+    }
+
+
+def market(conn: psycopg.Connection) -> dict:
+    """Renter market-overview over ALL active listings, SQL-first.
+
+    Sections: price percentiles by beds bucket; 14-day new/delisted supply;
+    price-cut prevalence + median cut; per-amenity share and beds-standardized
+    price gap; reposted share; and disclosure coverage for the churned-in
+    amenity fields (laundry/parking/housing_type have no backfill, so coverage
+    grows over time — surface it so shares are read in context)."""
+    by_beds = [
+        {"beds": b, "label": "3+" if b == 3 else str(b), "count": n,
+         "p10": round(p10), "p25": round(p25), "median": round(med),
+         "p75": round(p75), "p90": round(p90)}
+        for b, n, p10, p25, med, p75, p90 in conn.execute(
+            f"""
+            SELECT {_BEDS_BUCKET} AS bucket, count(*),
+                   percentile_cont(0.10) WITHIN GROUP (ORDER BY price),
+                   percentile_cont(0.25) WITHIN GROUP (ORDER BY price),
+                   percentile_cont(0.50) WITHIN GROUP (ORDER BY price),
+                   percentile_cont(0.75) WITHIN GROUP (ORDER BY price),
+                   percentile_cont(0.90) WITHIN GROUP (ORDER BY price)
+            FROM listings
+            WHERE delisted_at IS NULL AND price IS NOT NULL AND beds IS NOT NULL
+            GROUP BY bucket ORDER BY bucket
+            """
+        ).fetchall()
+    ]
+
+    supply = [
+        {"day": day, "new_count": nc, "delisted_count": dc}
+        for day, nc, dc in conn.execute(
+            """
+            WITH days AS (
+              SELECT generate_series(current_date - 13, current_date,
+                                     interval '1 day')::date AS day
+            ),
+            new AS (
+              SELECT first_seen::date AS day, count(*) AS c FROM listings
+              WHERE first_seen >= current_date - 13 GROUP BY 1
+            ),
+            del AS (
+              SELECT delisted_at::date AS day, count(*) AS c FROM listings
+              WHERE delisted_at >= current_date - 13 GROUP BY 1
+            )
+            SELECT d.day, COALESCE(new.c, 0)::int, COALESCE(del.c, 0)::int
+            FROM days d
+            LEFT JOIN new ON new.day = d.day
+            LEFT JOIN del ON del.day = d.day
+            ORDER BY d.day
+            """
+        ).fetchall()
+    ]
+
+    # Cut prevalence over active listings, using each listing's LATEST distinct
+    # price change (same lag/DISTINCT-ON semantics as the listings query).
+    share_cut, median_cut = conn.execute(
+        """
+        WITH cut AS (
+          SELECT DISTINCT ON (cl_post_id) cl_post_id, price, prev
+          FROM (
+            SELECT cl_post_id, price, observed_at, id,
+                   lag(price) OVER (PARTITION BY cl_post_id
+                                    ORDER BY observed_at, id) AS prev
+            FROM price_history
+          ) t
+          WHERE prev IS NOT NULL AND price <> prev
+          ORDER BY cl_post_id, observed_at DESC, id DESC
+        )
+        SELECT count(*) FILTER (WHERE c.price < c.prev)::float
+                 / NULLIF(count(a.cl_post_id), 0),
+               percentile_cont(0.5) WITHIN GROUP (
+                 ORDER BY (c.price - c.prev)::float / c.prev)
+                 FILTER (WHERE c.price < c.prev)
+        FROM listings a
+        LEFT JOIN cut c ON c.cl_post_id = a.cl_post_id
+        WHERE a.delisted_at IS NULL
+        """
+    ).fetchone()
+
+    amenities_out = []
+    for key, pred in _AMENITY_PREDICATES.items():
+        # COALESCE to false: a NULL attrs (or absent jsonb key) is "without", not
+        # NULL — else NOT(NULL) drops those rows from the without-side entirely.
+        has = f"COALESCE({pred}, false)"
+        rows = conn.execute(
+            f"""
+            SELECT {_BEDS_BUCKET} AS bucket, count(*),
+                   count(*) FILTER (WHERE {has}),
+                   percentile_cont(0.5) WITHIN GROUP (ORDER BY price)
+                     FILTER (WHERE {has}),
+                   percentile_cont(0.5) WITHIN GROUP (ORDER BY price)
+                     FILTER (WHERE NOT {has})
+            FROM listings
+            WHERE delisted_at IS NULL AND price IS NOT NULL AND beds IS NOT NULL
+            GROUP BY bucket
+            """
+        ).fetchall()
+        amenities_out.append({"key": key, **_agg_amenity(rows)})
+
+    reposted_share, active_total, cov_laundry, cov_parking, cov_housing = \
+        conn.execute(
+            """
+            WITH g AS (
+              SELECT repost_group_id, count(*) AS rc FROM listings
+              WHERE repost_group_id IS NOT NULL GROUP BY 1
+            )
+            SELECT
+              count(*) FILTER (WHERE g.rc >= 2)::float / NULLIF(count(*), 0),
+              count(*),
+              count(*) FILTER (WHERE l.attrs ? 'laundry')::float
+                / NULLIF(count(*), 0),
+              count(*) FILTER (WHERE l.attrs ? 'parking')::float
+                / NULLIF(count(*), 0),
+              count(*) FILTER (WHERE l.attrs ? 'housing_type')::float
+                / NULLIF(count(*), 0)
+            FROM listings l
+            LEFT JOIN g ON g.repost_group_id = l.repost_group_id
+            WHERE l.delisted_at IS NULL
+            """
+        ).fetchone()
+
+    r4 = lambda x: round(x, 4) if x is not None else 0.0
+    return {
+        "by_beds": by_beds,
+        "supply": supply,
+        "cuts": {"share_with_cut": r4(share_cut),
+                 "median_cut_pct": round(float(median_cut), 4)
+                 if median_cut is not None else None},
+        "amenities": amenities_out,
+        "reposted_share": r4(reposted_share),
+        "coverage": {"active_total": active_total, "laundry": r4(cov_laundry),
+                     "parking": r4(cov_parking), "housing_type": r4(cov_housing)},
     }
 
 

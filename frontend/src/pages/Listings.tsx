@@ -79,6 +79,7 @@ export function Listings() {
   const [new24, setNew24] = useState(false);
   const [stale, setStale] = useState(false);
   const [reposted, setReposted] = useState(false);
+  const [petsOk, setPetsOk] = useState(false);
   const [sortKey, setSortKey] = useState<SortKey>('posted');
   const [sortDesc, setSortDesc] = useState(true);
   const [page, setPage] = useState(1);
@@ -95,10 +96,11 @@ export function Listings() {
       first_seen_hours: new24 ? 24 : undefined,
       min_dom: stale ? STALE_DOM : undefined,
       reposted: reposted || undefined,
+      pets: petsOk ? 'any' : undefined,
       sort: `${sortDesc ? '-' : ''}${sortKey}` as ListingSort,
       page,
     }),
-    [hood, beds, minPrice, maxPrice, hasConcession, goodValue, priceDrops, new24, stale, reposted, sortKey, sortDesc, page],
+    [hood, beds, minPrice, maxPrice, hasConcession, goodValue, priceDrops, new24, stale, reposted, petsOk, sortKey, sortDesc, page],
   );
 
   // Deep-link to the RSS feed with the current hood/beds/max-price/concession
@@ -254,6 +256,17 @@ export function Listings() {
           }}
         >
           Reposted
+        </button>
+        <button
+          type="button"
+          className={`filter-chip ${petsOk ? 'active' : ''}`}
+          aria-pressed={petsOk}
+          onClick={() => {
+            setPetsOk((v) => !v);
+            resetPage();
+          }}
+        >
+          Pets OK
         </button>
         <div className="field check">
           <input

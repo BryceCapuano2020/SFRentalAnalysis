@@ -272,6 +272,14 @@ export const mockClient: ApiClient = {
       if (f.has_price_cut && l.price_cut == null) return false;
       if (f.value === 'good' && !(l.vs_market != null && l.vs_market <= -0.1))
         return false;
+      const am = l.amenities;
+      if (f.pets === 'cat' && !am.pets_cat) return false;
+      if (f.pets === 'dog' && !am.pets_dog) return false;
+      if (f.pets === 'any' && !(am.pets_cat || am.pets_dog)) return false;
+      if (f.laundry_in_unit && am.laundry !== 'in_unit') return false;
+      if (f.parking && !['garage', 'off_street', 'carport'].includes(am.parking ?? ''))
+        return false;
+      if (f.housing_type && am.housing_type !== f.housing_type) return false;
       return true;
     });
     rows = sortListings(rows, f.sort);
@@ -446,6 +454,25 @@ function buildListings(): Listing[] {
         }
       : null;
     const first_seen = isoDay(postedDaysAgo) + 'T12:30:00Z';
+    // ~74% disclose pets (matches prod coverage); laundry/parking/housing_type
+    // populate on ~55% (churned-in fields, so partial coverage in mock too).
+    const pick = <T,>(opts: T[]): T | null =>
+      rand() < 0.55 ? opts[Math.floor(rand() * opts.length)] : null;
+    const amenities = {
+      pets_cat: rand() < 0.74,
+      pets_dog: rand() < 0.68,
+      furnished: rand() < 0.1,
+      no_smoking: rand() < 0.7,
+      laundry: pick(['in_unit', 'hookups', 'on_site', 'none']),
+      parking: pick(['garage', 'off_street', 'carport', 'street', 'none']),
+      housing_type: pick([
+        'apartment',
+        'condo',
+        'house',
+        'townhouse',
+        'flat',
+      ]),
+    };
     rows.push({
       cl_post_id: 7700000000 + i,
       title: titles[Math.floor(rand() * titles.length)],
@@ -464,6 +491,7 @@ function buildListings(): Listing[] {
       price_cut,
       repost_count: 1,
       group_first_seen: first_seen,
+      amenities,
     });
   }
   // Repost chains: ~8% of rows cluster into a group of 2-3 relists (problem unit

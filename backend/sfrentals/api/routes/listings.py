@@ -28,6 +28,10 @@ Sort = Literal[
     "price_cut", "-price_cut",
 ]
 
+HousingType = Literal[
+    "apartment", "condo", "house", "townhouse", "duplex", "loft", "flat", "other",
+]
+
 
 @router.get("/listings", response_model=ListingsResponse)
 def listings(
@@ -43,6 +47,10 @@ def listings(
     first_seen_hours: int | None = Query(None, gt=0),
     min_dom: int | None = Query(None, ge=1),
     reposted: bool | None = None,
+    pets: Literal["cat", "dog", "any"] | None = None,
+    laundry_in_unit: bool | None = None,
+    parking: bool | None = None,
+    housing_type: HousingType | None = None,
     sort: Sort | None = None,
     page: int = Query(1, ge=1),
     conn: psycopg.Connection = Depends(get_conn),
@@ -52,5 +60,6 @@ def listings(
         min_sqft=min_sqft, active=active, has_concession=has_concession,
         has_price_cut=has_price_cut, value=value,
         first_seen_hours=first_seen_hours, min_dom=min_dom, reposted=reposted,
-        sort=sort, page=page,
+        pets=pets, laundry_in_unit=laundry_in_unit, parking=parking,
+        housing_type=housing_type, sort=sort, page=page,
     )

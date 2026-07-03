@@ -31,6 +31,14 @@ describe('mockClient.listings', () => {
     const prices = res.data.map((l) => l.price ?? 0);
     expect([...prices].sort((a, b) => a - b)).toEqual(prices);
   });
+
+  it('filters to pets-ok listings (pets=any)', async () => {
+    const res = await mockClient.listings({ pets: 'any' });
+    expect(res.total).toBeGreaterThan(0);
+    expect(
+      res.data.every((l) => l.amenities.pets_cat || l.amenities.pets_dog),
+    ).toBe(true);
+  });
 });
 
 describe('mockClient.trends', () => {

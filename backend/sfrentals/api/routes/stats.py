@@ -14,6 +14,7 @@ from ..schemas import (
     BudgetResponse,
     DistributionResponse,
     InventoryResponse,
+    MarketResponse,
     NeighborhoodStat,
     PriceCutsResponse,
     ScamRateResponse,
@@ -76,3 +77,8 @@ def price_cuts(window: Window | None = None,
 @router.get("/concessions", response_model=ConcessionStatsResponse)
 def concessions(conn: psycopg.Connection = Depends(get_conn)):
     return q.concession_stats(conn)
+
+
+@router.get("/market", response_model=MarketResponse)
+def market(conn: psycopg.Connection = Depends(get_conn)):
+    return q.market(conn)

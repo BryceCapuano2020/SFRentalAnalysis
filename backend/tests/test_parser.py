@@ -1,7 +1,7 @@
 import pytest
 
 from sfrentals.models import IndexItem
-from sfrentals.scraper import detail
+from sfrentals.scraper import amenities, detail
 
 from .conftest import load
 
@@ -22,6 +22,57 @@ def test_parse_full_listing():
     assert p.image_count > 0
     assert p.posted_at is not None and p.posted_at.year == 2026
     assert "cats are OK" in str(p.attrs).lower() or "pets_cat" in p.attrs
+    # Normalized amenity enums recovered from the plain typed-link attr rows
+    # (dropped before this fix — no labl, no flag class).
+    assert p.attrs["housing_type"] == "apartment"
+    assert p.attrs["laundry"] == "on_site"
+    assert p.attrs["parking"] == "off_street"
+
+
+@pytest.mark.parametrize("key, phrase, expected", [
+    # housing type
+    ("housing_type", "apartment", "apartment"),
+    ("housing_type", "condo", "condo"),
+    ("housing_type", "house", "house"),
+    ("housing_type", "townhouse", "townhouse"),   # not misread as 'house'
+    ("housing_type", "duplex", "duplex"),
+    ("housing_type", "loft", "loft"),
+    ("housing_type", "flat", "flat"),
+    ("housing_type", "cottage/cabin", "other"),
+    ("housing_type", "in-law", "other"),
+    ("housing_type", "assisted living", "other"),
+    # laundry
+    ("laundry", "w/d in unit", "in_unit"),
+    ("laundry", "w/d hookups", "hookups"),
+    ("laundry", "laundry in bldg", "on_site"),
+    ("laundry", "laundry on site", "on_site"),
+    ("laundry", "no laundry on site", "none"),    # not misread as 'on_site'
+    # parking
+    ("parking", "attached garage", "garage"),
+    ("parking", "detached garage", "garage"),
+    ("parking", "off-street parking", "off_street"),  # not misread as 'street'
+    ("parking", "street parking", "street"),
+    ("parking", "carport", "carport"),
+    ("parking", "valet parking", "off_street"),
+    ("parking", "no parking", "none"),
+    # unmapped → None (key omitted by caller)
+    ("housing_type", "spaceship", None),
+    ("laundry", "", None),
+])
+def test_amenity_phrase_normalization(key, phrase, expected):
+    assert amenities.normalize(key, phrase) == expected
+
+
+@pytest.mark.parametrize("href, expected", [
+    ("https://x/search/apa?housing_type=1", "housing_type"),
+    ("https://x/search/apa?laundry=3", "laundry"),
+    ("https://x/search/apa?parking=4", "parking"),
+    ("https://x/search/apa?pets_cat=1", None),    # class-encoded elsewhere
+    ("https://x/d/1.html", None),
+    (None, None),
+])
+def test_field_for_href(href, expected):
+    assert amenities.field_for_href(href) == expected
 
 
 def test_parse_minimal_listing_missing_price_and_beds():

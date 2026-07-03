@@ -115,6 +115,18 @@ class PriceCut(BaseModel):
     since: datetime
 
 
+class Amenities(BaseModel):
+    """Compact renter-facing amenity view over the listing's attrs jsonb.
+    laundry/parking/housing_type are normalized enums, null when undisclosed."""
+    pets_cat: bool
+    pets_dog: bool
+    furnished: bool
+    no_smoking: bool
+    laundry: str | None      # in_unit | hookups | on_site | none
+    parking: str | None      # garage | off_street | carport | street | none
+    housing_type: str | None  # apartment | condo | house | ... | other
+
+
 class Listing(BaseModel):
     cl_post_id: int
     title: str
@@ -133,6 +145,7 @@ class Listing(BaseModel):
     price_cut: PriceCut | None  # latest decrease; null when last change was a raise
     repost_count: int        # total listings in this row's repost group (1 = ungrouped)
     group_first_seen: datetime  # earliest first_seen in the group = true time on market
+    amenities: Amenities
 
 
 class ListingsResponse(BaseModel):
@@ -184,3 +197,50 @@ class ConcessionStatsResponse(BaseModel):
 class Neighborhood(BaseModel):
     id: int
     name: str
+
+
+# --- market overview -------------------------------------------------------
+
+class MarketBedsBucket(BaseModel):
+    beds: int            # 3 = the "3+" bucket
+    label: str           # "0" | "1" | "2" | "3+"
+    count: int
+    p10: int
+    p25: int
+    median: int
+    p75: int
+    p90: int
+
+
+class MarketSupplyPoint(BaseModel):
+    day: date
+    new_count: int
+    delisted_count: int
+
+
+class MarketCuts(BaseModel):
+    share_with_cut: float          # active listings whose latest change was a cut
+    median_cut_pct: float | None   # signed fraction, e.g. -0.05
+
+
+class MarketAmenity(BaseModel):
+    key: str
+    share: float                       # active-listing share carrying the amenity
+    median_price: int | None           # beds-standardized, WITH the amenity
+    median_price_without: int | None   # beds-standardized, WITHOUT it
+
+
+class MarketCoverage(BaseModel):
+    active_total: int
+    laundry: float        # share of active listings disclosing each field
+    parking: float
+    housing_type: float
+
+
+class MarketResponse(BaseModel):
+    by_beds: list[MarketBedsBucket]
+    supply: list[MarketSupplyPoint]
+    cuts: MarketCuts
+    amenities: list[MarketAmenity]
+    reposted_share: float
+    coverage: MarketCoverage
