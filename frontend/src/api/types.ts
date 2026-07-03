@@ -290,7 +290,9 @@ export interface ListingsFilter {
   min_price?: number;
   max_price?: number;
   min_sqft?: number;
-  active?: boolean;
+  // Visibility knob, mirrors the backend default-deny contract: omitted/'active'
+  // → live rows only, 'delisted' → archive, 'all' → both.
+  status?: 'active' | 'delisted' | 'all';
   has_concession?: boolean;
   has_price_cut?: boolean; // only listings whose latest price change was a cut
   value?: 'good'; // vs_market <= -0.10

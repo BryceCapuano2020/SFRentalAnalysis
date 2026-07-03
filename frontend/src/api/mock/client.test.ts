@@ -154,9 +154,15 @@ describe('mockClient.listingDetail', () => {
   });
 });
 
-describe('mockClient.listings status=delisted (Gone feed)', () => {
-  it('serves a delisted subset, delisted_at desc, 25-row pages', async () => {
-    const res = await mockClient.listings({ status: 'delisted', page: 1 } as never);
+describe('mockClient.listings visibility (status)', () => {
+  it('default (no status) is default-deny: excludes delisted rows', async () => {
+    const res = await mockClient.listings({ page: 1 });
+    expect(res.data.length).toBeGreaterThan(0);
+    expect(res.data.every((l) => l.delisted_at === null)).toBe(true);
+  });
+
+  it('status=delisted serves the archive: delisted_at desc, 25-row pages', async () => {
+    const res = await mockClient.listings({ status: 'delisted', page: 1 });
     expect(res.data.length).toBe(25);
     expect(res.total).toBeGreaterThan(25);
     const rows = res.data as { delisted_at: string; final_price: number | null }[];
@@ -165,8 +171,13 @@ describe('mockClient.listings status=delisted (Gone feed)', () => {
       expect(rows[i - 1].delisted_at >= rows[i].delisted_at).toBe(true);
   });
 
+  it('status=all includes delisted rows (escape hatch)', async () => {
+    const res = await mockClient.listings({ status: 'all', page: 1 });
+    expect(res.data.some((l) => l.delisted_at !== null)).toBe(true);
+  });
+
   it('honors hood/beds filters within the archive', async () => {
-    const res = await mockClient.listings({ status: 'delisted', beds: 1 } as never);
+    const res = await mockClient.listings({ status: 'delisted', beds: 1 });
     expect(res.total).toBeGreaterThan(0);
     expect(res.data.every((l) => l.beds === 1)).toBe(true);
   });

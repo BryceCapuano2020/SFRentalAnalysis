@@ -211,10 +211,10 @@ def _ph(db, pid=1):
 
 def _listings(db, **kw):
     base = dict(hood=None, beds=None, min_price=None, max_price=None,
-                min_sqft=None, active=None, has_concession=None, has_price_cut=None,
+                min_sqft=None, has_concession=None, has_price_cut=None,
                 value=None, first_seen_hours=None, min_dom=None, reposted=None,
                 pets=None, laundry_in_unit=None, parking=None, housing_type=None,
-                sort=None, page=1)
+                status="all", sort=None, page=1)
     return queries.listings(db, **{**base, **kw})["data"]
 
 

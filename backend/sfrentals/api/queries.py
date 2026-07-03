@@ -52,6 +52,12 @@ _START = "COALESCE(g.group_start, LEAST(l.posted_at, l.first_seen))"
 # days-on-market in whole days from the market start to delisted (or now, if active).
 _DOM = f"extract(epoch from (coalesce(l.delisted_at, now()) - {_START})) / 86400.0"
 
+# Single source of truth for listing visibility. delisted_at is the liveness
+# column (NULL = on-market, non-NULL = archived); referenced by both listings()
+# and listings_geo() so "active" has exactly one definition.
+ACTIVE_SQL = "l.delisted_at IS NULL"
+DELISTED_SQL = "l.delisted_at IS NOT NULL"
+
 # Signed % of the latest decrease; NULL for non-cut rows so they sort NULLS LAST.
 _CUT_PCT = "CASE WHEN cu.price < cu.prev THEN (cu.price - cu.prev)::float / cu.prev END"
 
@@ -778,13 +784,13 @@ def _row(r: tuple) -> dict:
 
 def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
              min_price: int | None, max_price: int | None, min_sqft: int | None,
-             active: bool | None, has_concession: bool | None,
+             has_concession: bool | None,
              has_price_cut: bool | None, value: str | None,
              first_seen_hours: int | None, min_dom: int | None,
              reposted: bool | None, pets: str | None,
              laundry_in_unit: bool | None, parking: bool | None,
              housing_type: str | None, sort: str | None,
-             status: str | None = None, leverage_tier: str | None = None,
+             status: str = "active", leverage_tier: str | None = None,
              page: int, page_size: int = 25) -> dict:
     where = ["TRUE"]
     params = {"comp_min": COMP_MIN_SAMPLE, **_lev_params()}
@@ -798,13 +804,13 @@ def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
         where.append("l.price <= %(max_price)s"); params["max_price"] = max_price
     if min_sqft is not None:
         where.append("l.sqft >= %(min_sqft)s"); params["min_sqft"] = min_sqft
-    # status: 'delisted' browses the archive (delisted_at IS NOT NULL, default
-    # sort delisted_at desc); 'active' restricts to live rows. Omitted preserves
-    # legacy behavior (no status filter — honors the `active` bool below).
+    # Visibility: single default-deny knob. 'active' (default) restricts to live
+    # rows; 'delisted' browses the archive (default sort delisted_at desc); 'all'
+    # is the explicit escape hatch that applies no delisted_at predicate.
     if status == "active":
-        where.append("l.delisted_at IS NULL")
+        where.append(ACTIVE_SQL)
     elif status == "delisted":
-        where.append("l.delisted_at IS NOT NULL")
+        where.append(DELISTED_SQL)
     # Active-only leverage windows; meaningless on frozen delisted rows, so they
     # are IGNORED when status=delisted (documented contract).
     if status != "delisted":
@@ -815,12 +821,8 @@ def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
             # Stale-listing leverage: long-listed actives are negotiable. Restrict
             # to active (frozen DOM on delisted rows isn't leverage) and match the
             # displayed rounded days_on_market at the boundary.
-            where.append(f"l.delisted_at IS NULL AND round({_DOM}) >= %(min_dom)s")
+            where.append(f"{ACTIVE_SQL} AND round({_DOM}) >= %(min_dom)s")
             params["min_dom"] = min_dom
-    if active is True:
-        where.append("l.delisted_at IS NULL")
-    elif active is False:
-        where.append("l.delisted_at IS NOT NULL")
     if has_concession:
         where.append("cardinality(l.concessions) > 0")
     if has_price_cut:
@@ -1003,7 +1005,7 @@ def _repost_group(conn: psycopg.Connection, gid, self_id: int) -> dict | None:
 def listings_geo(conn: psycopg.Connection, *, beds: int | None,
                  min_price: int | None, max_price: int | None) -> list[dict]:
     """Compact active + geo-coded listings for the map. Null-geo rows skipped."""
-    where = ["l.delisted_at IS NULL", "l.geom IS NOT NULL"]
+    where = [ACTIVE_SQL, "l.geom IS NOT NULL"]
     params: dict = {}
     if beds is not None:
         where.append("l.beds = %(beds)s"); params["beds"] = beds

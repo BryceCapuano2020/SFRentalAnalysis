@@ -311,17 +311,22 @@ def test_listings_sort_and_filters(db):
     ins(db, 3, h[1], price=3000, beds=1, sqft=700, seen=5, delisted=1)
     db.commit()
 
-    desc = client.get("/api/listings", params={"sort": "-price"}).json()["data"]
+    # status=all sees every row (incl. the delisted one) in price order.
+    desc = client.get(
+        "/api/listings", params={"sort": "-price", "status": "all"}).json()["data"]
     assert [d["price"] for d in desc] == [5000, 3000, 2000]
 
-    active = client.get("/api/listings", params={"active": "true"}).json()
+    # Default (no status) is default-deny: only the two active rows.
+    active = client.get("/api/listings").json()
     assert active["total"] == 2
 
-    byhood = client.get("/api/listings", params={"hood": h[1]}).json()
+    byhood = client.get(
+        "/api/listings", params={"hood": h[1], "status": "all"}).json()
     assert byhood["total"] == 1 and byhood["data"][0]["cl_post_id"] == 3
 
     priced = client.get(
-        "/api/listings", params={"min_price": 2500, "max_price": 4000}).json()
+        "/api/listings",
+        params={"min_price": 2500, "max_price": 4000, "status": "all"}).json()
     assert priced["total"] == 1 and priced["data"][0]["cl_post_id"] == 3
 
 
@@ -504,7 +509,9 @@ def test_listings_repost_count_and_group_first_seen(db):
     ins(db, 6, a, seen=6, repost_group=g2)
     db.commit()
 
-    rows = {r["cl_post_id"]: r for r in client.get("/api/listings").json()["data"]}
+    # status=all so the delisted group member (id 5) is visible for the count check.
+    rows = {r["cl_post_id"]: r
+            for r in client.get("/api/listings", params={"status": "all"}).json()["data"]}
     assert rows[1]["repost_count"] == 3 and rows[3]["repost_count"] == 3
     assert rows[4]["repost_count"] == 1                   # ungrouped = 1
     assert rows[5]["repost_count"] == 2 and rows[6]["repost_count"] == 2
@@ -865,16 +872,23 @@ def test_listings_status_delisted_sort_and_extras(db):
     assert d2["total_cut_pct"] is None                       # no history
 
 
-def test_listings_status_active_and_default_unchanged(db):
+def test_listings_default_and_status_visibility(db):
     a = hoods(db)[0]
-    ins(db, 1, a, price=3000, beds=1, seen=2)
-    ins(db, 2, a, price=2500, beds=1, seen=20, delisted=1)
+    ins(db, 1, a, price=3000, beds=1, seen=2)               # active
+    ins(db, 2, a, price=2500, beds=1, seen=20, delisted=1)  # delisted
     db.commit()
-    # status=active restricts to live rows.
+    # Regression lock: default (no status) is default-deny — the delisted row
+    # MUST NOT leak into the main Listings view.
+    default = client.get("/api/listings").json()
+    assert {d["cl_post_id"] for d in default["data"]} == {1}
+    # status=active is the same explicit contract as the default.
     active = client.get("/api/listings", params={"status": "active"}).json()
     assert {d["cl_post_id"] for d in active["data"]} == {1}
-    # default (no status) preserves legacy behavior: returns both.
-    both = client.get("/api/listings").json()
+    # status=delisted → archive only.
+    delisted = client.get("/api/listings", params={"status": "delisted"}).json()
+    assert {d["cl_post_id"] for d in delisted["data"]} == {2}
+    # status=all → the escape hatch: both.
+    both = client.get("/api/listings", params={"status": "all"}).json()
     assert {d["cl_post_id"] for d in both["data"]} == {1, 2}
 
 

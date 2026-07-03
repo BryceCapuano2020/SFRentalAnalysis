@@ -40,7 +40,6 @@ def listings(
     min_price: int | None = None,
     max_price: int | None = None,
     min_sqft: int | None = None,
-    active: bool | None = None,
     has_concession: bool | None = None,
     has_price_cut: bool | None = None,
     value: Literal["good"] | None = None,
@@ -51,15 +50,18 @@ def listings(
     laundry_in_unit: bool | None = None,
     parking: bool | None = None,
     housing_type: HousingType | None = None,
-    status: Literal["active", "delisted"] | None = None,
+    status: Literal["active", "delisted", "all"] = "active",
     leverage: Literal["strong", "moderate"] | None = None,
     sort: Sort | None = None,
     page: int = Query(1, ge=1),
     conn: psycopg.Connection = Depends(get_conn),
 ):
+    """Paginated listing browser. `status` is the single visibility knob and
+    defaults to "active" (default-deny): only live rows unless the caller opts
+    into "delisted" (archive) or "all" (both)."""
     return q.listings(
         conn, hood=hood, beds=beds, min_price=min_price, max_price=max_price,
-        min_sqft=min_sqft, active=active, has_concession=has_concession,
+        min_sqft=min_sqft, has_concession=has_concession,
         has_price_cut=has_price_cut, value=value,
         first_seen_hours=first_seen_hours, min_dom=min_dom, reposted=reposted,
         pets=pets, laundry_in_unit=laundry_in_unit, parking=parking,

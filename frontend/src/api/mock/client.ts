@@ -283,8 +283,6 @@ export const mockClient: ApiClient = {
       if (f.min_price && (l.price ?? 0) < f.min_price) return false;
       if (f.max_price && (l.price ?? Infinity) > f.max_price) return false;
       if (f.min_sqft && (l.sqft ?? 0) < f.min_sqft) return false;
-      if (f.active && l.days_on_market !== null && l.days_on_market > 90)
-        return false;
       if (f.min_dom != null && (l.days_on_market ?? -1) < f.min_dom)
         return false;
       if (f.reposted && l.repost_count < 2) return false;
@@ -804,9 +802,10 @@ function mockLeverageTier(l: Listing): Listing['leverage_tier'] {
   return 'limited';
 }
 // --- Gone: recently-delisted archive feed ----------------------------------
-// Serve a delisted subset when status=delisted (parity with the live archive
-// mode). We override listings() by wrapping rather than editing the object
-// literal above so this stays a pure append.
+// Mirror the backend visibility contract: status defaults to 'active' (live
+// rows only, served by the inner handler above), 'delisted' browses the
+// archive, 'all' merges both. Wrapped rather than editing the object literal
+// above so this stays a pure append.
 
 let delistedCache: DelistedListing[] | null = null;
 function buildDelisted(): DelistedListing[] {
@@ -832,8 +831,12 @@ function buildDelisted(): DelistedListing[] {
 
 const activeListings = mockClient.listings;
 mockClient.listings = async (f) => {
-  if ((f as { status?: string }).status !== 'delisted') return activeListings(f);
-  const rows = buildDelisted().filter((l) => {
+  const status = f.status ?? 'active';
+  if (status === 'active') return activeListings(f);
+  // 'delisted' → archive only; 'all' → archive merged with the active universe.
+  const universe =
+    status === 'all' ? [...buildDelisted(), ...buildListings()] : buildDelisted();
+  const rows = universe.filter((l) => {
     if (f.hood && hoodId(l.neighborhood) !== f.hood) return false;
     if (f.beds !== undefined && l.beds !== f.beds) return false;
     if (f.min_price && (l.price ?? 0) < f.min_price) return false;
