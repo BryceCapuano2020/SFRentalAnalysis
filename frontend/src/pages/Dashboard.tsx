@@ -83,12 +83,12 @@ export function Dashboard() {
           sub="listings on market"
         />
         <Stat
-          label="Median days on market"
+          label="Days on market"
           value={medianDom == null ? '—' : `${medianDom}d`}
-          sub="time to delist"
+          sub="median time to delist"
         />
         <Stat
-          label="Scam rejection rate"
+          label="Scam rate"
           value={scamPct}
           sub={
             lastRun.data

@@ -102,6 +102,9 @@ function RentLadder({ buckets }: { buckets: MarketBedsBucket[] }) {
         const [l10, l25, l50, l75, l90] = [b.p10, b.p25, b.median, b.p75, b.p90].map(
           scale.pos,
         );
+        // Drop the p90 label when its band hugs the median (< ~8% of domain) —
+        // otherwise it overlaps the median value on the narrowest sizes.
+        const showHi = l90 - l50 >= 8;
         return (
           <div className="ladder-row" key={b.beds}>
             <div className="ladder-size">{sizeLabel(b)}</div>
@@ -115,9 +118,11 @@ function RentLadder({ buckets }: { buckets: MarketBedsBucket[] }) {
               <div className="lt-end lo mono" style={{ left: `${l10}%` }}>
                 {fmtUsdK(b.p10)}
               </div>
-              <div className="lt-end hi mono" style={{ right: `${100 - l90}%` }}>
-                {fmtUsdK(b.p90)}
-              </div>
+              {showHi && (
+                <div className="lt-end hi mono" style={{ right: `${100 - l90}%` }}>
+                  {fmtUsdK(b.p90)}
+                </div>
+              )}
             </div>
             <div className="ladder-count mono">{fmtInt(b.count)}</div>
           </div>

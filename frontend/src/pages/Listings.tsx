@@ -299,8 +299,9 @@ export function Listings() {
       >
         {data && (
           <>
-            <div className="table-wrap">
-              <table>
+            <div className="table-fade">
+              <div className="table-wrap">
+                <table>
                 <thead>
                   <tr>
                     {HEADERS.map((h) => (
@@ -326,6 +327,7 @@ export function Listings() {
                           href={l.url}
                           target="_blank"
                           rel="noreferrer"
+                          title={l.title}
                         >
                           {l.title}
                         </a>
@@ -377,7 +379,8 @@ export function Listings() {
                     </tr>
                   ))}
                 </tbody>
-              </table>
+                </table>
+              </div>
             </div>
             <div className="pagination">
               <button disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
