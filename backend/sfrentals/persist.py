@@ -11,7 +11,8 @@ import structlog
 
 from .config import settings
 from .models import ParsedListing, Verdict
-from .scam.rules import GATE_PRICE_MAX, GATE_PRICE_MIN
+from .scam.rules import (BELOW_MARKET_REJECT_FACTOR, COMP_MIN_SAMPLE,
+                         GATE_PRICE_MAX, GATE_PRICE_MIN)
 from .scraper import repost
 
 log = structlog.get_logger(__name__)
@@ -240,6 +241,50 @@ def neighborhood_comp_median(conn: psycopg.Connection, neighborhood_id: int | No
     if not row or row[0] is None or row[1] < min_sample:
         return None
     return round(row[0])
+
+
+def regate_below_market(conn: psycopg.Connection) -> list[int]:
+    """Sweep ACTIVE listings against current comps and delist any now provably
+    below-market (DESIGN §5 gap fix). The below-market rule runs once at
+    ingest against whatever comps existed then; a listing that lands while its
+    neighborhood x beds bucket is one comp short of COMP_MIN_SAMPLE slips
+    through, and its own arrival is what tips the bucket over — so it is never
+    re-judged once trustworthy comps exist. Run each cycle to catch those.
+
+    Median is computed per-bucket over all active priced comps, self included:
+    with >= COMP_MIN_SAMPLE comps a single scam-priced outlier barely moves the
+    median, so it is still caught by the reject factor (matches
+    ``neighborhood_comp_median`` / the ``comps`` CTE in api/queries.py)."""
+    rows = conn.execute(
+        """
+        WITH comps AS (
+          SELECT neighborhood_id, beds,
+                 percentile_cont(0.5) WITHIN GROUP (ORDER BY price) AS median,
+                 count(*) AS n
+          FROM listings
+          WHERE delisted_at IS NULL AND price IS NOT NULL
+            AND neighborhood_id IS NOT NULL AND beds IS NOT NULL
+          GROUP BY neighborhood_id, beds
+          HAVING count(*) >= %(comp_min)s
+        )
+        UPDATE listings l SET delisted_at = now()
+        FROM comps c
+        WHERE l.neighborhood_id = c.neighborhood_id AND l.beds = c.beds
+          AND l.delisted_at IS NULL AND l.price IS NOT NULL
+          AND l.price <= %(reject_factor)s * c.median
+        RETURNING l.cl_post_id
+        """,
+        {"comp_min": COMP_MIN_SAMPLE, "reject_factor": BELOW_MARKET_REJECT_FACTOR},
+    ).fetchall()
+    post_ids = [r[0] for r in rows]
+    if post_ids:
+        conn.execute(
+            "INSERT INTO rejected_listings (cl_post_id, stage, reason_code) "
+            "SELECT id, 'rule', 'below_market_scam' FROM unnest(%s::bigint[]) AS id "
+            "ON CONFLICT (cl_post_id) DO NOTHING",
+            (post_ids,),
+        )
+    return post_ids
 
 
 # --- LIFECYCLE (step 8) ----------------------------------------------------

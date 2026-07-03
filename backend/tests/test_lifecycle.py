@@ -245,3 +245,39 @@ def test_touch_seen_null_index_price_ignored(db):
     persist.touch_seen(db, [(1, None)])
     assert db.execute("SELECT price FROM listings WHERE cl_post_id=1").fetchone()[0] == 3000
     assert _ph(db) == [3000]
+
+
+# --- regate_below_market: re-judge listings once their comp bucket fills in ---
+
+def test_regate_delists_stale_below_market_listing(db):
+    # Bucket reaches COMP_MIN_SAMPLE normal-priced comps...
+    for i, price in enumerate([3000, 3200, 2900, 3100]):
+        _persist(db, mk(pid=i + 1, price=price, beds=1))
+    # ...plus a scam listing priced <= 25% of the median, ingested when the
+    # bucket was one comp short and never re-judged until now.
+    _persist(db, mk(pid=99, price=700, beds=1))
+    delisted = persist.regate_below_market(db)
+    assert delisted == [99]
+    row = db.execute(
+        "SELECT delisted_at IS NOT NULL FROM listings WHERE cl_post_id=99"
+    ).fetchone()
+    assert row[0] is True
+    reason = db.execute(
+        "SELECT stage, reason_code FROM rejected_listings WHERE cl_post_id=99"
+    ).fetchone()
+    assert reason == ("rule", "below_market_scam")
+    active = {r[0] for r in db.execute(
+        "SELECT cl_post_id FROM listings WHERE delisted_at IS NULL")}
+    assert active == {1, 2, 3, 4}
+
+
+def test_regate_inert_on_thin_bucket(db):
+    # Including the cheap candidate, the bucket is one short of COMP_MIN_SAMPLE:
+    # the gate must stay inert.
+    for i in range(rules.COMP_MIN_SAMPLE - 2):
+        _persist(db, mk(pid=i + 1, price=3000, beds=1))
+    _persist(db, mk(pid=99, price=700, beds=1))
+    assert persist.regate_below_market(db) == []
+    active = {r[0] for r in db.execute(
+        "SELECT cl_post_id FROM listings WHERE delisted_at IS NULL")}
+    assert active == {1, 2, 99}

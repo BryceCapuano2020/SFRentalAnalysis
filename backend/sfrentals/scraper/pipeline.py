@@ -27,6 +27,7 @@ class CycleResult:
     delisted: int = 0
     rejected_rule: int = 0
     rejected_llm: int = 0
+    rejected_regate: int = 0
     parse_errors: int = 0
 
 
@@ -115,10 +116,17 @@ def _run(client: PoliteClient, backend, dsn: str | None) -> CycleResult:
             present_for_lifecycle = present_known + persisted_ids
             res.delisted += persist.sweep_absent(conn, present_for_lifecycle)
 
+            # Re-gate: a comp bucket that was one short of COMP_MIN_SAMPLE at
+            # ingest may now be trustworthy (often because this very cycle's
+            # new listings filled it in) — catch below-market scams that slid
+            # through while the gate was still inert (DESIGN §5 gap fix).
+            res.rejected_regate = len(persist.regate_below_market(conn))
+
             persist.refresh_matviews(conn)
             persist.finish_run(
                 conn, run_id, "ok", pages=res.pages, new=res.new,
-                delisted=res.delisted, rejected_rule=res.rejected_rule,
+                delisted=res.delisted,
+                rejected_rule=res.rejected_rule + res.rejected_regate,
                 rejected_llm=res.rejected_llm, parse_errors=res.parse_errors,
             )
         log.info("cycle_ok", **res.__dict__)
@@ -140,7 +148,8 @@ def _fail(dsn, run_id, res: CycleResult, error: str) -> None:
     with connect(dsn) as conn:
         persist.finish_run(
             conn, run_id, res.status, pages=res.pages, new=res.new,
-            delisted=res.delisted, rejected_rule=res.rejected_rule,
+            delisted=res.delisted,
+            rejected_rule=res.rejected_rule + res.rejected_regate,
             rejected_llm=res.rejected_llm, parse_errors=res.parse_errors,
             error=error[:2000],
         )
