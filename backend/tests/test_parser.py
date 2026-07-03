@@ -91,6 +91,12 @@ def test_parse_scam_fixture_fields():
     assert "western union" in (p.body or "").lower()
 
 
+def test_parse_strips_bold_markup_from_title():
+    # Craigslist **bold** must not render literal asterisks in our UI.
+    html = '<html><body><h1 id="titletextonly">**VIEWS**..VIEWS**</h1></body></html>'
+    assert detail.parse(html, _item()).title == "VIEWS..VIEWS"
+
+
 def test_missing_title_raises():
     with pytest.raises(ValueError):
         detail.parse("<html><body>nope</body></html>", _item())

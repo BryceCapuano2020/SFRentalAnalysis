@@ -117,6 +117,8 @@ def parse(html: str, item: IndexItem) -> ParsedListing:
     title = _text(tree, "#titletextonly")
     if not title:
         raise ValueError(f"no title in detail for {item.cl_post_id}")
+    # Strip Craigslist markdown emphasis; the ** renders literally in our UI.
+    title = title.replace("**", "")
 
     beds, baths, sqft = _parse_beds_baths_sqft(tree)
 

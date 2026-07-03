@@ -25,7 +25,7 @@ def listings_geo(
 Sort = Literal[
     "price", "-price", "beds", "-beds", "sqft", "-sqft",
     "posted", "-posted", "dom", "-dom", "vs_market", "-vs_market",
-    "price_cut", "-price_cut",
+    "price_cut", "-price_cut", "lev",
 ]
 
 HousingType = Literal[

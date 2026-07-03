@@ -635,15 +635,22 @@ _CTES = """
       FROM price_history GROUP BY cl_post_id
     ),
     pos AS (
-      -- Each ACTIVE listing's price rank in its hood x beds bucket (cume_dist =
-      -- share priced at/below it, matching _listing_comps.percentile). Feeds
-      -- leverage.price_position. Null-hood/beds/price rows are excluded.
-      SELECT cl_post_id,
-             cume_dist() OVER (PARTITION BY neighborhood_id, beds
-                               ORDER BY price) AS pctile
-      FROM listings
-      WHERE delisted_at IS NULL AND price IS NOT NULL
-        AND neighborhood_id IS NOT NULL AND beds IS NOT NULL
+      -- Each listing's (active OR delisted) price rank in the ACTIVE hood x beds
+      -- bucket: share of active comps priced at/below it — the SAME formula as
+      -- _listing_comps.percentile, so leverage.price_position is one source of
+      -- truth with the comps block. Convention: an active subject is in its own
+      -- bucket (counts itself, == cume_dist); a delisted subject naturally isn't.
+      -- Null-hood/beds/price rows are excluded.
+      SELECT l.cl_post_id,
+             count(*) FILTER (WHERE a.price <= l.price)::float
+               / NULLIF(count(*), 0) AS pctile
+      FROM listings l
+      JOIN listings a
+        ON a.neighborhood_id = l.neighborhood_id AND a.beds = l.beds
+       AND a.delisted_at IS NULL AND a.price IS NOT NULL
+      WHERE l.price IS NOT NULL
+        AND l.neighborhood_id IS NOT NULL AND l.beds IS NOT NULL
+      GROUP BY l.cl_post_id
     ),
     cutcnt AS (
       -- Count of downward price changes over each listing's history (leverage.cuts).
@@ -729,6 +736,13 @@ _LEV_TIER_SQL = f"""
          WHEN {_LEV_POINTS} >= %(lev_strong_min)s THEN 'strong'
          WHEN {_LEV_POINTS} >= %(lev_moderate_min)s THEN 'moderate'
          ELSE 'limited' END
+"""
+
+# Tier → sortable rank for sort=lev (strong first; NULL/insufficient last). Wraps
+# _LEV_TIER_SQL so the ordering can never drift from the tier definition.
+_LEV_RANK_SQL = f"""
+    CASE ({_LEV_TIER_SQL})
+      WHEN 'strong' THEN 0 WHEN 'moderate' THEN 1 WHEN 'limited' THEN 2 ELSE 3 END
 """
 
 
@@ -864,14 +878,19 @@ def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
         params,
     ).fetchone()[0]
 
-    if sort:
+    # Existing default sort, reused as the secondary key for sort=lev.
+    default_order = ("l.delisted_at DESC" if status == "delisted"
+                     else "l.first_seen DESC")
+    if sort == "lev":
+        # strong > moderate > limited > NULL (rank pins NULL last). Secondary =
+        # the default sort so ties within a tier stay deterministic.
+        order = f"({_LEV_RANK_SQL}) ASC, {default_order}"
+    elif sort:
         desc = sort.startswith("-")
         col = _SORT_COLS[sort[1:] if desc else sort]
         order = f"{col} {'DESC' if desc else 'ASC'} NULLS LAST"
-    elif status == "delisted":
-        order = "l.delisted_at DESC"   # archive: most-recently-gone first
     else:
-        order = "l.first_seen DESC"
+        order = default_order
 
     params |= {"limit": page_size, "offset": (page - 1) * page_size}
     rows = conn.execute(
@@ -985,7 +1004,9 @@ def _repost_group(conn: psycopg.Connection, gid, self_id: int) -> dict | None:
                min(LEAST(posted_at, first_seen)) OVER () AS group_start,
                count(*) OVER () AS total
         FROM listings WHERE repost_group_id = %s
-        ORDER BY first_seen, cl_post_id
+        -- Deterministic across reloads: a bulk scrape can stamp many members the
+        -- same first_seen, so cl_post_id is the required tiebreaker.
+        ORDER BY first_seen ASC, cl_post_id ASC
         """,
         (gid,),
     ).fetchall()

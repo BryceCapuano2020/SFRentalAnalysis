@@ -39,6 +39,44 @@ def test_detail_leverage_block_strong(db):
     assert lev["components"]["price_position"]["percentile"] is None
 
 
+def test_detail_delisted_price_position_matches_comps(db):
+    """A delisted listing's leverage price_position uses the SAME active-bucket
+    percentile the comps block computes — one source of truth, not null."""
+    a = hoods(db)[0]
+    # 10 active comps in a x 1BR: two priced <= 2000, eight above.
+    ins(db, 10, a, beds=1, price=1900, seen=2)
+    ins(db, 11, a, beds=1, price=2000, seen=2)
+    for i in range(8):
+        ins(db, 12 + i, a, beds=1, price=3000, seen=2)
+    # Subject delisted at 2000 → 2 of 10 actives at/below → percentile 0.2, n=10.
+    ins(db, 1, a, beds=1, price=2000, seen=20, delisted=2)
+    db.commit()
+    refresh_matviews()
+
+    r = client.get("/api/listings/1").json()
+    pp = r["leverage"]["components"]["price_position"]
+    assert pp == {"percentile": 0.2, "n": 10}
+    assert r["comps"]["percentile"] == 0.2       # same value, one source of truth
+
+
+def test_list_sort_lev_orders_by_tier(db):
+    """sort=lev ranks strong > moderate > limited > NULL (insufficient last)."""
+    a = hoods(db)[0]
+    seed_delist_norm(db, a, beds=1, n=5)
+    ins(db, 1, a, beds=1, price=3000, seen=30)       # strong
+    ph(db, 1, (3200, 30), (3000, 10), (2900, 2))
+    ins(db, 2, a, beds=1, price=3000, seen=8)        # moderate (single cut)
+    ph(db, 2, (3000, 8), (2950, 2))
+    ins(db, 3, a, beds=1, price=3000, seen=8)        # limited
+    ins(db, 4, a, beds=2, price=3000, seen=8)        # no anchors → tier NULL
+    db.commit()
+    refresh_matviews()
+
+    order = [r["cl_post_id"] for r in client.get(
+        "/api/listings", params={"sort": "lev", "status": "active"}).json()["data"]]
+    assert order == [1, 2, 3, 4]
+
+
 def test_detail_leverage_insufficient_data(db):
     a = hoods(db)[0]
     ins(db, 1, a, beds=1, price=3000, seen=5)     # no comps, no norms

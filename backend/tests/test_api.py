@@ -800,6 +800,21 @@ def test_detail_active_full_blocks(db):
     assert r["post_mortem"] is None
 
 
+def test_detail_repost_members_deterministic_order(db):
+    # Members sharing first_seen (a bulk scrape) must order by cl_post_id so the
+    # list is stable across reloads.
+    import uuid
+    a = hoods(db)[0]
+    g = uuid.uuid4()
+    for pid in (3, 1, 4, 2):
+        ins(db, pid, a, beds=1, seen=5, repost_group=g)
+    db.execute("UPDATE listings SET first_seen = now() - interval '5 days' "
+               "WHERE repost_group_id = %s", (g,))
+    db.commit()
+    members = client.get("/api/listings/1").json()["repost_group"]["members"]
+    assert [m["cl_post_id"] for m in members] == [1, 2, 3, 4]
+
+
 def test_detail_minimal_active_no_comps_no_history(db):
     # Lone listing: thin bucket → comps stats null but n present; no history/group.
     a = hoods(db)[0]
