@@ -1165,7 +1165,7 @@ select:focus-visible {
   font-size: 13px;
 }
 
-/* =====================================================================
+/* ==============================================================
    Listing detail — per-listing negotiation intelligence (/listing/:id).
    Report-table aesthetic: hairlines, mono numerals, tier-coded leverage chip.
    ========================================================================= */
@@ -1533,4 +1533,8 @@ select:focus-visible {
 .cl-out:hover {
   color: var(--pine);
   text-decoration: none;
+}
+/* Gone (recently-delisted feed): negative lifetime cut in the report red. */
+.delta-cut {
+  color: var(--neg);
 }

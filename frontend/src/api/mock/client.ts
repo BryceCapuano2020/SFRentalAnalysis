@@ -6,6 +6,7 @@ import type {
   BudgetFilter,
   BudgetNeighborhood,
   BudgetResponse,
+  DelistedListing,
   DistributionResponse,
   GeoFilter,
   GeoListing,
@@ -800,3 +801,44 @@ function mockLeverageTier(l: Listing): Listing['leverage_tier'] {
   if (signals === 2) return 'moderate';
   return 'limited';
 }
+// --- Gone: recently-delisted archive feed ----------------------------------
+// Serve a delisted subset when status=delisted (parity with the live archive
+// mode). We override listings() by wrapping rather than editing the object
+// literal above so this stays a pure append.
+
+let delistedCache: DelistedListing[] | null = null;
+function buildDelisted(): DelistedListing[] {
+  if (delistedCache) return delistedCache;
+  const rand = rng(5150);
+  delistedCache = buildListings()
+    .filter(() => rand() < 0.45) // ~170 of 380 rows disappear
+    .map((l) => {
+      const daysAgo = Math.floor(rand() * 30); // delisted within the last 30d
+      // ~half carry a lifetime cut (>=2 price obs); rest null (single obs).
+      const cut = rand() < 0.5 ? +-(0.02 + rand() * 0.1).toFixed(4) : null;
+      return {
+        ...l,
+        delisted_at: isoDay(daysAgo) + 'T09:00:00Z',
+        final_price: l.price,
+        total_cut_pct: cut,
+        leverage_tier: 'moderate',
+      };
+    })
+    .sort((a, b) => b.delisted_at.localeCompare(a.delisted_at));
+  return delistedCache;
+}
+
+const activeListings = mockClient.listings;
+mockClient.listings = async (f) => {
+  if ((f as { status?: string }).status !== 'delisted') return activeListings(f);
+  const rows = buildDelisted().filter((l) => {
+    if (f.hood && hoodId(l.neighborhood) !== f.hood) return false;
+    if (f.beds !== undefined && l.beds !== f.beds) return false;
+    if (f.min_price && (l.price ?? 0) < f.min_price) return false;
+    if (f.max_price && (l.price ?? Infinity) > f.max_price) return false;
+    return true;
+  });
+  const page = f.page ?? 1;
+  const start = (page - 1) * 25;
+  return delay({ data: rows.slice(start, start + 25), page, total: rows.length });
+};

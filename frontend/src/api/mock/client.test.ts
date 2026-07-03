@@ -151,5 +151,20 @@ describe('mockClient.listingDetail', () => {
     const d = await mockClient.listingDetail(data[0].cl_post_id);
     expect(d.repost_group).not.toBeNull();
     expect(d.repost_group!.members.some((m) => m.is_self)).toBe(true);
+describe('mockClient.listings status=delisted (Gone feed)', () => {
+  it('serves a delisted subset, delisted_at desc, 25-row pages', async () => {
+    const res = await mockClient.listings({ status: 'delisted', page: 1 } as never);
+    expect(res.data.length).toBe(25);
+    expect(res.total).toBeGreaterThan(25);
+    const rows = res.data as { delisted_at: string; final_price: number | null }[];
+    expect(rows.every((r) => typeof r.delisted_at === 'string')).toBe(true);
+    for (let i = 1; i < rows.length; i++)
+      expect(rows[i - 1].delisted_at >= rows[i].delisted_at).toBe(true);
+  });
+
+  it('honors hood/beds filters within the archive', async () => {
+    const res = await mockClient.listings({ status: 'delisted', beds: 1 } as never);
+    expect(res.total).toBeGreaterThan(0);
+    expect(res.data.every((l) => l.beds === 1)).toBe(true);
   });
 });

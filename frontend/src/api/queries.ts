@@ -11,9 +11,11 @@ import { api } from './index';
 import type {
   BudgetFilter,
   BudgetResponse,
+  DelistedListing,
   DistributionResponse,
   GeoFilter,
   GeoListing,
+  GoneFilter,
   HoodCollection,
   InventoryResponse,
   LastRun,
@@ -199,5 +201,19 @@ export function useListingDetail(
     enabled: id != null && Number.isFinite(id),
     staleTime: STALE,
     retry: false, // a 404 is a definitive answer, not a transient failure
+// --- Gone: recently-delisted archive feed ----------------------------------
+// Reuses the /listings surface in archive mode (status=delisted). Rows carry
+// delisted_at/final_price/total_cut_pct on top of the normal list shape; the
+// status flag keeps its query key distinct from the active Listings page.
+export function useDelistedListings(
+  f: GoneFilter,
+): UseQueryResult<Paginated<DelistedListing>> {
+  return useQuery({
+    queryKey: ['listings', f],
+    queryFn: () =>
+      api.listings(f as unknown as ListingsFilter) as Promise<
+        Paginated<DelistedListing>
+      >,
+    staleTime: STALE,
   });
 }

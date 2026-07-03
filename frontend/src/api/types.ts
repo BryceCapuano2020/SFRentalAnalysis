@@ -434,4 +434,24 @@ export interface ListingDetail {
   lifecycle: Lifecycle;
   post_mortem: PostMortem | null;
   leverage: Leverage;
+// --- Gone: recently-delisted archive feed ---------------------------------
+// Delisted rows are the closest public signal to "what actually rents" — the
+// asking price at the moment a unit disappeared. Archive mode (status=delisted)
+// carries these extra fields on top of a normal list row.
+
+export interface DelistedListing extends Listing {
+  delisted_at: string; // ISO datetime the listing dropped off
+  final_price: number | null; // == price at delist
+  total_cut_pct: number | null; // signed fraction over its life; null if <2 obs
+  leverage_tier?: string; // renter-leverage bucket (unused here)
+}
+
+// Gone-feed query: same core filters as Listings, pinned to archive mode.
+export interface GoneFilter {
+  hood?: number;
+  beds?: number;
+  min_price?: number;
+  max_price?: number;
+  status: 'delisted';
+  page?: number;
 }

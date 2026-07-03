@@ -10,6 +10,7 @@ const ROUTE_TITLES: Record<string, string> = {
   '/': 'Dashboard',
   '/budget': 'Budget',
   '/listings': 'Listings',
+  '/gone': 'Gone',
   '/map': 'Map',
 };
 
@@ -36,6 +37,7 @@ export function Layout() {
           </NavLink>
           <NavLink to="/budget">Budget</NavLink>
           <NavLink to="/listings">Listings</NavLink>
+          <NavLink to="/gone">Gone</NavLink>
           <NavLink to="/map">Map</NavLink>
         </nav>
         <div className="topbar-right">

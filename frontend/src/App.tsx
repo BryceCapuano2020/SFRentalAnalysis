@@ -3,6 +3,7 @@ import { Layout } from './components/Layout';
 import { Budget } from './pages/Budget';
 import { Dashboard } from './pages/Dashboard';
 import { ListingDetail } from './pages/ListingDetail';
+import { Gone } from './pages/Gone';
 import { Listings } from './pages/Listings';
 import { MapView } from './pages/MapView';
 
@@ -14,6 +15,7 @@ export function App() {
         <Route path="budget" element={<Budget />} />
         <Route path="listings" element={<Listings />} />
         <Route path="listing/:id" element={<ListingDetail />} />
+        <Route path="gone" element={<Gone />} />
         <Route path="map" element={<MapView />} />
       </Route>
     </Routes>
