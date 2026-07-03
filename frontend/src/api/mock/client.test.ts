@@ -146,6 +146,17 @@ describe('mockClient.listingDetail', () => {
     }
   });
 
+  it('synthesizes a multi-point timeline for a listing with a price cut', async () => {
+    const { data } = await mockClient.listings({ has_price_cut: true, page: 1 });
+    const row = data.find((r) => r.price_cut != null)!;
+    const d = await mockClient.listingDetail(row.cl_post_id);
+    expect(d.price_timeline.length).toBeGreaterThanOrEqual(2);
+    // Points are consistent with the cut: initial ask above the (lower) final ask.
+    const prices = d.price_timeline.map((p) => p.price);
+    expect(prices[0]).toBeGreaterThan(prices[prices.length - 1]);
+    expect(prices[prices.length - 1]).toBe(row.price);
+  });
+
   it('surfaces a repost group for a reposted listing', async () => {
     const { data } = await mockClient.listings({ reposted: true, page: 1 });
     const d = await mockClient.listingDetail(data[0].cl_post_id);

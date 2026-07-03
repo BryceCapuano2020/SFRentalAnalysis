@@ -1210,6 +1210,12 @@ select:focus-visible {
   font-weight: 700;
   color: var(--ink);
   line-height: 1.1;
+  /* Sans + tabular figures: mono comma glyph garbles at this display size. */
+  font-variant-numeric: tabular-nums;
+}
+/* Inline numerals in prose (post-mortem prices/days) — sans, digit-aligned. */
+.ld-num {
+  font-variant-numeric: tabular-nums;
 }
 .ld-specs {
   color: var(--dim);
@@ -1494,12 +1500,28 @@ select:focus-visible {
   .ld-comp-detail {
     font-size: 12px;
   }
-  /* The repost chain has mono date spans that would widen the whole page —
-     let it scroll within its panel instead (leverage table wraps naturally). */
-  .ld-chain {
-    display: block;
+  /* The repost chain has mono date spans that would widen the whole page — let
+     it scroll within its panel, with a right-edge fade cueing the hidden columns
+     (mirrors .table-fade). The fade sits on the non-scrolling outer wrapper so it
+     stays pinned as the inner container scrolls. */
+  .ld-chain-fade {
+    position: relative;
+  }
+  .ld-chain-scroll {
     overflow-x: auto;
+  }
+  .ld-chain {
     white-space: nowrap;
+  }
+  .ld-chain-fade::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 36px;
+    background: linear-gradient(90deg, rgba(255, 255, 255, 0), var(--surface));
+    pointer-events: none;
   }
 }
 

@@ -744,9 +744,19 @@ function buildDetail(id: number): ListingDetail | null {
       ? 'moderate'
       : 'limited';
 
+  // Timeline: a single flat point unless the row carries a cut, in which case
+  // synthesize initial→final so the multi-point chart branch is exercisable.
+  const price_timeline =
+    l.price_cut != null && l.price != null
+      ? [
+          { price: l.price - l.price_cut.amount, observed_at: l.first_seen }, // amount is negative
+          { price: l.price, observed_at: l.price_cut.since },
+        ]
+      : [{ price: l.price ?? 0, observed_at: l.first_seen }];
+
   return {
     listing: { ...l, leverage_tier: tier },
-    price_timeline: [{ price: l.price ?? 0, observed_at: l.first_seen }],
+    price_timeline,
     comps,
     repost_group,
     lifecycle,

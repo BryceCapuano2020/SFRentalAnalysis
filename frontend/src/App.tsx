@@ -1,4 +1,4 @@
-import { Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes } from 'react-router-dom';
 import { Layout } from './components/Layout';
 import { Budget } from './pages/Budget';
 import { Dashboard } from './pages/Dashboard';
@@ -16,6 +16,8 @@ export function App() {
         <Route path="budget" element={<Budget />} />
         <Route path="listings" element={<Listings />} />
         <Route path="listing/:id" element={<ListingDetail />} />
+        {/* No id → the listing index (bare /listing/ would otherwise render blank). */}
+        <Route path="listing" element={<Navigate to="/listings" replace />} />
         <Route path="gone" element={<Gone />} />
         <Route path="map" element={<MapView />} />
         <Route path="methodology" element={<Methodology />} />

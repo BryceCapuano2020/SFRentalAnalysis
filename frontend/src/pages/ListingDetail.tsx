@@ -32,6 +32,35 @@ const TIER_LABEL: Record<string, string> = {
   limited: 'Limited leverage',
 };
 
+// A repost group whose member prices spread > 15% is likely distinct units under
+// one poster (e.g. ADU-1 vs ADU-2), not the same unit relisted — so the "same
+// unit" framing would mislead. Needs 2+ priced members to judge.
+export function repostPriceVaries(prices: (number | null | undefined)[]): boolean {
+  const p = prices.filter((v): v is number => v != null && v > 0);
+  if (p.length < 2) return false;
+  return Math.max(...p) / Math.min(...p) - 1 > 0.15;
+}
+
+// Post-mortem tenure label. `||` (not `??`) so a 0-day lifecycle falls back to
+// days_tracked; a still-0 result reads "< 1 day" rather than a bogus "0d".
+export function postMortemDaysLabel(
+  lifecycleDays: number | null,
+  daysTracked: number,
+): string {
+  const days = lifecycleDays || daysTracked || 0;
+  return days > 0 ? `${days}d` : '< 1 day';
+}
+
+// Chain members in stable chronological order: earliest first_seen first,
+// cl_post_id breaks ties (deterministic regardless of server order).
+export function sortChainMembers<T extends { first_seen: string; cl_post_id: number }>(
+  members: T[],
+): T[] {
+  return [...members].sort(
+    (a, b) => a.first_seen.localeCompare(b.first_seen) || a.cl_post_id - b.cl_post_id,
+  );
+}
+
 export function ListingDetail() {
   const { id } = useParams<{ id: string }>();
   const numId = id ? Number(id) : undefined;
@@ -83,7 +112,9 @@ function Header({ d }: { d: Detail }) {
         <span className="mono">{l.cl_post_id}</span>
       </div>
       <h1 className="ld-title">{l.title}</h1>
-      <div className="ld-price mono">{fmtUsd(l.price)}</div>
+      {/* Sans (not mono): IBM Plex Mono's comma garbles at display size — align
+          digits with tabular-nums instead (see .ld-price). */}
+      <div className="ld-price">{fmtUsd(l.price)}</div>
       <div className="ld-specs">{specs.join(' · ')}</div>
       <a className="ld-cllink" href={l.url} target="_blank" rel="noreferrer">
         View original on Craigslist ↗
@@ -98,17 +129,23 @@ function Header({ d }: { d: Detail }) {
 }
 
 function PostMortemBanner({ pm, d }: { pm: PostMortem; d: Detail }) {
-  const days = d.lifecycle.days_on_market ?? pm.days_tracked;
+  const daysLabel = postMortemDaysLabel(d.lifecycle.days_on_market, pm.days_tracked);
   const cut =
-    pm.total_cut_pct != null && pm.total_cut_pct < 0
-      ? `cut ${fmtSignedPct(pm.total_cut_pct)} from initial ${fmtUsd(pm.initial_price)}`
-      : 'no recorded cuts';
+    pm.total_cut_pct != null && pm.total_cut_pct < 0 ? (
+      <>
+        cut {fmtSignedPct(pm.total_cut_pct)} from initial{' '}
+        <span className="ld-num">{fmtUsd(pm.initial_price)}</span>
+      </>
+    ) : (
+      'no recorded cuts'
+    );
+  // Prices use .ld-num (sans + tabular-nums), not mono — same comma fix as .ld-price.
   return (
     <div className="ld-postmortem">
       <span className="eyebrow">Post-mortem</span>
       <div className="ld-pm-line">
-        Delisted after <span className="mono">{days}d</span> — final ask{' '}
-        <span className="mono">{fmtUsd(pm.final_price)}</span>, {cut}.
+        Delisted after <span className="ld-num">{daysLabel}</span> — final ask{' '}
+        <span className="ld-num">{fmtUsd(pm.final_price)}</span>, {cut}.
       </div>
     </div>
   );
@@ -123,10 +160,18 @@ interface Row {
   muted?: boolean;
 }
 
-function leverageRows(c: LeverageComponents, hood: string | null, beds: number | null): Row[] {
+function leverageRows(
+  c: LeverageComponents,
+  hood: string | null,
+  beds: number | null,
+  repostVaries: boolean,
+): Row[] {
   const pp = c.price_position;
   const mt = c.market_time;
   const bucket = `${hood ?? 'citywide'} ${bedsLabel(beds)}`.trim();
+  // Day-0 listings have no elapsed time to compare — a bare "0×" reads as a
+  // (false) signal, so render the muted "too new" state instead.
+  const tooNew = mt.dom === 0 && (mt.ratio == null || mt.ratio === 0);
   return [
     pp.percentile != null
       ? {
@@ -137,21 +182,25 @@ function leverageRows(c: LeverageComponents, hood: string | null, beds: number |
       : {
           name: 'Price position',
           value: '—',
-          detail: `only ${pp.n} comps — accruing`,
+          // Distinguish the two null causes: thin bucket (still accruing) vs a
+          // full bucket the percentile just wasn't computed for.
+          detail: pp.n < 4 ? `only ${pp.n} comps — accruing` : 'not scored for this listing',
           muted: true,
         },
-    mt.ratio != null
+    mt.ratio != null && !tooNew
       ? {
           name: 'Time on market',
           value: `${mt.ratio}×`,
-          detail: `${mt.dom}d listed vs ${mt.norm_median}d bucket median, n=${mt.norm_n}${
+          // 2-decimal norm median so dom ÷ median reproduces the ratio (a sub-day
+          // norm rounded to "0d" made the arithmetic uncheckable).
+          detail: `${mt.dom}d listed vs ${mt.norm_median?.toFixed(2)}d bucket median, n=${mt.norm_n}${
             mt.scope === 'citywide' ? ' · citywide fallback' : ''
           }`,
         }
       : {
           name: 'Time on market',
           value: '—',
-          detail: `${mt.dom}d listed · no bucket norm yet`,
+          detail: tooNew ? '0d listed — too new to compare' : `${mt.dom}d listed · no bucket norm yet`,
           muted: true,
         },
     {
@@ -168,7 +217,9 @@ function leverageRows(c: LeverageComponents, hood: string | null, beds: number |
       value: String(c.repost_persistence.group_size),
       detail:
         c.repost_persistence.group_size > 1
-          ? `relisted · ${c.repost_persistence.group_days ?? '?'}d total group market time`
+          ? repostVaries
+            ? `relisted · price varies — may span multiple units`
+            : `relisted · ${c.repost_persistence.group_days ?? '?'}d total group market time`
           : 'single listing — no relist history',
       muted: c.repost_persistence.group_size <= 1,
     },
@@ -185,7 +236,13 @@ function leverageRows(c: LeverageComponents, hood: string | null, beds: number |
 }
 
 function LeveragePanel({ leverage, d }: { leverage: Leverage; d: Detail }) {
-  const rows = leverageRows(leverage.components, d.listing.neighborhood, d.listing.beds);
+  const repostVaries = repostPriceVaries(d.repost_group?.members.map((m) => m.price) ?? []);
+  const rows = leverageRows(
+    leverage.components,
+    d.listing.neighborhood,
+    d.listing.beds,
+    repostVaries,
+  );
   const tier = leverage.tier;
   const missing = rows.filter((r) => r.muted && r.name !== 'Price cuts').map((r) => r.name);
 
@@ -317,6 +374,10 @@ function MarketBand({
   const dom = [lo - pad, hi + pad];
   const pos = (v: number) => ((v - dom[0]) / (dom[1] - dom[0])) * 100;
   const pct = comps.percentile != null ? Math.round(comps.percentile * 100) : null;
+  // Suppress the p75 label when the IQR anchors sit within ~15% of the domain —
+  // otherwise "lo" and "hi" overlap into a garble (mirrors the MarketPulse guard).
+  const showHi = pos(p75) - pos(p25) >= 15;
+  const degenerate = p25 === p75;
 
   return (
     <div className="ld-band">
@@ -333,18 +394,30 @@ function MarketBand({
         <div className="lt-end lo mono" style={{ left: `${pos(p25)}%` }}>
           {fmtUsd(p25)}
         </div>
-        <div className="lt-end hi mono" style={{ right: `${100 - pos(p75)}%` }}>
-          {fmtUsd(p75)}
-        </div>
+        {showHi && (
+          <div className="lt-end hi mono" style={{ right: `${100 - pos(p75)}%` }}>
+            {fmtUsd(p75)}
+          </div>
+        )}
       </div>
       <div className="ld-band-caption">
         {pct != null ? (
           <>
             <span className="mono">p{pct}</span> of {comps.n} active {bedsLabel(beds)}{' '}
-            comps — median <span className="mono">{fmtUsd(median)}</span>, IQR{' '}
-            <span className="mono">
-              {fmtUsd(p25)}–{fmtUsd(p75)}
-            </span>
+            comps — median <span className="mono">{fmtUsd(median)}</span>
+            {degenerate ? (
+              <>
+                {' '}
+                · all {comps.n} at <span className="mono">{fmtUsd(p25)}</span>
+              </>
+            ) : (
+              <>
+                , IQR{' '}
+                <span className="mono">
+                  {fmtUsd(p25)}–{fmtUsd(p75)}
+                </span>
+              </>
+            )}
           </>
         ) : (
           <>
@@ -358,51 +431,67 @@ function MarketBand({
 
 // --- repost chain ----------------------------------------------------------
 
+// Span cell: "first → last", or "first (< 1 day)" when the two dates collapse to
+// the same day (a same-day repost), or "first → active" when still live.
+export function chainSpan(m: RepostGroup['members'][number]): string {
+  const start = fmtDate(m.first_seen);
+  if (!m.delisted_at) return `${start} → active`;
+  const end = fmtDate(m.delisted_at);
+  return end === start ? `${start} (< 1 day)` : `${start} → ${end}`;
+}
+
 function RepostChain({ group }: { group: RepostGroup }) {
   const total = daysSince(group.group_first_seen);
+  const members = sortChainMembers(group.members);
+  const varies = repostPriceVaries(members.map((m) => m.price));
   return (
     <section className="ld-panel">
       <div className="ld-panel-head">
         <div>
           <div className="eyebrow">Repost chain</div>
           <div className="ld-panel-sub">
-            Same unit relisted — a persistence signal, not fresh supply.
+            {varies
+              ? 'Related listings from one poster — price varies; may span multiple units.'
+              : 'Same unit relisted — a persistence signal, not fresh supply.'}
           </div>
         </div>
         <div className="ld-chain-total mono">
           {group.total_listings} listings · {total}d
         </div>
       </div>
-      <table className="ld-chain">
-        <thead>
-          <tr>
-            <th>Listing</th>
-            <th className="num">Ask</th>
-            <th>On market</th>
-          </tr>
-        </thead>
-        <tbody>
-          {group.members.map((m) => (
-            <tr key={m.cl_post_id} className={m.is_self ? 'self' : ''}>
-              <td>
-                {m.is_self ? (
-                  <span className="ld-chain-title">
-                    {m.title} <span className="ld-self-tag">this listing</span>
-                  </span>
-                ) : (
-                  <Link className="link-title" to={`/listing/${m.cl_post_id}`}>
-                    {m.title}
-                  </Link>
-                )}
-              </td>
-              <td className="num mono">{fmtUsd(m.price)}</td>
-              <td className="mono ld-chain-span">
-                {fmtDate(m.first_seen)} → {m.delisted_at ? fmtDate(m.delisted_at) : 'active'}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      {/* Fade wrapper surfaces horizontal scroll on narrow screens (see media query). */}
+      <div className="ld-chain-fade">
+        <div className="ld-chain-scroll">
+          <table className="ld-chain">
+            <thead>
+              <tr>
+                <th>Listing</th>
+                <th className="num">Ask</th>
+                <th>On market</th>
+              </tr>
+            </thead>
+            <tbody>
+              {members.map((m) => (
+                <tr key={m.cl_post_id} className={m.is_self ? 'self' : ''}>
+                  <td>
+                    {m.is_self ? (
+                      <span className="ld-chain-title">
+                        {m.title} <span className="ld-self-tag">this listing</span>
+                      </span>
+                    ) : (
+                      <Link className="link-title" to={`/listing/${m.cl_post_id}`}>
+                        {m.title}
+                      </Link>
+                    )}
+                  </td>
+                  <td className="num mono">{fmtUsd(m.price)}</td>
+                  <td className="mono ld-chain-span">{chainSpan(m)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
     </section>
   );
 }

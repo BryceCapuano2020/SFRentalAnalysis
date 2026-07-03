@@ -195,17 +195,26 @@ export function useNeighborhoodsGeo(): UseQueryResult<HoodCollection> {
 }
 
 // Per-listing negotiation-intelligence detail. `enabled` gates on a valid id so
-// a bad/missing route param doesn't fire a doomed request. 404s (unknown /
-// rejected listing) surface as isError → the page's graceful not-found state.
+// a bad/missing route param doesn't fire a doomed request. A 404 (unknown /
+// rejected listing) is a definitive answer, not an error — swallow it to `null`
+// so the page shows its not-found state without React Query logging the throw.
+// Non-404 failures still reject.
 export function useListingDetail(
   id: number | undefined,
-): UseQueryResult<ListingDetail> {
+): UseQueryResult<ListingDetail | null> {
   return useQuery({
     queryKey: ['listing-detail', id],
-    queryFn: () => api.listingDetail(id as number),
+    queryFn: async () => {
+      try {
+        return await api.listingDetail(id as number);
+      } catch (err) {
+        if (err instanceof Error && / 404\b/.test(err.message)) return null;
+        throw err;
+      }
+    },
     enabled: id != null && Number.isFinite(id),
     staleTime: STALE,
-    retry: false, // a 404 is a definitive answer, not a transient failure
+    retry: false,
   });
 }
 
