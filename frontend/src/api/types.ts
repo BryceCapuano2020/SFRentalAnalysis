@@ -79,6 +79,7 @@ export interface InventoryCount {
 
 export interface InventoryResponse {
   counts: InventoryCount[];
+  median_rent: number | null; // true median of active prices under hood/beds filter
 }
 
 export interface BudgetNeighborhood {
@@ -318,7 +319,7 @@ export interface ApiClient {
   neighborhoodStats(): Promise<NeighborhoodStatsResponse>;
   velocity(f: StatsFilter): Promise<VelocityResponse>;
   distribution(f: StatsFilter): Promise<DistributionResponse>;
-  inventory(f: Pick<StatsFilter, 'hood'>): Promise<InventoryResponse>;
+  inventory(f: Pick<StatsFilter, 'hood' | 'beds'>): Promise<InventoryResponse>;
   market(): Promise<MarketResponse>;
   budget(f: BudgetFilter): Promise<BudgetResponse>;
   priceCuts(f: Pick<StatsFilter, 'window'>): Promise<PriceCutsResponse>;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { sortStats } from './NeighborhoodTable';
+import { hasWow, sortStats } from './NeighborhoodTable';
 import type { NeighborhoodStat } from '../api/types';
 
 const rows: NeighborhoodStat[] = [
@@ -28,5 +28,16 @@ describe('sortStats', () => {
     const before = rows.map((r) => r.neighborhood_id);
     sortStats(rows, 'inventory', 'desc');
     expect(rows.map((r) => r.neighborhood_id)).toEqual(before);
+  });
+});
+
+describe('hasWow', () => {
+  it('is true when any row has a WoW value', () => {
+    expect(hasWow(rows)).toBe(true);
+  });
+
+  it('is false when every WoW is null (no prior week yet)', () => {
+    const noWow = rows.map((r) => ({ ...r, wow_change: null }));
+    expect(hasWow(noWow)).toBe(false);
   });
 });

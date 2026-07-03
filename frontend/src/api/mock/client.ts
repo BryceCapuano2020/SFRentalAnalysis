@@ -140,18 +140,30 @@ export const mockClient: ApiClient = {
     return delay({ buckets });
   },
 
-  async inventory(f: Pick<StatsFilter, 'hood'>): Promise<InventoryResponse> {
+  async inventory(
+    f: Pick<StatsFilter, 'hood' | 'beds'>,
+  ): Promise<InventoryResponse> {
     const rand = rng((f.hood ?? 0) * 19 + 2);
-    const counts = Object.keys(BED_MULT).map((b) => {
-      const beds = Number(b);
-      const scale = f.hood ? 1 : NEIGHBORHOODS.length;
-      const per = [40, 55, 45, 22, 8][beds] ?? 10;
-      return {
-        beds,
-        count: Math.round((per * scale * (0.7 + rand() * 0.6)) / 8),
-      };
-    });
-    return delay({ counts });
+    const counts = Object.keys(BED_MULT)
+      .map((b) => {
+        const beds = Number(b);
+        const scale = f.hood ? 1 : NEIGHBORHOODS.length;
+        const per = [40, 55, 45, 22, 8][beds] ?? 10;
+        return {
+          beds,
+          count: Math.round((per * scale * (0.7 + rand() * 0.6)) / 8),
+        };
+      })
+      .filter((c) => f.beds === undefined || c.beds === f.beds);
+    // true median of active listing prices under the hood/beds filter.
+    const active = buildListings().filter(
+      (l) =>
+        l.price != null &&
+        (l.days_on_market ?? 0) <= 90 &&
+        (f.hood === undefined || hoodId(l.neighborhood) === f.hood) &&
+        (f.beds === undefined || l.beds === f.beds),
+    );
+    return delay({ counts, median_rent: median(active.map((l) => l.price)) });
   },
 
   async market(): Promise<MarketResponse> {

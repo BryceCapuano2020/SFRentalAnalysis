@@ -1,7 +1,7 @@
 // TanStack Query hooks. last-run is polled; when its run id changes the other
 // views are invalidated → the fresh-on-scrape refetch UX (DESIGN.md §9).
 
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import {
   useQuery,
   useQueryClient,
@@ -33,6 +33,26 @@ import type {
 
 const STALE = 60_000;
 
+// Query keys exempt from run-invalidation: last-run itself + static reference
+// data (staleTime Infinity doesn't shield it from an explicit invalidate).
+const STATIC_KEYS = new Set(['last-run', 'neighborhoods', 'neighborhoods-geo']);
+
+// Ref-guarded run-id gate: invalidate only on a genuine advance. Adopts the
+// first observed id (hydration) and ignores unchanged ids (remounts) so
+// navigation returns don't restage a full refetch. Mutates `seen`.
+export function advancedRun(
+  seen: { current: number | undefined },
+  id: number | undefined,
+): boolean {
+  if (id === undefined) return false;
+  if (seen.current === undefined || id === seen.current) {
+    seen.current = id;
+    return false;
+  }
+  seen.current = id;
+  return true;
+}
+
 export function useLastRun(): UseQueryResult<LastRun | null> {
   const qc = useQueryClient();
   const q = useQuery({
@@ -42,11 +62,12 @@ export function useLastRun(): UseQueryResult<LastRun | null> {
     refetchInterval: 60_000,
     retry: false,
   });
-  // invalidate data views whenever a new scrape run lands.
+  // Invalidate data views only on a genuine run-id advance (see advancedRun).
+  const seenId = useRef<number | undefined>(undefined);
   useEffect(() => {
-    if (q.data?.id === undefined) return;
+    if (!advancedRun(seenId, q.data?.id)) return;
     qc.invalidateQueries({
-      predicate: (query) => query.queryKey[0] !== 'last-run',
+      predicate: (query) => !STATIC_KEYS.has(query.queryKey[0] as string),
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q.data?.id]);
@@ -95,10 +116,12 @@ export function useDistribution(
   });
 }
 
-export function useInventory(hood?: number): UseQueryResult<InventoryResponse> {
+export function useInventory(
+  f: Pick<StatsFilter, 'hood' | 'beds'>,
+): UseQueryResult<InventoryResponse> {
   return useQuery({
-    queryKey: ['inventory', hood],
-    queryFn: () => api.inventory({ hood }),
+    queryKey: ['inventory', f],
+    queryFn: () => api.inventory(f),
     staleTime: STALE,
   });
 }

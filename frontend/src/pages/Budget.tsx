@@ -4,6 +4,7 @@
 // State is URL-serialized like the dashboard filters (DESIGN.md §9).
 
 import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Chart } from '../components/Chart';
 import { AsyncState, Card } from '../components/ui';
 import {
@@ -18,10 +19,20 @@ import { bedsLabel, fmtInt, fmtPct, fmtUsd } from '../utils/format';
 
 export function Budget() {
   const { state, update } = useBudgetState();
+  const [params] = useSearchParams();
   const [draft, setDraft] = useState(String(state.maxPrice));
 
   // reflect URL-driven changes (presets, deep links) back into the input.
   useEffect(() => setDraft(String(state.maxPrice)), [state.maxPrice]);
+
+  // Invalid max_price (?max_price=-100 / abc) silently falls back to the default
+  // but leaves the dirty param in the URL — rewrite it to the sanitized value.
+  useEffect(() => {
+    const raw = params.get('max_price');
+    if (raw != null && !(/^\d+$/.test(raw) && Number(raw) > 0)) {
+      update({ maxPrice: state.maxPrice });
+    }
+  }, [params, state.maxPrice, update]);
 
   // debounce free typing into the URL/query so we don't refetch per keystroke.
   useEffect(() => {
@@ -121,7 +132,7 @@ export function Budget() {
                 <AsyncState
                   isLoading={false}
                   isError={false}
-                  isEmpty={!data.neighborhoods.length}
+                  isEmpty={!data.neighborhoods.length || data.affordable === 0}
                 >
                   <Chart option={budgetHoodOption(data)} height={460} />
                 </AsyncState>
@@ -152,7 +163,13 @@ export function Budget() {
                   }
                   span={12}
                 >
-                  <Chart option={budgetSqftOption(data)} height={210} />
+                  <AsyncState
+                    isLoading={false}
+                    isError={false}
+                    isEmpty={data.median_sqft_affordable == null}
+                  >
+                    <Chart option={budgetSqftOption(data)} height={210} />
+                  </AsyncState>
                 </Card>
               </div>
             </div>

@@ -38,26 +38,28 @@ export function Dashboard() {
 
   const trends = useTrends(statFilter);
   const stats = useNeighborhoodStats();
-  const velocity = useVelocity({ hood: filters.hood, beds: filters.beds });
+  const velocity = useVelocity(statFilter);
   const distribution = useDistribution(statFilter);
-  const inventory = useInventory(filters.hood);
+  // Chart = all-beds distribution (hood only); KPIs = hood + beds scope.
+  const inventoryChart = useInventory({ hood: filters.hood });
+  const inventoryKpi = useInventory({ hood: filters.hood, beds: filters.beds });
   const scam = useScamRate(filters.window);
   const priceCuts = usePriceCuts(filters.window);
   const lastRun = useLastRun();
 
+  const bedsFiltered = filters.beds !== undefined;
   const scamPct = scam.data ? fmtPct(scam.data.overall_rate) : '—';
   const totalInventory =
-    inventory.data?.counts.reduce((s, c) => s + c.count, 0) ?? null;
+    inventoryKpi.data?.counts.reduce((s, c) => s + c.count, 0) ?? null;
+  // True median of active prices under the current hood/beds filter.
+  const medianRent = inventoryKpi.data?.median_rent ?? null;
   const medianDom = velocity.data?.median_dom ?? null;
-  // headline median for current filter = latest median across series.
-  const latestMedian = trends.data?.series.length
-    ? Math.round(
-        trends.data.series.reduce((s, ser) => {
-          const pts = ser.points;
-          return s + (pts.length ? pts[pts.length - 1].median : 0);
-        }, 0) / trends.data.series.length,
-      )
-    : null;
+  // Data is a couple days old, so 0d reads as broken; show the first bucket.
+  const domLabel =
+    medianDom == null ? '—' : medianDom === 0 ? '< 7d' : `${medianDom}d`;
+  const domSub =
+    medianDom === 0 ? 'newest bucket (< 7d)' : 'median time to delist';
+  const avgCut = priceCuts.data?.avg_cut_pct ?? null;
 
   return (
     <div>
@@ -74,26 +76,22 @@ export function Dashboard() {
       <div className="metrics-strip">
         <Stat
           label="Median rent"
-          value={fmtUsd(latestMedian)}
-          sub="latest, current filter"
+          value={fmtUsd(medianRent)}
+          sub="active median, current filter"
         />
         <Stat
           label="Active inventory"
           value={fmtInt(totalInventory)}
           sub="listings on market"
         />
-        <Stat
-          label="Days on market"
-          value={medianDom == null ? '—' : `${medianDom}d`}
-          sub="median time to delist"
-        />
+        <Stat label="Days on market" value={domLabel} sub={domSub} />
         <Stat
           label="Scam rate"
           value={scamPct}
           sub={
             lastRun.data
-              ? `${lastRun.data.rejected_rule + lastRun.data.rejected_llm} rejected last run`
-              : 'gated at ingest'
+              ? `${lastRun.data.rejected_rule + lastRun.data.rejected_llm} rejected last run · SF-wide`
+              : 'gated at ingest · SF-wide'
           }
         />
       </div>
@@ -115,26 +113,36 @@ export function Dashboard() {
           </AsyncState>
         </Card>
 
-        <Card title="Inventory by beds" sub="active listings" span={4}>
+        <Card
+          title="Inventory by beds"
+          sub={bedsFiltered ? 'active listings · all beds' : 'active listings'}
+          span={4}
+        >
           <AsyncState
-            isLoading={inventory.isLoading}
-            isError={inventory.isError}
-            isEmpty={!inventory.data?.counts.length}
+            isLoading={inventoryChart.isLoading}
+            isError={inventoryChart.isError}
+            isEmpty={!inventoryChart.data?.counts.length}
           >
-            {inventory.data && (
-              <Chart option={inventoryOption(inventory.data)} height={300} />
+            {inventoryChart.data && (
+              <Chart option={inventoryOption(inventoryChart.data)} height={300} />
             )}
           </AsyncState>
         </Card>
 
         <Card
           title="Neighborhood comparison"
-          sub="click a column to sort"
+          sub={
+            filters.hood
+              ? 'all neighborhoods · selection highlighted'
+              : 'click a column to sort'
+          }
           span={8}
           flush
         >
           <AsyncState isLoading={stats.isLoading} isError={stats.isError}>
-            {stats.data && <NeighborhoodTable rows={stats.data} />}
+            {stats.data && (
+              <NeighborhoodTable rows={stats.data} selectedHood={filters.hood} />
+            )}
           </AsyncState>
         </Card>
 
@@ -163,7 +171,13 @@ export function Dashboard() {
       <div className="grid">
         <Card
           title="Market velocity"
-          sub={medianDom == null ? '' : `median ${medianDom}d on market`}
+          sub={
+            medianDom == null
+              ? ''
+              : medianDom === 0
+                ? 'median < 7d on market'
+                : `median ${medianDom}d on market`
+          }
           span={6}
         >
           <AsyncState
@@ -179,7 +193,7 @@ export function Dashboard() {
 
         <Card
           title="Scam-rate trend"
-          sub={scam.data ? `avg ${scamPct}` : ''}
+          sub={scam.data ? `avg ${scamPct} · SF-wide` : 'SF-wide'}
           span={6}
         >
           <AsyncState isLoading={scam.isLoading} isError={scam.isError}>
@@ -192,9 +206,9 @@ export function Dashboard() {
         <Card
           title="Price cuts & reposts"
           sub={
-            priceCuts.data?.avg_cut_pct != null
-              ? `avg cut ${priceCuts.data.avg_cut_pct}%`
-              : 'motivated landlords'
+            avgCut != null
+              ? `avg cut ${avgCut.toFixed(1)}% · SF-wide`
+              : 'no cuts yet · SF-wide'
           }
           span={12}
         >

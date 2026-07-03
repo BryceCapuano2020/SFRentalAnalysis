@@ -97,6 +97,20 @@ describe('mockClient.market', () => {
   });
 });
 
+describe('mockClient.inventory', () => {
+  it('returns all bed counts and a median rent when beds unfiltered', async () => {
+    const res = await mockClient.inventory({ hood: 1 });
+    expect(res.counts.length).toBeGreaterThan(1);
+    expect(res.median_rent).toBeGreaterThan(0);
+  });
+
+  it('narrows counts to the selected bed and keeps a scoped median', async () => {
+    const res = await mockClient.inventory({ hood: 1, beds: 1 });
+    expect(res.counts.every((c) => c.beds === 1)).toBe(true);
+    expect(res.median_rent == null || res.median_rent > 0).toBe(true);
+  });
+});
+
 describe('mockClient.scamRate', () => {
   it('computes a plausible overall rate', async () => {
     const res = await mockClient.scamRate({ window: '90d' });

@@ -13,11 +13,28 @@ const LABEL: Record<RunStatus, string> = {
 };
 
 export function LastUpdated() {
-  const { data, isLoading } = useLastRun();
+  const { data, isLoading, isError } = useLastRun();
   if (isLoading) {
     return <div className="updated">Checking freshness…</div>;
   }
-  // 200 null (or a failed poll) before the first scrape — show, don't error.
+  // API unreachable — distinct from "no runs yet". Keep the last stamp if we
+  // have one so stale data still reads as stale, not falsely healthy.
+  if (isError) {
+    return (
+      <div className="updated">
+        {data && (
+          <span>
+            Updated <strong>{relativeTime(data.finished_at ?? data.started_at)}</strong>
+          </span>
+        )}
+        <span className="chip error">
+          <span className="dot" />
+          Unreachable
+        </span>
+      </div>
+    );
+  }
+  // 200 null before the first scrape — show, don't error.
   if (!data) {
     return <div className="updated">No scrape runs yet</div>;
   }

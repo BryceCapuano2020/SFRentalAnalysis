@@ -18,6 +18,11 @@ const COLS: { key: Key; label: string; num: boolean }[] = [
   { key: 'wow_change', label: 'WoW', num: true },
 ];
 
+// WoW has data only once a prior week exists; until then every value is null
+// and the column is dead weight — drop it.
+export const hasWow = (rows: NeighborhoodStat[]): boolean =>
+  rows.some((r) => r.wow_change != null);
+
 export function sortStats(
   rows: NeighborhoodStat[],
   key: Key,
@@ -37,11 +42,27 @@ export function sortStats(
   });
 }
 
-export function NeighborhoodTable({ rows }: { rows: NeighborhoodStat[] }) {
+// Below this inventory a median rests on too few listings to trust — dim it.
+const THIN_SAMPLE = 5;
+// Dim + tooltip for medians backed by a thin sample.
+const thinCell = (thin: boolean) =>
+  thin
+    ? { style: { color: 'var(--faint)' }, title: 'thin sample (n < 5)' }
+    : {};
+
+export function NeighborhoodTable({
+  rows,
+  selectedHood,
+}: {
+  rows: NeighborhoodStat[];
+  selectedHood?: number;
+}) {
   const [key, setKey] = useState<Key>('median_rent');
   const [dir, setDir] = useState<'asc' | 'desc'>('desc');
 
   const sorted = useMemo(() => sortStats(rows, key, dir), [rows, key, dir]);
+  const showWow = useMemo(() => hasWow(rows), [rows]);
+  const cols = showWow ? COLS : COLS.filter((c) => c.key !== 'wow_change');
 
   const onSort = (k: Key) => {
     if (k === key) setDir((d) => (d === 'asc' ? 'desc' : 'asc'));
@@ -56,7 +77,7 @@ export function NeighborhoodTable({ rows }: { rows: NeighborhoodStat[] }) {
       <table>
         <thead>
           <tr>
-            {COLS.map((c) => (
+            {cols.map((c) => (
               <th
                 key={c.key}
                 className={`sortable ${c.num ? 'num' : ''}`}
@@ -71,25 +92,43 @@ export function NeighborhoodTable({ rows }: { rows: NeighborhoodStat[] }) {
           </tr>
         </thead>
         <tbody>
-          {sorted.map((r) => (
-            <tr key={r.neighborhood_id}>
-              <td>{r.name}</td>
-              <td className="num">{fmtUsd(r.median_rent)}</td>
-              <td className="num">{fmtUsd2(r.median_ppsf)}</td>
-              <td className="num">{fmtInt(r.inventory)}</td>
-              <td
-                className={`num ${
-                  r.wow_change == null
-                    ? ''
-                    : r.wow_change >= 0
-                      ? 'delta-up'
-                      : 'delta-down'
-                }`}
+          {sorted.map((r) => {
+            const thin = r.inventory < THIN_SAMPLE;
+            const selected = r.neighborhood_id === selectedHood;
+            return (
+              <tr
+                key={r.neighborhood_id}
+                style={selected ? { background: 'var(--pine-wash)' } : undefined}
               >
-                {fmtDelta(r.wow_change)}
-              </td>
-            </tr>
-          ))}
+                <td>{r.name}</td>
+                <td className="num" {...thinCell(thin)}>
+                  {fmtUsd(r.median_rent)}
+                </td>
+                <td className="num" {...thinCell(thin)}>
+                  {fmtUsd2(r.median_ppsf)}
+                </td>
+                <td className="num">
+                  {fmtInt(r.inventory)}
+                  {thin && (
+                    <span style={{ color: 'var(--faint)' }}> · n</span>
+                  )}
+                </td>
+                {showWow && (
+                  <td
+                    className={`num ${
+                      r.wow_change == null
+                        ? ''
+                        : r.wow_change >= 0
+                          ? 'delta-up'
+                          : 'delta-down'
+                    }`}
+                  >
+                    {fmtDelta(r.wow_change)}
+                  </td>
+                )}
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </div>
