@@ -4,6 +4,7 @@
 // links restore every chip/dropdown/price/sort/page.
 
 import { useMemo } from 'react';
+import { Link } from 'react-router-dom';
 import { useListings, useNeighborhoods } from '../api/queries';
 import { AsyncState } from '../components/ui';
 import { BED_OPTIONS } from '../state/filters';
@@ -39,7 +40,33 @@ const HEADERS: { label: string; key?: SortKey; num?: boolean }[] = [
   { label: 'DOM', key: 'dom', num: true },
   { label: 'VS MKT', key: 'vs_market', num: true },
   { label: 'Δ PRICE', key: 'price_cut', num: true },
+  { label: 'Leverage' },
 ];
+
+const LEVERAGE_LABELS = {
+  strong: 'Strong',
+  moderate: 'Moderate',
+  limited: 'Limited',
+} as const;
+
+// Negotiation-leverage cell: compact tier chip (pine/amber/faint); null → dim —.
+const leverageCell = (l: Listing) => {
+  const t = l.leverage_tier;
+  if (t == null)
+    return (
+      <span className="lev-none" title="Not enough data to score leverage yet">
+        —
+      </span>
+    );
+  return (
+    <span
+      className={`lev-chip lev-${t}`}
+      title="negotiation leverage — see listing page for components"
+    >
+      {LEVERAGE_LABELS[t]}
+    </span>
+  );
+};
 
 const htLabel = (t: HousingType): string => t[0].toUpperCase() + t.slice(1);
 
@@ -96,7 +123,9 @@ export function Listings() {
   };
 
   // Honest, filter-specific copy for the zero-result state (undefined = default).
-  const emptyMessage = filters.drops
+  const emptyMessage = filters.leverage
+    ? 'No strong-leverage listings match'
+    : filters.drops
     ? 'No price cuts recorded yet'
     : filters.stale
     ? 'No listings tracked 30+ days yet'
@@ -256,6 +285,14 @@ export function Listings() {
         >
           New 24h
         </button>
+        <button
+          type="button"
+          className={`filter-chip ${filters.leverage ? 'active' : ''}`}
+          aria-pressed={filters.leverage}
+          onClick={() => update({ leverage: !filters.leverage })}
+        >
+          Strong leverage
+        </button>
         <a
           className="filter-chip rss-link"
           href={rssHref}
@@ -308,15 +345,13 @@ export function Listings() {
                       {data.data.map((l) => (
                         <tr key={l.cl_post_id}>
                           <td>
-                            <a
+                            <Link
                               className="link-title"
-                              href={l.url}
-                              target="_blank"
-                              rel="noreferrer"
+                              to={`/listing/${l.cl_post_id}`}
                               title={l.title}
                             >
                               {l.title}
-                            </a>
+                            </Link>
                             {l.concessions.map((c) => (
                               <span key={c} className="badge-concession">
                                 {concessionLabel(c)}
@@ -330,6 +365,16 @@ export function Listings() {
                                 REPOSTED x{l.repost_count}
                               </span>
                             )}
+                            <a
+                              className="cl-out"
+                              href={l.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              title="View original Craigslist post"
+                              aria-label="View original Craigslist post"
+                            >
+                              ↗
+                            </a>
                           </td>
                           <td className="num">{fmtUsd(l.price)}</td>
                           <td className="num">{bedsLabel(l.beds)}</td>
@@ -367,6 +412,7 @@ export function Listings() {
                           >
                             {fmtPriceCut(l.price_cut)}
                           </td>
+                          <td>{leverageCell(l)}</td>
                         </tr>
                       ))}
                     </tbody>

@@ -320,6 +320,21 @@ export interface BudgetFilter {
   beds?: number;
 }
 
+// --- negotiation leverage (browser surfacing) -----------------------------
+// Per-listing leverage tier scored server-side from stale DOM, price cuts,
+// reposts, and vs-market. Merged (declaration merging) onto Listing/ListingsFilter
+// to keep the additions self-contained. null tier = insufficient data to score.
+export type LeverageTier = 'strong' | 'moderate' | 'limited';
+
+export interface Listing {
+  leverage_tier: LeverageTier | null;
+}
+
+export interface ListingsFilter {
+  // strong → strong only; moderate → strong+moderate.
+  leverage?: 'strong' | 'moderate';
+}
+
 export interface ApiClient {
   trends(f: StatsFilter): Promise<TrendsResponse>;
   neighborhoodStats(): Promise<NeighborhoodStatsResponse>;

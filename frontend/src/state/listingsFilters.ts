@@ -55,6 +55,7 @@ export interface ListingFilters {
   pets: boolean;
   laundry: boolean; // laundry === in_unit
   parking: boolean;
+  leverage: boolean; // strong negotiation leverage only
   housingType?: HousingType;
   sortKey: SortKey;
   sortDesc: boolean;
@@ -86,6 +87,7 @@ export function parseListingFilters(p: URLSearchParams): ListingFilters {
     pets: flag('pets'),
     laundry: flag('laundry'),
     parking: flag('parking'),
+    leverage: p.get('lev') === 'strong',
     housingType: htRaw && HOUSING_TYPES.includes(htRaw) ? htRaw : undefined,
     sortKey: sortRaw && SORT_KEYS.includes(sortRaw) ? sortRaw : DEFAULT_SORT,
     sortDesc: p.get('dir') !== 'asc',
@@ -115,6 +117,7 @@ export function serializeListingFilters(f: ListingFilters): URLSearchParams {
   flag('pets', f.pets);
   flag('laundry', f.laundry);
   flag('parking', f.parking);
+  if (f.leverage) p.set('lev', 'strong');
   set('htype', f.housingType);
   if (f.sortKey !== DEFAULT_SORT) set('sort', f.sortKey);
   if (!f.sortDesc) p.set('dir', 'asc');
@@ -138,6 +141,7 @@ export function toApiFilter(f: ListingFilters): ListingsFilter {
     pets: f.pets ? 'any' : undefined,
     laundry_in_unit: f.laundry || undefined,
     parking: f.parking || undefined,
+    leverage: f.leverage ? 'strong' : undefined,
     housing_type: f.housingType,
     sort: `${f.sortDesc ? '-' : ''}${f.sortKey}` as ListingSort,
     page: f.page,

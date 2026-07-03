@@ -1165,7 +1165,7 @@ select:focus-visible {
   font-size: 13px;
 }
 
-/* ============================================================================
+/* =====================================================================
    Listing detail — per-listing negotiation intelligence (/listing/:id).
    Report-table aesthetic: hairlines, mono numerals, tier-coded leverage chip.
    ========================================================================= */
@@ -1501,4 +1501,36 @@ select:focus-visible {
     overflow-x: auto;
     white-space: nowrap;
   }
+/* ========================================================================
+   Negotiation leverage — tier chips + CL external-link affordance
+   (feat/browser-leverage). Chip mirrors the concession/repost badge language.
+   ======================================================================== */
+.lev-chip {
+  display: inline-block;
+  padding: 1px 6px;
+  border: 1px solid currentColor;
+  border-radius: var(--radius);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  cursor: default;
+}
+.lev-strong { color: var(--pine); }
+.lev-moderate { color: var(--warn); }
+.lev-limited { color: var(--faint); }
+.lev-none { color: var(--faint); }
+
+/* CL out-link: small external arrow after the title/badges — muted until hover. */
+.cl-out {
+  margin-left: 7px;
+  color: var(--faint);
+  font-size: 11px;
+  text-decoration: none;
+  vertical-align: middle;
+}
+.cl-out:hover {
+  color: var(--pine);
+  text-decoration: none;
 }

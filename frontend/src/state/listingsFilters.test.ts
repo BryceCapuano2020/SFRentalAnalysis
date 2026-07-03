@@ -19,6 +19,7 @@ const BASE: ListingFilters = {
   pets: false,
   laundry: false,
   parking: false,
+  leverage: false,
   sortKey: 'posted',
   sortDesc: true,
   page: 1,
@@ -39,6 +40,7 @@ describe('listing filter URL round-trip', () => {
       pets: true,
       laundry: true,
       parking: true,
+      leverage: true,
       housingType: 'condo',
       sortKey: 'price',
       sortDesc: false,
@@ -69,6 +71,21 @@ describe('listing filter URL round-trip', () => {
     expect(api.laundry_in_unit).toBe(true);
     expect(api.pets).toBe('any');
     expect(api.sort).toBe('-posted');
+  });
+
+  it('round-trips and maps the strong-leverage chip', () => {
+    expect(serializeListingFilters({ ...BASE, leverage: true }).get('lev')).toBe(
+      'strong',
+    );
+    expect(parseListingFilters(new URLSearchParams('lev=strong')).leverage).toBe(
+      true,
+    );
+    // Unknown/moderate value doesn't activate the strong-only chip.
+    expect(parseListingFilters(new URLSearchParams('lev=moderate')).leverage).toBe(
+      false,
+    );
+    expect(toApiFilter({ ...BASE, leverage: true }).leverage).toBe('strong');
+    expect(toApiFilter(BASE).leverage).toBeUndefined();
   });
 });
 

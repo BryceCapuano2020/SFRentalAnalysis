@@ -299,6 +299,13 @@ export const mockClient: ApiClient = {
       if (f.parking && !['garage', 'off_street', 'carport'].includes(am.parking ?? ''))
         return false;
       if (f.housing_type && am.housing_type !== f.housing_type) return false;
+      // strong → strong only; moderate → strong+moderate (see mockLeverageTier).
+      if (f.leverage === 'strong' && l.leverage_tier !== 'strong') return false;
+      if (
+        f.leverage === 'moderate' &&
+        !(l.leverage_tier === 'strong' || l.leverage_tier === 'moderate')
+      )
+        return false;
       return true;
     });
     rows = sortListings(rows, f.sort);
@@ -657,6 +664,8 @@ function buildListings(): Listing[] {
       l.comp_count = group.length;
     }
   }
+  // Score leverage last — needs vs_market / repost signals populated above.
+  for (const l of rows) l.leverage_tier = mockLeverageTier(l);
   cache = rows;
   return rows;
 }
@@ -777,4 +786,17 @@ function buildGroup(l: Listing): ListingDetail['repost_group'] {
 function daysSinceIso(iso: string): number {
   const now = new Date('2026-07-01T00:00:00Z').getTime();
   return Math.max(0, Math.round((now - new Date(iso).getTime()) / 86400000));
+// Mock leverage score: count renter-favoring signals (stale on-market, a recent
+// cut, a repost chain, priced above comps), then bucket. Rows with no comp data
+// and no signals read as unscored (null) so the "—" state renders too.
+function mockLeverageTier(l: Listing): Listing['leverage_tier'] {
+  const signals =
+    ((l.days_on_market ?? 0) >= 30 ? 1 : 0) +
+    (l.price_cut != null ? 1 : 0) +
+    (l.repost_count >= 2 ? 1 : 0) +
+    (l.vs_market != null && l.vs_market >= 0.05 ? 1 : 0);
+  if (l.vs_market == null && signals === 0) return null;
+  if (signals >= 3) return 'strong';
+  if (signals === 2) return 'moderate';
+  return 'limited';
 }
