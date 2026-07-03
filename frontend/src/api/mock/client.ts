@@ -850,10 +850,88 @@ mockClient.listings = async (f) => {
 // sparse and full-data states are reachable — mock carries real cuts so the cut
 // watch panels render under VITE_MOCK=1.
 import type {
+  MethodologyResponse,
   NegotiationActiveCut,
   NegotiationFilter,
   NegotiationResponse,
 } from '../types';
+
+// Static parity copy of GET /api/meta/methodology — kept byte-faithful to the
+// live payload so the /methodology page renders identically under VITE_MOCK=1.
+const METHODOLOGY: MethodologyResponse = {
+  components: [
+    {
+      name: 'price_position',
+      description:
+        "The listing's price rank (percentile) within its active neighborhood x beds comp bucket. A high percentile means it is priced above the field.",
+      inputs: ['comps percentile [0,1]', 'comp bucket size n'],
+      thresholds: {
+        min_sample: 4,
+        overpriced_percentile: 0.75,
+        competition_min: 8,
+      },
+    },
+    {
+      name: 'market_time',
+      description:
+        "Ratio of the listing's days-on-market to its bucket's median days-to-delist (trailing 90 days). > 1 means it is lingering longer than peers usually last.",
+      inputs: [
+        'days_on_market',
+        'median days-to-delist',
+        'sample n',
+        'scope (neighborhood|citywide)',
+      ],
+      thresholds: { norm_min_sample: 5, stale_ratio: 1.5 },
+    },
+    {
+      name: 'cuts',
+      description:
+        "Downward price changes observed over the listing's price history. count = number of decreases; cumulative_pct = net (last-initial)/initial, 0 when never cut.",
+      inputs: ['decrease count', 'cumulative % change'],
+      thresholds: { cut_depth: 0.05 },
+    },
+    {
+      name: 'repost_persistence',
+      description:
+        "Size of the listing's repost group and how long it has churned (days since the group's first sighting). Larger groups signal a unit the market keeps rejecting.",
+      inputs: ['group_size', 'group_days'],
+      thresholds: { group_size: 3 },
+    },
+    {
+      name: 'competition',
+      description:
+        "Active comps in the bucket — the renter's alternatives. More actives = more leverage.",
+      inputs: ['active_comps'],
+      thresholds: { competition_min: 8 },
+    },
+  ],
+  tiers: {
+    rule: 'One point per satisfied signal. strong when points >= 3; moderate when points >= 1; otherwise limited.',
+    points: [
+      'market_time ratio > 1.5',
+      'cuts count >= 1 (any price decrease)',
+      'cuts cumulative_pct <= -0.05 (net cut >= 5%)',
+      'repost_persistence group_size >= 3',
+      'price_position percentile >= 0.75 AND competition active_comps >= 8',
+    ],
+    strong_min_points: 3,
+    moderate_min_points: 1,
+    insufficient_data: {
+      min_informative_components: 4,
+      reason:
+        'Tier is null when neither market anchor (price_position or market_time) has enough data; cuts/repost/competition alone are too weak to grade.',
+    },
+  },
+  caveats: [
+    'Comps and competition are over ACTIVE listings only; a thin bucket (< 4) yields a null price_position and 0 competition.',
+    'market_time norms cover the trailing 90 days and fall back from the neighborhood bucket to a citywide per-beds row when the local sample is thin (< 5).',
+    'Signals describe listing conditions, not a guaranteed discount; use them to prioritize where to negotiate.',
+  ],
+};
+
+export function mockMethodology(): Promise<MethodologyResponse> {
+  return delay(METHODOLOGY);
+}
 
 export function mockNegotiation(
   f: NegotiationFilter,

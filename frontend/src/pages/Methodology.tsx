@@ -1,0 +1,210 @@
+// Methodology — the credibility artifact. Typeset like a methods section: the
+// leverage model is rendered live from GET /api/meta/methodology (components,
+// tier rule, caveats), followed by hand-written notes documenting every OTHER
+// derived number the site shows. House rule throughout: components not black-box
+// scores, thresholds are named constants mirrored from code, data limits stated.
+
+import { useMethodology } from '../api/queries';
+import type { MethodologyComponent } from '../api/types';
+
+export function Methodology() {
+  const { data, isLoading, isError } = useMethodology();
+
+  return (
+    <div className="meth">
+      <header className="meth-head">
+        <div className="eyebrow">Methodology</div>
+        <h1 className="meth-title">How leverage is scored</h1>
+        <p className="meth-intro">
+          Every number on this site is derived from our own tracking — listings
+          come from Craigslist, the analysis is ours. We publish the recipe on
+          purpose. Negotiation leverage is not a black-box score: it is five
+          named components, each read with its own sample size, combined by a
+          rule you can check below. Thresholds are constants in code, not tuned
+          knobs. And where the data is thin, we say so rather than fake
+          confidence.
+        </p>
+      </header>
+
+      {isLoading && <div className="state">Loading…</div>}
+      {isError && (
+        <div className="state err">
+          Methodology spec unavailable — the API is unreachable.
+        </div>
+      )}
+
+      {data && (
+        <>
+          <section className="meth-section">
+            <div className="eyebrow">The leverage model</div>
+            <h2 className="meth-h2">Five components</h2>
+            <p className="meth-lede">
+              Each listing carries these five signals with their raw inputs. A
+              signal only counts when its data threshold is met; otherwise it
+              renders muted and is excluded from grading.
+            </p>
+            <div className="meth-components">
+              {data.components.map((c) => (
+                <Component key={c.name} c={c} />
+              ))}
+            </div>
+          </section>
+
+          <section className="meth-section">
+            <div className="eyebrow">The tier rule</div>
+            <h2 className="meth-h2">From signals to a tier</h2>
+            <p className="meth-lede">{data.tiers.rule}</p>
+            <ul className="meth-points">
+              {data.tiers.points.map((p) => (
+                <li key={p} className="mono">
+                  {p}
+                </li>
+              ))}
+            </ul>
+            <div className="meth-tiers">
+              <TierRow
+                cls="strong"
+                label="Strong leverage"
+                detail={`${data.tiers.strong_min_points}+ points`}
+              />
+              <TierRow
+                cls="moderate"
+                label="Moderate leverage"
+                detail={`${data.tiers.moderate_min_points}+ points`}
+              />
+              <TierRow cls="limited" label="Limited leverage" detail="0 points" />
+              <TierRow
+                cls="null"
+                label="Insufficient data"
+                detail={data.tiers.insufficient_data.reason}
+              />
+            </div>
+          </section>
+
+          <section className="meth-section">
+            <div className="eyebrow">Honesty</div>
+            <h2 className="meth-h2">Caveats we hold ourselves to</h2>
+            <ul className="meth-caveats">
+              {data.caveats.map((c) => (
+                <li key={c}>{c}</li>
+              ))}
+            </ul>
+          </section>
+        </>
+      )}
+
+      <StaticNotes />
+    </div>
+  );
+}
+
+function Component({ c }: { c: MethodologyComponent }) {
+  return (
+    <article className="meth-comp">
+      <h3 className="meth-comp-name mono">{c.name}</h3>
+      <p className="meth-comp-desc">{c.description}</p>
+      <div className="meth-comp-grid">
+        <div>
+          <div className="meth-label">Inputs</div>
+          <ul className="meth-inputs">
+            {c.inputs.map((i) => (
+              <li key={i} className="mono">
+                {i}
+              </li>
+            ))}
+          </ul>
+        </div>
+        <div>
+          <div className="meth-label">Thresholds</div>
+          <table className="meth-thresholds">
+            <tbody>
+              {Object.entries(c.thresholds).map(([k, v]) => (
+                <tr key={k}>
+                  <td className="mono">{k}</td>
+                  <td className="mono num">{v}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+function TierRow({
+  cls,
+  label,
+  detail,
+}: {
+  cls: string;
+  label: string;
+  detail: string;
+}) {
+  return (
+    <div className="meth-tier-row">
+      <span className={`ld-tier tier-${cls}`}>{label}</span>
+      <span className="meth-tier-detail">{detail}</span>
+    </div>
+  );
+}
+
+// Hand-written notes on the OTHER derived numbers the site shows. Concise by
+// design — each answers "how is this computed and where does it stop being
+// trustworthy". Kept in sync with the engine by hand (these have no endpoint).
+function StaticNotes() {
+  return (
+    <section className="meth-section meth-static">
+      <div className="eyebrow">The rest of the numbers</div>
+      <h2 className="meth-h2">Everything else we derive</h2>
+
+      <Note title="Comps & vs-market">
+        Price percentiles and medians are computed per{' '}
+        <b>neighborhood × beds</b> bucket over <b>active</b> listings only. A
+        bucket needs a <span className="mono">minimum sample of 4</span> before
+        we publish a median, IQR, or percentile — thinner buckets render as
+        “too few comps to place” rather than a misleading point estimate.
+      </Note>
+
+      <Note title="Repost grouping">
+        Suspected relists of the same unit are clustered by{' '}
+        <b>location plus text similarity</b> — near-identical titles/bodies at
+        the same coordinates chain into one repost group. Group size and total
+        group market-time are a <i>persistence</i> signal (a unit the market
+        keeps rejecting), never counted as fresh supply.
+      </Note>
+
+      <Note title="Days on market">
+        Days-on-market runs from the <b>earliest of the posted date or our
+        first sighting</b> to delisting (or now). It is{' '}
+        <b>group-aware</b>: for a repost chain we can show the unit’s total
+        churn across relistings, not just the current post’s age.
+      </Note>
+
+      <Note title="Scam gate">
+        Listings pass a <b>two-stage gate</b> before storage: high-precision
+        rules first, then an LLM adjudicates the ambiguous middle. Rejected
+        listings are <b>never persisted</b> — so if a listing has no
+        intelligence page, it was filtered at ingest. On Craigslist a
+        far-below-market price is a scam signal, not a deal.
+      </Note>
+
+      <Note title="Honest-data policy">
+        Sample size <span className="mono">n</span> is shown everywhere a
+        statistic appears; thin buckets are dimmed rather than dropped silently;
+        and a delisting is <b>never</b> reported as a confirmed rental — a post
+        can vanish for many reasons. Trends accrue from launch day, so early
+        windows are short by nature.
+      </Note>
+    </section>
+  );
+}
+
+function Note({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div className="meth-note">
+      <h3 className="meth-note-title">{title}</h3>
+      <p className="meth-note-body">{children}</p>
+    </div>
+  );
+}

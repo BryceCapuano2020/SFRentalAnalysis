@@ -511,3 +511,32 @@ export interface NegotiationResponse {
   biggest_active_cuts: NegotiationActiveCut[];
   leverage_mix: NegotiationLeverageMix; // active listings
 }
+
+// --- methodology (GET /api/meta/methodology) -------------------------------
+// Self-describing spec of the leverage model: one block per component (raw
+// inputs + named threshold constants), the tier rule, and honest caveats.
+// Powers the /methodology credibility page; thresholds mirror the code.
+
+export interface MethodologyComponent {
+  name: string;
+  description: string;
+  inputs: string[];
+  thresholds: Record<string, number>;
+}
+
+export interface MethodologyTiers {
+  rule: string;
+  points: string[];
+  strong_min_points: number;
+  moderate_min_points: number;
+  insufficient_data: {
+    min_informative_components: number;
+    reason: string;
+  };
+}
+
+export interface MethodologyResponse {
+  components: MethodologyComponent[];
+  tiers: MethodologyTiers;
+  caveats: string[];
+}

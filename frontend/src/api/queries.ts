@@ -38,7 +38,12 @@ const STALE = 60_000;
 
 // Query keys exempt from run-invalidation: last-run itself + static reference
 // data (staleTime Infinity doesn't shield it from an explicit invalidate).
-const STATIC_KEYS = new Set(['last-run', 'neighborhoods', 'neighborhoods-geo']);
+const STATIC_KEYS = new Set([
+  'last-run',
+  'neighborhoods',
+  'neighborhoods-geo',
+  'methodology',
+]);
 
 // Ref-guarded run-id gate: invalidate only on a genuine advance. Adopts the
 // first observed id (hydration) and ignores unchanged ids (remounts) so
@@ -227,8 +232,12 @@ export function useDelistedListings(
 // flow through the global filters; run-invalidation applies (key not static).
 import { get } from './http';
 import { USE_MOCK } from './index';
-import { mockNegotiation } from './mock/client';
-import type { NegotiationFilter, NegotiationResponse } from './types';
+import { mockMethodology, mockNegotiation } from './mock/client';
+import type {
+  MethodologyResponse,
+  NegotiationFilter,
+  NegotiationResponse,
+} from './types';
 
 export function useNegotiation(
   f: NegotiationFilter,
@@ -240,5 +249,18 @@ export function useNegotiation(
         ? mockNegotiation(f)
         : get<NegotiationResponse>('/stats/negotiation', f),
     staleTime: STALE,
+  });
+}
+
+// Self-describing leverage spec — static reference data (never run-invalidated).
+// Dispatches on USE_MOCK so the mock parity copy and the live GET share one hook.
+export function useMethodology(): UseQueryResult<MethodologyResponse> {
+  return useQuery({
+    queryKey: ['methodology'],
+    queryFn: () =>
+      USE_MOCK
+        ? mockMethodology()
+        : get<MethodologyResponse>('/meta/methodology'),
+    staleTime: Infinity,
   });
 }
