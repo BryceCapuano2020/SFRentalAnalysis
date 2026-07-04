@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 import psycopg
 
 from .. import comps, leverage
+from ..config import settings
 from ..scam.rules import COMP_MIN_SAMPLE
 from ..scraper.amenities import PARKING_HAS
 
@@ -1325,7 +1326,14 @@ def last_run(conn: psycopg.Connection) -> dict | None:
     keys = ("id", "started_at", "finished_at", "status", "pages_fetched",
             "new_count", "delisted_count", "rejected_rule", "rejected_llm",
             "parse_errors", "llm_failopen", "error")
-    return dict(zip(keys, row))
+    out = dict(zip(keys, row))
+    # Stale = a dead scraper: the run's reference time (finished_at, or
+    # started_at while still 'running') is older than 2x the scheduled
+    # interval, i.e. at least one cycle was silently missed.
+    reference = out["finished_at"] or out["started_at"]
+    threshold = timedelta(hours=2 * settings.scrape_interval_hours)
+    out["stale"] = (datetime.now(timezone.utc) - reference) > threshold
+    return out
 
 
 def neighborhoods(conn: psycopg.Connection) -> list[dict]:

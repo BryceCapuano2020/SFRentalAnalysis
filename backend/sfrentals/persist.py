@@ -504,6 +504,18 @@ def refresh_matviews(conn: psycopg.Connection) -> None:
 
 # --- SCRAPE_RUNS (step 10) -------------------------------------------------
 
+def reconcile_orphaned_runs(conn: psycopg.Connection) -> int:
+    """Flip any 'running' row left over from a crashed process to 'interrupted'.
+    Safe to call at the start of every cycle: the scheduler runs with
+    max_instances=1, so a 'running' row seen here can only be an orphan from a
+    process that died before reaching finish_run."""
+    cur = conn.execute(
+        "UPDATE scrape_runs SET status = 'interrupted', "
+        "finished_at = COALESCE(finished_at, now()) WHERE status = 'running'"
+    )
+    return cur.rowcount
+
+
 def start_run(conn: psycopg.Connection) -> int:
     return conn.execute(
         "INSERT INTO scrape_runs (started_at, status) VALUES (now(), 'running') "

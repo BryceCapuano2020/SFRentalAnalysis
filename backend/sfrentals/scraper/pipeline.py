@@ -110,6 +110,7 @@ def run_cycle(client: PoliteClient | None = None, backend=None,
 
 def _run(client: PoliteClient, backend, dsn: str | None) -> CycleResult:
     with connect(dsn) as conn:
+        persist.reconcile_orphaned_runs(conn)
         run_id = persist.start_run(conn)
         conn.commit()
     res = CycleResult(run_id=run_id, status="ok")

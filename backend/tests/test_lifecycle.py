@@ -191,6 +191,37 @@ def test_run_cycle_failopen_marks_run_degraded(db, monkeypatch):
     ).fetchone() == ("degraded", 1)
 
 
+def test_reconcile_orphaned_runs_marks_interrupted(db):
+    orphan_id = persist.start_run(db)
+    db.commit()
+    n = persist.reconcile_orphaned_runs(db)
+    db.commit()
+    assert n == 1
+    row = db.execute(
+        "SELECT status, finished_at FROM scrape_runs WHERE id=%s", (orphan_id,)
+    ).fetchone()
+    assert row == ("interrupted", row[1]) and row[1] is not None
+    # Idempotent: nothing left 'running' to reconcile a second time.
+    assert persist.reconcile_orphaned_runs(db) == 0
+
+
+def test_run_cycle_reconciles_orphan_before_starting(db, monkeypatch):
+    # A prior process died mid-cycle, leaving its row stuck 'running'. The next
+    # cycle (max_instances=1 in the scheduler, so this row is guaranteed an
+    # orphan) must reconcile it before minting its own run row.
+    orphan_id = persist.start_run(db)
+    db.commit()
+    monkeypatch.setattr(index, "fetch", lambda client: [])
+
+    res = pipeline.run_cycle(client=_FakeClient({}), backend=_FailopenBackend())
+
+    assert res.run_id != orphan_id and res.status == "ok"
+    row = db.execute(
+        "SELECT status, finished_at FROM scrape_runs WHERE id=%s", (orphan_id,)
+    ).fetchone()
+    assert row[0] == "interrupted" and row[1] is not None
+
+
 def test_refresh_matviews(db):
     _persist(db, mk(pid=1))
     persist.refresh_matviews(db)

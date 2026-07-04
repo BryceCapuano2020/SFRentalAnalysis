@@ -7,7 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-RunStatus = str  # 'running'|'ok'|'degraded'|'blocked'|'error' (stored verbatim)
+RunStatus = str  # 'running'|'ok'|'degraded'|'blocked'|'error'|'interrupted' (stored verbatim)
 
 
 class TrendPoint(BaseModel):
@@ -188,6 +188,7 @@ class LastRun(BaseModel):
     parse_errors: int
     llm_failopen: int
     error: str | None
+    stale: bool  # True when the reference timestamp is older than 2x the scrape interval
 
 
 class ConcessionNeighborhood(BaseModel):

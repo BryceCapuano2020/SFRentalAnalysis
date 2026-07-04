@@ -645,6 +645,35 @@ def test_last_run_null_when_empty(db):
     assert r.status_code == 200 and r.json() is None
 
 
+def test_last_run_stale_when_finished_run_too_old(db):
+    # threshold = 2x scrape_interval_hours (default 2h) = 4h; 1 day ago is stale.
+    db.execute(
+        "INSERT INTO scrape_runs (started_at, finished_at, status) "
+        "VALUES (%s, %s, 'ok')", (ts(1.1), ts(1)))
+    db.commit()
+    r = client.get("/api/meta/last-run").json()
+    assert r["stale"] is True
+
+
+def test_last_run_not_stale_when_recent(db):
+    db.execute(
+        "INSERT INTO scrape_runs (started_at, finished_at, status) "
+        "VALUES (%s, %s, 'ok')", (ts(0.05), ts(0.01)))
+    db.commit()
+    r = client.get("/api/meta/last-run").json()
+    assert r["stale"] is False
+
+
+def test_last_run_stale_when_still_running_and_old(db):
+    # A run that never finished is judged by started_at; long ago -> stale.
+    db.execute(
+        "INSERT INTO scrape_runs (started_at, status) VALUES (%s, 'running')",
+        (ts(1),))
+    db.commit()
+    r = client.get("/api/meta/last-run").json()
+    assert r["status"] == "running" and r["finished_at"] is None and r["stale"] is True
+
+
 def test_meta_neighborhoods_dropdown(db):
     r = client.get("/api/meta/neighborhoods").json()
     assert len(r) > 0
