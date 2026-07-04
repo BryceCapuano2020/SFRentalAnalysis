@@ -1,0 +1,244 @@
+"""Listing lifecycle: diff intake, upsert, rejected ledger, delist/sweep,
+hide/unhide (DESIGN §4 steps 2, 5, 7, 8)."""
+from __future__ import annotations
+
+import json
+import uuid
+
+import psycopg
+import structlog
+
+from ..config import settings
+from ..models import ParsedListing, Verdict
+from ..scam.rules import GATE_PRICE_MAX, GATE_PRICE_MIN
+
+log = structlog.get_logger(__name__)
+
+
+# --- DIFF (step 2) ---------------------------------------------------------
+
+def known_ids(conn: psycopg.Connection) -> tuple[set[int], set[int]]:
+    """Return (listing ids, rejected ids). New = index ids minus their union."""
+    listings = {r[0] for r in conn.execute("SELECT cl_post_id FROM listings")}
+    rejected = {r[0] for r in conn.execute("SELECT cl_post_id FROM rejected_listings")}
+    return listings, rejected
+
+
+def touch_seen(conn: psycopg.Connection, items: list[tuple[int, int | None]]) -> None:
+    """Mark already-known listings present this cycle, and record in-place price
+    edits from the index without a detail re-fetch.
+
+    ``items`` is (cl_post_id, index_price) pairs. All are timestamp-touched.
+    Where the index price is present, plausible (within the implausible-price
+    gate), and differs from the stored price, ``listings.price`` is updated and a
+    ``price_history`` row appended — this is what feeds the price-cut lag. Equal
+    or absent prices touch timestamps only (no history spam). An out-of-band
+    price is logged and left unapplied (full re-gate is out of scope)."""
+    if not items:
+        return
+    conn.execute(
+        "UPDATE listings SET last_seen = now(), miss_count = 0, delisted_at = NULL "
+        "WHERE cl_post_id = ANY(%s)",
+        ([pid for pid, _ in items],),
+    )
+    priced, out_of_band = [], []
+    for pid, price in items:
+        if price is None:
+            continue
+        (priced if GATE_PRICE_MIN <= price <= GATE_PRICE_MAX
+         else out_of_band).append((pid, price))
+    if out_of_band:
+        log.warning("index_price_out_of_band", posts=out_of_band,
+                    band=(GATE_PRICE_MIN, GATE_PRICE_MAX))
+    if not priced:
+        return
+    # Set-wise: update only the rows whose stored price actually changed, then
+    # append a history row for each (RETURNING yields exactly the changed set).
+    changed = conn.execute(
+        """
+        UPDATE listings l SET price = i.price
+        FROM unnest(%s::bigint[], %s::int[]) AS i(cl_post_id, price)
+        WHERE l.cl_post_id = i.cl_post_id AND l.price IS DISTINCT FROM i.price
+        RETURNING l.cl_post_id, l.price
+        """,
+        ([pid for pid, _ in priced], [pr for _, pr in priced]),
+    ).fetchall()
+    if changed:
+        conn.execute(
+            "INSERT INTO price_history (cl_post_id, price) "
+            "SELECT * FROM unnest(%s::bigint[], %s::int[])",
+            ([pid for pid, _ in changed], [pr for _, pr in changed]),
+        )
+
+
+# --- REJECTED LEDGER (step 5) ---------------------------------------------
+
+def record_rejected(conn: psycopg.Connection, post_id: int, verdict: Verdict) -> None:
+    """Write a content-free ledger row (idempotent)."""
+    conn.execute(
+        "INSERT INTO rejected_listings (cl_post_id, stage, reason_code) "
+        "VALUES (%s, %s, %s) ON CONFLICT (cl_post_id) DO NOTHING",
+        (post_id, verdict.stage, verdict.reason_code),
+    )
+
+
+# --- PERSIST (step 7) ------------------------------------------------------
+
+def upsert_listing(conn: psycopg.Connection, listing: ParsedListing,
+                   neighborhood_id: int | None, signature: str | None,
+                   repost_group_id: uuid.UUID | None,
+                   body_simhash: int | None = None,
+                   image_hashes: list[int] | None = None) -> None:
+    """Insert/update a clean listing; append price_history on price change.
+
+    ``body_simhash``/``image_hashes`` are stored content fingerprints (signed
+    bigints); captured for NEW listings and left as their defaults otherwise."""
+    prior = conn.execute(
+        "SELECT price FROM listings WHERE cl_post_id = %s", (listing.cl_post_id,)
+    ).fetchone()
+    conn.execute(
+        """
+        INSERT INTO listings (
+            cl_post_id, subarea, title, body, price, beds, baths, sqft,
+            hood_raw, neighborhood_id, lat, lng, image_count, attrs, url,
+            posted_at, signature, repost_group_id, concessions, body_simhash,
+            image_hashes, last_seen, miss_count
+        ) VALUES (
+            %(cl_post_id)s, %(subarea)s, %(title)s, %(body)s, %(price)s, %(beds)s,
+            %(baths)s, %(sqft)s, %(hood_raw)s, %(neighborhood_id)s, %(lat)s, %(lng)s,
+            %(image_count)s, %(attrs)s, %(url)s, %(posted_at)s, %(signature)s,
+            %(repost_group_id)s, %(concessions)s, %(body_simhash)s,
+            %(image_hashes)s, now(), 0
+        )
+        ON CONFLICT (cl_post_id) DO UPDATE SET
+            title = EXCLUDED.title, body = EXCLUDED.body, price = EXCLUDED.price,
+            beds = EXCLUDED.beds, baths = EXCLUDED.baths, sqft = EXCLUDED.sqft,
+            hood_raw = EXCLUDED.hood_raw, neighborhood_id = EXCLUDED.neighborhood_id,
+            lat = EXCLUDED.lat, lng = EXCLUDED.lng, image_count = EXCLUDED.image_count,
+            attrs = EXCLUDED.attrs, signature = EXCLUDED.signature,
+            concessions = EXCLUDED.concessions, body_simhash = EXCLUDED.body_simhash,
+            image_hashes = EXCLUDED.image_hashes,
+            repost_group_id = COALESCE(listings.repost_group_id, EXCLUDED.repost_group_id),
+            last_seen = now(), miss_count = 0, delisted_at = NULL
+        """,
+        {
+            "cl_post_id": listing.cl_post_id, "subarea": listing.subarea,
+            "title": listing.title, "body": listing.body, "price": listing.price,
+            "beds": listing.beds, "baths": listing.baths, "sqft": listing.sqft,
+            "hood_raw": listing.hood_raw, "neighborhood_id": neighborhood_id,
+            "lat": listing.lat, "lng": listing.lng, "image_count": listing.image_count,
+            "attrs": json.dumps(listing.attrs), "url": listing.url,
+            "posted_at": listing.posted_at, "signature": signature,
+            "repost_group_id": repost_group_id, "concessions": listing.concessions,
+            "body_simhash": body_simhash, "image_hashes": image_hashes or [],
+        },
+    )
+    prior_price = prior[0] if prior else None
+    if listing.price is not None and listing.price != prior_price:
+        conn.execute(
+            "INSERT INTO price_history (cl_post_id, price) VALUES (%s, %s)",
+            (listing.cl_post_id, listing.price),
+        )
+
+
+def hide_listings(conn: psycopg.Connection, post_ids: list[int],
+                  reason: str) -> list[int]:
+    """Reversibly soft-hide scam-suspect listings: stamp hidden_at/hidden_reason
+    (orthogonal to delisted_at — liveness is untouched) so they vanish from every
+    read surface, and record a content-free 'retro' ledger row so they still feed
+    the scam-rate stat. Idempotent; already-hidden ids are skipped. Returns the
+    ids newly hidden."""
+    if not post_ids:
+        return []
+    rows = conn.execute(
+        "UPDATE listings SET hidden_at = now(), hidden_reason = %s "
+        "WHERE cl_post_id = ANY(%s) AND hidden_at IS NULL "
+        "RETURNING cl_post_id",
+        (reason, post_ids),
+    ).fetchall()
+    hidden = [r[0] for r in rows]
+    if hidden:
+        conn.execute(
+            "INSERT INTO rejected_listings (cl_post_id, stage, reason_code) "
+            "SELECT id, 'retro', %s FROM unnest(%s::bigint[]) AS id "
+            "ON CONFLICT (cl_post_id) DO NOTHING",
+            (reason, hidden),
+        )
+    return hidden
+
+
+def unhide_listings(conn: psycopg.Connection, post_ids: list[int]) -> int:
+    """Inverse of hide_listings: clear hidden_at/hidden_reason so rows resurface.
+    The 'retro' ledger row is left in place — the scam-rate stat is a historical
+    record of what was flagged, not current visibility. Returns rows unhidden."""
+    if not post_ids:
+        return 0
+    return conn.execute(
+        "UPDATE listings SET hidden_at = NULL, hidden_reason = NULL "
+        "WHERE cl_post_id = ANY(%s) AND hidden_at IS NOT NULL",
+        (post_ids,),
+    ).rowcount
+
+
+# --- LIFECYCLE (step 8) ----------------------------------------------------
+
+def delist(conn: psycopg.Connection, reasons: dict[int, str]) -> int:
+    """Immediately delist ids whose detail page just returned a removal verdict,
+    recording Craigslist's reason (``{cl_post_id: delist_reason}``)."""
+    if not reasons:
+        return 0
+    cur = conn.execute(
+        "UPDATE listings l SET delisted_at = now(), delist_reason = r.reason "
+        "FROM unnest(%s::bigint[], %s::text[]) AS r(cl_post_id, reason) "
+        "WHERE l.cl_post_id = r.cl_post_id AND l.delisted_at IS NULL",
+        (list(reasons), list(reasons.values())),
+    )
+    return cur.rowcount
+
+
+def sweep_absent(conn: psycopg.Connection, present_ids: list[int],
+                 miss_limit: int = settings.miss_limit) -> int:
+    """Increment miss_count for active listings absent this cycle, delisting
+    those that reach miss_limit. Returns the number newly delisted. The removal
+    reason is unknown at sweep time (the URL isn't re-fetched here) — a follow-up
+    recheck backfills delist_reason via ``delists_needing_reason``."""
+    conn.execute(
+        "UPDATE listings SET miss_count = miss_count + 1 "
+        "WHERE delisted_at IS NULL AND NOT (cl_post_id = ANY(%s))",
+        (present_ids,),
+    )
+    cur = conn.execute(
+        "UPDATE listings SET delisted_at = now() "
+        "WHERE delisted_at IS NULL AND miss_count >= %s",
+        (miss_limit,),
+    )
+    return cur.rowcount
+
+
+def delists_needing_reason(conn: psycopg.Connection, limit: int) -> list[tuple[int, str]]:
+    """Recently sweep-delisted listings still missing a removal reason, newest
+    first, up to ``limit`` (the per-cycle recheck cap). Bounded to the trailing
+    7 days so this stays a small, self-healing backlog: delists deferred past the
+    cap (or whose recheck fetch failed) are retried here next cycle, and anything
+    older than the window is abandoned rather than re-fetched forever."""
+    rows = conn.execute(
+        "SELECT cl_post_id, url FROM listings "
+        "WHERE delisted_at IS NOT NULL AND delist_reason IS NULL "
+        "AND delisted_at >= now() - interval '7 days' "
+        "ORDER BY delisted_at DESC LIMIT %s",
+        (limit,),
+    ).fetchall()
+    return [(r[0], r[1]) for r in rows]
+
+
+def set_delist_reason(conn: psycopg.Connection, reasons: dict[int, str]) -> None:
+    """Backfill delist_reason on already-delisted ids (sweep recheck). Only touches
+    rows still missing a reason, so a stale recheck can't clobber a fresh verdict."""
+    if not reasons:
+        return
+    conn.execute(
+        "UPDATE listings l SET delist_reason = r.reason "
+        "FROM unnest(%s::bigint[], %s::text[]) AS r(cl_post_id, reason) "
+        "WHERE l.cl_post_id = r.cl_post_id AND l.delist_reason IS NULL",
+        (list(reasons), list(reasons.values())),
+    )

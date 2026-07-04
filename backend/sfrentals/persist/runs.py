@@ -1,0 +1,56 @@
+"""scrape_runs bookkeeping: start/finish, orphan reconciliation, and the
+parser-drift null-rate baseline (DESIGN §4 step 10)."""
+from __future__ import annotations
+
+import json
+
+import psycopg
+
+
+def reconcile_orphaned_runs(conn: psycopg.Connection) -> int:
+    """Flip any 'running' row left over from a crashed process to 'interrupted'.
+    Safe to call at the start of every cycle: the scheduler runs with
+    max_instances=1, so a 'running' row seen here can only be an orphan from a
+    process that died before reaching finish_run."""
+    cur = conn.execute(
+        "UPDATE scrape_runs SET status = 'interrupted', "
+        "finished_at = COALESCE(finished_at, now()) WHERE status = 'running'"
+    )
+    return cur.rowcount
+
+
+def start_run(conn: psycopg.Connection) -> int:
+    return conn.execute(
+        "INSERT INTO scrape_runs (started_at, status) VALUES (now(), 'running') "
+        "RETURNING id"
+    ).fetchone()[0]
+
+
+def finish_run(conn: psycopg.Connection, run_id: int, status: str,
+               *, pages: int = 0, new: int = 0, delisted: int = 0,
+               rejected_rule: int = 0, rejected_llm: int = 0,
+               parse_errors: int = 0, llm_failopen: int = 0,
+               null_rates: dict[str, float] | None = None,
+               error: str | None = None) -> None:
+    conn.execute(
+        "UPDATE scrape_runs SET finished_at = now(), status = %s, pages_fetched = %s, "
+        "new_count = %s, delisted_count = %s, rejected_rule = %s, rejected_llm = %s, "
+        "parse_errors = %s, llm_failopen = %s, null_rates = %s, error = %s WHERE id = %s",
+        (status, pages, new, delisted, rejected_rule, rejected_llm, parse_errors,
+         llm_failopen, json.dumps(null_rates) if null_rates else None, error, run_id),
+    )
+
+
+def previous_null_rates(conn: psycopg.Connection, before_run_id: int) -> dict[str, float] | None:
+    """Parser-drift baseline (review #26): the most recent completed run's
+    per-field NULL rates before ``before_run_id``. None with no prior
+    completed run, or one that recorded no rates (pre-migration history, or a
+    cycle with no new listings to measure) -- callers fall back to an
+    absolute-only drift check in that case."""
+    row = conn.execute(
+        "SELECT null_rates FROM scrape_runs "
+        "WHERE id < %s AND finished_at IS NOT NULL "
+        "ORDER BY id DESC LIMIT 1",
+        (before_run_id,),
+    ).fetchone()
+    return row[0] if row and row[0] else None

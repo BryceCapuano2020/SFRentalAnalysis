@@ -1,0 +1,40 @@
+"""Database writes for the pipeline: diff, upsert, price history, rejected
+ledger, repost chaining, lifecycle, and scrape_runs (DESIGN §4 steps 5-10).
+
+Split along seams into submodules (lifecycle/scam_corpus/regate/runs/
+matviews); re-exported here so every call site keeps using ``persist.X``
+unchanged."""
+from __future__ import annotations
+
+from ..config import settings
+from .lifecycle import (delist, delists_needing_reason, hide_listings,
+                        known_ids, record_rejected, set_delist_reason,
+                        sweep_absent, touch_seen, unhide_listings,
+                        upsert_listing)
+from .matviews import refresh_matviews
+from .regate import comp_median, regate_below_market
+from .runs import (finish_run, previous_null_rates, reconcile_orphaned_runs,
+                   start_run)
+from .scam_corpus import (REPOST_LOOKBACK, backfill_repost_groups,
+                          body_dup_signal, build_scam_context,
+                          image_dup_signal, match_repost_group,
+                          repost_group_size)
+
+__all__ = [
+    "settings",
+    # lifecycle
+    "known_ids", "touch_seen", "record_rejected", "upsert_listing",
+    "hide_listings", "unhide_listings", "delist", "sweep_absent",
+    "delists_needing_reason", "set_delist_reason",
+    # scam_corpus
+    "REPOST_LOOKBACK", "match_repost_group", "backfill_repost_groups",
+    "body_dup_signal", "image_dup_signal", "repost_group_size",
+    "build_scam_context",
+    # regate
+    "comp_median", "regate_below_market",
+    # runs
+    "reconcile_orphaned_runs", "start_run", "finish_run",
+    "previous_null_rates",
+    # matviews
+    "refresh_matviews",
+]

@@ -1,0 +1,188 @@
+"""Repost chaining and duplicate-fingerprint corpus signals feeding the scam
+gate (DESIGN §4 step 7, §5 step 5)."""
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timedelta, timezone
+
+import psycopg
+
+from ..models import ParsedListing
+from ..scam import fingerprint, rules
+from ..scam.context import ScamContext
+from ..scam.rules import Comp
+from ..scraper import repost
+
+REPOST_LOOKBACK = timedelta(days=90)
+
+
+# --- REPOST CHAINING (step 7) ---------------------------------------------
+
+def match_repost_group(conn: psycopg.Connection, signature: str | None) -> uuid.UUID | None:
+    """Find a matching listing — ACTIVE, or delisted <=90d — whose signature
+    shares this one's geohash cell and near-identical simhash; return its
+    repost_group_id (minting one if absent). Matching actives groups concurrent
+    duplicates (same unit posted many times at once), delisted ones chain
+    relists. None when no match."""
+    if not signature:
+        return None
+    geohash = signature.split(":")[0]
+    since = datetime.now(timezone.utc) - REPOST_LOOKBACK
+    rows = conn.execute(
+        "SELECT cl_post_id, signature, repost_group_id FROM listings "
+        "WHERE (delisted_at IS NULL OR delisted_at >= %s) "
+        "AND signature LIKE %s",
+        (since, f"{geohash}:%"),
+    ).fetchall()
+    for post_id, cand_sig, group_id in rows:
+        if repost.matches(signature, cand_sig):
+            if group_id is None:
+                group_id = uuid.uuid4()
+                conn.execute(
+                    "UPDATE listings SET repost_group_id = %s WHERE cl_post_id = %s",
+                    (group_id, post_id),
+                )
+            return group_id
+    return None
+
+
+def backfill_repost_groups(conn: psycopg.Connection) -> int:
+    """Idempotently group EXISTING active duplicates that predate concurrent-
+    listing matching. Within each geohash cell, union active listings whose
+    simhashes are within the Hamming threshold and assign every multi-member
+    cluster a repost_group_id (reusing any member's existing id). Returns the
+    count of listings updated; re-running is a no-op. Grouping needs the Python
+    simhash, so this can't be a pure-SQL migration — run once post-deploy."""
+    rows = conn.execute(
+        "SELECT cl_post_id, signature, repost_group_id FROM listings "
+        "WHERE delisted_at IS NULL AND signature IS NOT NULL"
+    ).fetchall()
+    cells: dict[str, list[tuple[int, str, uuid.UUID | None]]] = {}
+    for pid, sig, gid in rows:
+        cells.setdefault(sig.split(":")[0], []).append((pid, sig, gid))
+
+    updated = 0
+    for members in cells.values():
+        if len(members) < 2:
+            continue
+        # Union-find over the cell by simhash proximity.
+        parent = {pid: pid for pid, _, _ in members}
+
+        def find(x: int) -> int:
+            while parent[x] != x:
+                parent[x] = parent[parent[x]]
+                x = parent[x]
+            return x
+
+        for i in range(len(members)):
+            for j in range(i + 1, len(members)):
+                if repost.matches(members[i][1], members[j][1]):
+                    parent[find(members[i][0])] = find(members[j][0])
+
+        clusters: dict[int, list[tuple[int, uuid.UUID | None]]] = {}
+        for pid, _, gid in members:
+            clusters.setdefault(find(pid), []).append((pid, gid))
+
+        for cluster in clusters.values():
+            if len(cluster) < 2:
+                continue
+            group_id = next((g for _, g in cluster if g is not None), None) \
+                or uuid.uuid4()
+            stale = [pid for pid, g in cluster if g != group_id]
+            if stale:
+                conn.execute(
+                    "UPDATE listings SET repost_group_id = %s "
+                    "WHERE cl_post_id = ANY(%s)",
+                    (group_id, stale),
+                )
+                updated += len(stale)
+    return updated
+
+
+# --- DUP FINGERPRINT SIGNALS (read-only; consumed by the later gate) -------
+
+def body_dup_signal(conn: psycopg.Connection, simhash: int | None,
+                    exclude_post_id: int) -> dict:
+    """Near-dup body signal over ACTIVE listings: how many share ~this body
+    (Hamming <= BODY_HAMMING_THRESHOLD), across how many neighborhoods, and the
+    asking-price spread among them (ring templates recycled at varied prices).
+
+    4-band blocking (indexed sh_band* equality) narrows to candidates without a
+    full-table hamming scan; exact hamming is then applied in Python over that
+    small candidate set."""
+    empty = {"n_matches": 0, "n_distinct_hoods": 0, "price_spread": 0}
+    if simhash is None:
+        return empty
+    b0, b1, b2, b3 = fingerprint.simhash_bands(simhash)
+    rows = conn.execute(
+        "SELECT body_simhash, neighborhood_id, price FROM listings "
+        "WHERE cl_post_id <> %s AND delisted_at IS NULL AND body_simhash IS NOT NULL "
+        "AND (sh_band0 = %s OR sh_band1 = %s OR sh_band2 = %s OR sh_band3 = %s)",
+        (exclude_post_id, b0, b1, b2, b3),
+    ).fetchall()
+    matched, hoods, prices = 0, set(), []
+    for sh, hood, price in rows:
+        if fingerprint.hamming(sh, simhash) <= fingerprint.BODY_HAMMING_THRESHOLD:
+            matched += 1
+            if hood is not None:
+                hoods.add(hood)
+            if price is not None:
+                prices.append(price)
+    return {"n_matches": matched, "n_distinct_hoods": len(hoods),
+            "price_spread": (max(prices) - min(prices)) if prices else 0}
+
+
+def image_dup_signal(conn: psycopg.Connection, hashes: list[int],
+                     exclude_post_id: int) -> dict:
+    """Photo-reuse signal over ACTIVE listings: how many share >=1 identical
+    dhash, across how many neighborhoods. Exact array overlap (&&) is enough for
+    v1 — dhash collisions across genuinely different photos are rare, so per-hash
+    hamming isn't warranted yet."""
+    if not hashes:
+        return {"n_matches": 0, "n_distinct_hoods": 0}
+    rows = conn.execute(
+        "SELECT neighborhood_id FROM listings "
+        "WHERE cl_post_id <> %s AND delisted_at IS NULL AND image_hashes && %s::bigint[]",
+        (exclude_post_id, hashes),
+    ).fetchall()
+    return {"n_matches": len(rows),
+            "n_distinct_hoods": len({h for (h,) in rows if h is not None})}
+
+
+def repost_group_size(conn: psycopg.Connection, signature: str | None) -> int:
+    """Read-only count of active/recent listings whose signature repost-matches
+    this one (same physical unit relisted or concurrently duplicated). Never
+    mints a group id — match_repost_group owns that at write time. Excludes the
+    listing itself (a NEW post isn't in ``listings`` yet)."""
+    if not signature:
+        return 0
+    geohash = signature.split(":")[0]
+    since = datetime.now(timezone.utc) - REPOST_LOOKBACK
+    rows = conn.execute(
+        "SELECT signature FROM listings "
+        "WHERE (delisted_at IS NULL OR delisted_at >= %s) AND signature LIKE %s",
+        (since, f"{geohash}:%"),
+    ).fetchall()
+    return sum(1 for (sig,) in rows if repost.matches(signature, sig))
+
+
+# --- SCAM CONTEXT ASSEMBLY (scam gate, step 5) ----------------------------
+
+def build_scam_context(conn: psycopg.Connection, listing: ParsedListing,
+                       comp: Comp | None, rule: rules.RuleResult,
+                       signature: str | None = None,
+                       image_hashes: list[int] | None = None) -> ScamContext:
+    """Bundle a listing's stage-2 evidence. The corpus dup/repost queries fire
+    ONLY for rule-ambiguous rows — auto-pass/reject rows carry just the cheap
+    fields (comp, rule, price/sqft) and never touch the DB here."""
+    ppsf = (listing.price / listing.sqft
+            if listing.price and listing.sqft else None)
+    if rule.decision != "ambiguous":
+        return ScamContext(listing, comp, rule, price_per_sqft=ppsf)
+    body_simhash = fingerprint.simhash64(listing.body or "")
+    return ScamContext(
+        listing, comp, rule, price_per_sqft=ppsf,
+        repost_group_size=repost_group_size(conn, signature),
+        body_dup=body_dup_signal(conn, body_simhash, listing.cl_post_id),
+        image_dup=image_dup_signal(conn, image_hashes or [], listing.cl_post_id),
+    )
