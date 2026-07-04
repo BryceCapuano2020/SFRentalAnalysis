@@ -79,10 +79,12 @@ def test_price_gate_boundaries_are_plausible(price):
     ("Cozy space", "private room available now, shared bath"),
     ("Great location", "rooms available in a Victorian"),
 ])
-def test_room_offer_auto_rejects(title, body):
-    # Priced like a real apartment ($1,800) but still a room → rejected.
+def test_room_offer_escalates_to_llm(title, body):
+    # Priced like a real apartment ($1,800) but reads like a room offer. Real
+    # SF in-law/ADU/legal-room stock exists, so this defers to the LLM rather
+    # than auto-rejecting (a false reject is unrecoverable, §6).
     r = rules.evaluate(mk(title=title, body=body, price=1800))
-    assert r.decision == "reject" and r.reason_code == "room_not_apartment"
+    assert r.decision == "ambiguous" and r.reason_code == "room_not_apartment"
 
 
 @pytest.mark.parametrize("title,body", [

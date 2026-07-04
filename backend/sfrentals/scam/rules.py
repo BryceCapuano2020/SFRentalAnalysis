@@ -4,9 +4,10 @@ High-precision auto-REJECT signals only — false positives are unrecoverable
 (§6), so anything short of a strong signal is deferred to the LLM as
 'ambiguous'. Obvious-clean listings auto-PASS.
 
-Three gates keep the dataset apartment-pure: a hard price floor (scam bait /
-miscategorized posts), a room/SRO keyword rule (private rooms mislabeled as
-apartments), and a comps-based below-market rule (self-gating — inert until a
+Three signals keep the dataset apartment-pure: a hard price floor (scam bait /
+miscategorized posts, auto-reject), a room/SRO keyword rule (private rooms
+mislabeled as apartments — deferred to the LLM, since real in-law/ADU/legal-room
+stock exists), and a comps-based below-market rule (self-gating — inert until a
 neighborhood has a trustworthy comp sample).
 """
 from __future__ import annotations
@@ -38,8 +39,9 @@ _EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 _PHONE = re.compile(r"\b\d{3}[\s.\-]\d{3}[\s.\-]\d{4}\b")
 
 # --- Room / SRO offers miscategorized as apartments ---
-# Strong, high-precision offer phrasing only — auto-reject. Word boundaries keep
-# it off "bedroom", "living room", or a passing "roommate" in a normal listing.
+# Strong offer phrasing, but real SF in-law/ADU/legal-room stock exists, so this
+# defers to the LLM rather than auto-rejecting. Word boundaries keep it off
+# "bedroom", "living room", or a passing "roommate" in a normal listing.
 _ROOM_OFFER = re.compile(
     r"\bSRO\b"
     r"|\b(?:private|single|furnished)\s+room\b"
@@ -126,10 +128,13 @@ def evaluate(listing: ParsedListing, comp: Comp | None = None) -> RuleResult:
     if not has_photos and (_OFFPLATFORM_FUNNEL.search(text)
                            or _EMAIL.search(text) or _PHONE.search(text)):
         return RuleResult("reject", "offplatform_no_photos")
-    # Room / SRO offer mislabeled as an apartment (checked before auto-PASS so a
-    # plausibly-priced room with photos is still rejected).
+    # Room / SRO offer mislabeled as an apartment. Real SF in-law/ADU/legal-room
+    # stock exists, so this is too noisy to auto-reject (a false reject is
+    # unrecoverable, §6) — defer to the LLM, which can tell a genuine studio/
+    # in-law unit from an actual shared-room offer. Checked before auto-PASS so
+    # a plausibly-priced room with photos still gets LLM scrutiny.
     if _ROOM_OFFER.search(text):
-        return RuleResult("reject", "room_not_apartment")
+        return RuleResult("ambiguous", "room_not_apartment")
     # Comps-based below-market signal. Provenance decides how hard we push: a
     # neighborhood x beds comp is trustworthy enough to auto-reject a deep
     # discount; a citywide fallback only ever defers to the LLM (see factors).
