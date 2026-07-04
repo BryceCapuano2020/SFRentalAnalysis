@@ -168,6 +168,33 @@ class _FailopenBackend:
         return [llm.FAILOPEN] * len(ctxs)
 
 
+class _CleanBackend:
+    """Stage-2 Backend that clears every ambiguous listing (a normal, healthy
+    gate) -- used by the parser-drift tests so drift is the only thing that
+    can degrade the run."""
+
+    def classify(self, ctxs):
+        return [llm.LLMVerdict("clean", 0.9, "clean_signals")] * len(ctxs)
+
+
+class _LogSpy:
+    """Stand-in for pipeline.log: records warning() calls for assertions
+    (structlog's PrintLoggerFactory writes straight to stdout, so caplog can't
+    intercept it)."""
+
+    def __init__(self):
+        self.warnings = []
+
+    def warning(self, event, **kw):
+        self.warnings.append((event, kw))
+
+    def info(self, *a, **k):
+        pass
+
+    def error(self, *a, **k):
+        pass
+
+
 def test_run_cycle_failopen_marks_run_degraded(db, monkeypatch):
     # A single ambiguous NEW listing (phone + photos) reaches the stage-2 LLM,
     # which fail-opens → admitted unjudged. The cycle must count it and record
@@ -189,6 +216,67 @@ def test_run_cycle_failopen_marks_run_degraded(db, monkeypatch):
     assert db.execute(
         "SELECT status, llm_failopen FROM scrape_runs WHERE id=%s", (res.run_id,)
     ).fetchone() == ("degraded", 1)
+
+
+def test_null_rates_recorded_on_normal_run(db, monkeypatch):
+    # review #26: a cleanly parsed listing (every drift-tracked field present)
+    # must record an all-zero null_rates row -- the baseline later cycles are
+    # compared against.
+    item = IndexItem(cl_post_id=1, subarea="sfc", url="u/1", price=2200)
+    parsed = ParsedListing(cl_post_id=1, subarea="sfc", url="u/1", title="Cozy 1BR",
+                           body=_UNIT_BODY, price=2200, beds=1, baths=1.0, sqft=650,
+                           lat=37.7749, lng=-122.4194, image_count=0)
+    monkeypatch.setattr(index, "fetch", lambda client: [item])
+    monkeypatch.setattr(detail, "classify_removal", lambda code, html: detail.UNKNOWN)
+    monkeypatch.setattr(detail, "parse", lambda html, it: parsed)
+    monkeypatch.setattr(pipeline, "_capture_images", lambda *a, **k: ([], 0))
+
+    client = _FakeClient({"u/1": (200, "<html></html>")})
+    res = pipeline.run_cycle(client=client, backend=_CleanBackend())
+
+    assert res.status == "ok"
+    null_rates = db.execute(
+        "SELECT null_rates FROM scrape_runs WHERE id=%s", (res.run_id,)
+    ).fetchone()[0]
+    assert null_rates == {"price": 0.0, "beds": 0.0, "sqft": 0.0, "lat": 0.0, "lng": 0.0}
+
+
+def test_parser_drift_degrades_run_and_warns(db, monkeypatch):
+    # review #26: a renamed price selector NULLs price on every parsed listing
+    # this cycle while nothing else looks wrong -- must warn AND degrade the
+    # run, judged against a clean prior-run baseline.
+    base_item = IndexItem(cl_post_id=1, subarea="sfc", url="u/1", price=2200)
+    base_parsed = ParsedListing(cl_post_id=1, subarea="sfc", url="u/1", title="Cozy 1BR",
+                                body=_UNIT_BODY, price=2200, beds=1, baths=1.0, sqft=650,
+                                lat=37.7749, lng=-122.4194, image_count=0)
+    monkeypatch.setattr(index, "fetch", lambda client: [base_item])
+    monkeypatch.setattr(detail, "classify_removal", lambda code, html: detail.UNKNOWN)
+    monkeypatch.setattr(detail, "parse", lambda html, it: base_parsed)
+    monkeypatch.setattr(pipeline, "_capture_images", lambda *a, **k: ([], 0))
+    baseline_res = pipeline.run_cycle(
+        client=_FakeClient({"u/1": (200, "<html></html>")}), backend=_CleanBackend())
+    assert baseline_res.status == "ok"
+
+    # Same parser, but the price selector now comes back empty for every listing.
+    drift_item = IndexItem(cl_post_id=2, subarea="sfc", url="u/2", price=None)
+    drift_parsed = ParsedListing(cl_post_id=2, subarea="sfc", url="u/2", title="Sunny 2BR",
+                                 body=_UNIT_BODY, price=None, beds=2, baths=1.0, sqft=800,
+                                 lat=37.7749, lng=-122.4194, image_count=0)
+    monkeypatch.setattr(index, "fetch", lambda client: [drift_item])
+    monkeypatch.setattr(detail, "parse", lambda html, it: drift_parsed)
+    spy = _LogSpy()
+    monkeypatch.setattr(pipeline, "log", spy)
+
+    res = pipeline.run_cycle(
+        client=_FakeClient({"u/2": (200, "<html></html>")}), backend=_CleanBackend())
+
+    assert res.status == "degraded"
+    assert db.execute(
+        "SELECT status, null_rates FROM scrape_runs WHERE id=%s", (res.run_id,)
+    ).fetchone() == ("degraded", {"price": 1.0, "beds": 0.0, "sqft": 0.0,
+                                  "lat": 0.0, "lng": 0.0})
+    assert [kw for event, kw in spy.warnings if event == "parser_drift_suspected"] == [
+        {"field": "price", "rate": 1.0, "baseline": 0.0}]
 
 
 def test_reconcile_orphaned_runs_marks_interrupted(db):

@@ -29,6 +29,13 @@ IMAGE_FETCH_BUDGET = 60
 # NULL and are retried next cycle via persist.delists_needing_reason (7-day bound).
 MAX_DELIST_RECHECKS = 20
 
+# Parser-drift detection (review #26): fields a selector rename could silently
+# NULL out. A field's NULL rate is "suspected drift" when it's high in
+# absolute terms AND has jumped materially over the prior run's baseline.
+DRIFT_FIELDS = ("price", "beds", "sqft", "lat", "lng")
+DRIFT_ABS_THRESHOLD = 0.5
+DRIFT_JUMP_THRESHOLD = 0.3
+
 
 def _capture_images(client: PoliteClient, urls: list[str], post_id: int,
                     budget: int) -> tuple[list[int], int]:
@@ -89,6 +96,34 @@ def _recheck_delist_reasons(client: PoliteClient, conn) -> Counter:
     return _apply_delist_reasons(conn, _gather_delist_reasons(client, conn))
 
 
+def _null_rates(parsed_list: list) -> dict[str, float]:
+    """Per-field NULL fraction over this cycle's freshly parsed listings -- the
+    signal a renamed parser selector would corrupt while the run still looks
+    healthy. Empty with no new listings this cycle (no signal, not a 0% floor)."""
+    if not parsed_list:
+        return {}
+    n = len(parsed_list)
+    return {f: sum(getattr(p, f) is None for p in parsed_list) / n
+            for f in DRIFT_FIELDS}
+
+
+def _drifted_fields(rates: dict[str, float],
+                    baseline: dict[str, float] | None) -> list[str]:
+    """Fields whose NULL rate looks like parser drift this cycle: high in
+    absolute terms, and -- once a baseline exists -- materially above it (a
+    field that's always sparse, e.g. sqft, isn't drift on its own). With no
+    baseline (first run, or pre-migration history), the absolute check alone
+    decides."""
+    drifted = []
+    for name, rate in rates.items():
+        if rate < DRIFT_ABS_THRESHOLD:
+            continue
+        base = 0.0 if baseline is None else baseline.get(name, 0.0)
+        if baseline is None or rate >= base + DRIFT_JUMP_THRESHOLD:
+            drifted.append(name)
+    return drifted
+
+
 @dataclass
 class CycleResult:
     run_id: int
@@ -122,6 +157,7 @@ class _Gathered:
     verdicts: list
     img_hashes: dict[int, list[int]]
     delist_reasons: dict[int, str]     # gathered, not yet persisted
+    null_rates: dict[str, float]       # per-field NULL fraction (parser drift)
 
 
 def run_cycle(client: PoliteClient | None = None, backend=None,
@@ -203,6 +239,8 @@ def _gather(client: PoliteClient, backend, dsn: str | None,
                 res.parse_errors += 1
                 log.warning("parse_error", post_id=it.cl_post_id, err=str(exc))
 
+        null_rates = _null_rates(parsed_list)
+
         # Resolve neighborhood + comp median up front so the below-market
         # rule has context; reuse the hood on persist (no second lookup).
         hoods = {
@@ -251,6 +289,7 @@ def _gather(client: PoliteClient, backend, dsn: str | None,
         items=items, listing_ids=listing_ids, present_known=present_known,
         removed=removed, parsed_list=parsed_list, hoods=hoods, sigs=sigs,
         verdicts=verdicts, img_hashes=img_hashes, delist_reasons=delist_reasons,
+        null_rates=null_rates,
     )
 
 
@@ -314,12 +353,22 @@ def _persist_cycle(dsn: str | None, run_id: int, res: CycleResult, backend,
         # run "succeeded" but its scam verdicts are untrustworthy, so degrade
         # (blocked/error keep precedence, set in the except handlers in _run).
         res.status = "degraded" if res.llm_failopen else "ok"
+
+        # Parser-drift check (review #26): a renamed selector can NULL a field
+        # on every parsed listing while the cycle otherwise looks healthy.
+        # Compare this cycle's rates against the last completed run's baseline.
+        baseline = persist.previous_null_rates(conn, run_id)
+        for f in _drifted_fields(g.null_rates, baseline):
+            log.warning("parser_drift_suspected", field=f, rate=g.null_rates[f],
+                       baseline=(baseline or {}).get(f, 0.0))
+            res.status = "degraded"
+
         persist.finish_run(
             conn, run_id, res.status, pages=res.pages, new=res.new,
             delisted=res.delisted,
             rejected_rule=res.rejected_rule + res.rejected_regate,
             rejected_llm=res.rejected_llm, parse_errors=res.parse_errors,
-            llm_failopen=res.llm_failopen,
+            llm_failopen=res.llm_failopen, null_rates=g.null_rates,
         )
 
 
