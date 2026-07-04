@@ -15,8 +15,7 @@ class Settings:
     category: str = "apa"
     area_id: int = 1  # sfbay areaId in the CL search API
     user_agent: str = (
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36"
+        "SFRentalAnalytics/1.0 (personal market research; contact: bryce.capuano@gmail.com)"
     )
     # Politeness (DESIGN §4): 1 req / 2-3s jittered, backoff, halt on repeated 403.
     min_delay_s: float = 2.0

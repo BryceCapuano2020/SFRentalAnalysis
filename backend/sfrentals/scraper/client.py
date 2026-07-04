@@ -29,7 +29,10 @@ class PoliteClient:
         self._consecutive_403 = 0
         self._first_request = True
         self._client = httpx.Client(
-            headers={"User-Agent": cfg.user_agent},
+            headers={
+                "User-Agent": cfg.user_agent,
+                "From": "bryce.capuano@gmail.com",
+            },
             timeout=cfg.request_timeout_s,
             follow_redirects=True,
         )
