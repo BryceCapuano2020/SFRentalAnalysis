@@ -8,6 +8,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 import psycopg
+from psycopg.rows import dict_row
 
 from .. import comps, leverage
 from ..config import settings
@@ -1193,25 +1194,96 @@ def market(conn: psycopg.Connection) -> dict:
     price-cut prevalence + median cut; per-amenity share and beds-standardized
     price gap; reposted share; and disclosure coverage for the churned-in
     amenity fields (laundry/parking/housing_type have no backfill, so coverage
-    grows over time — surface it so shares are read in context)."""
-    by_beds = [
-        {"beds": b, "label": "3+" if b == 3 else str(b), "count": n,
-         "p10": round(p10), "p25": round(p25), "median": round(med),
-         "p75": round(p75), "p90": round(p90)}
-        for b, n, p10, p25, med, p75, p90 in conn.execute(
+    grows over time — surface it so shares are read in context).
+
+    by_beds, amenities, reposted_share and coverage all read the same active-
+    listings row set, so they're computed in ONE pass via GROUPING SETS: the
+    empty set "()" aggregates over all active listings (→ reposted_share,
+    coverage, active_total — no price/beds requirement, matching their
+    original scope) and the (bucket) set aggregates per beds-bucket with the
+    price/beds-not-null requirement moved into FILTER clauses (→ by_beds,
+    amenities). Only supply (different date-window scope) and cuts (needs
+    price_history, a different base table) stay as separate scans."""
+    amenity_select = "".join(
+        f""",
+           count(*) FILTER (WHERE price IS NOT NULL AND COALESCE({pred}, false))
+             AS {key}_n_with,
+           percentile_cont(0.5) WITHIN GROUP (ORDER BY price)
+             FILTER (WHERE price IS NOT NULL AND COALESCE({pred}, false))
+             AS {key}_med_with,
+           percentile_cont(0.5) WITHIN GROUP (ORDER BY price)
+             FILTER (WHERE price IS NOT NULL AND NOT COALESCE({pred}, false))
+             AS {key}_med_without"""
+        for key, pred in _AMENITY_PREDICATES.items()
+    )
+    # dict rows: parse by explicit column alias so a SELECT-list reshuffle can
+    # never silently remap values (every column below is aliased).
+    with conn.cursor(row_factory=dict_row) as cur:
+        agg_rows = cur.execute(
             f"""
-            SELECT {_BEDS_BUCKET} AS bucket, count(*),
-                   percentile_cont(0.10) WITHIN GROUP (ORDER BY price),
-                   percentile_cont(0.25) WITHIN GROUP (ORDER BY price),
-                   percentile_cont(0.50) WITHIN GROUP (ORDER BY price),
-                   percentile_cont(0.75) WITHIN GROUP (ORDER BY price),
-                   percentile_cont(0.90) WITHIN GROUP (ORDER BY price)
-            FROM listings
-            WHERE delisted_at IS NULL AND hidden_at IS NULL
-              AND price IS NOT NULL AND beds IS NOT NULL
-            GROUP BY bucket ORDER BY bucket
+            WITH g AS (
+              SELECT repost_group_id, count(*) AS rc FROM listings
+              WHERE repost_group_id IS NOT NULL AND hidden_at IS NULL GROUP BY 1
+            )
+            SELECT
+              GROUPING({_BEDS_BUCKET}) AS rolled_up, {_BEDS_BUCKET} AS bucket,
+              count(*) AS active_total,
+              count(*) FILTER (WHERE price IS NOT NULL) AS priced_total,
+              percentile_cont(0.10) WITHIN GROUP (ORDER BY price)
+                FILTER (WHERE price IS NOT NULL) AS p10,
+              percentile_cont(0.25) WITHIN GROUP (ORDER BY price)
+                FILTER (WHERE price IS NOT NULL) AS p25,
+              percentile_cont(0.50) WITHIN GROUP (ORDER BY price)
+                FILTER (WHERE price IS NOT NULL) AS median,
+              percentile_cont(0.75) WITHIN GROUP (ORDER BY price)
+                FILTER (WHERE price IS NOT NULL) AS p75,
+              percentile_cont(0.90) WITHIN GROUP (ORDER BY price)
+                FILTER (WHERE price IS NOT NULL) AS p90,
+              count(*) FILTER (WHERE g.rc >= 2)::float / NULLIF(count(*), 0)
+                AS reposted_share,
+              count(*) FILTER (WHERE l.attrs ? 'laundry')::float
+                / NULLIF(count(*), 0) AS cov_laundry,
+              count(*) FILTER (WHERE l.attrs ? 'parking')::float
+                / NULLIF(count(*), 0) AS cov_parking,
+              count(*) FILTER (WHERE l.attrs ? 'housing_type')::float
+                / NULLIF(count(*), 0) AS cov_housing
+              {amenity_select}
+            FROM listings l
+            LEFT JOIN g ON g.repost_group_id = l.repost_group_id
+            WHERE l.delisted_at IS NULL AND l.hidden_at IS NULL
+            GROUP BY GROUPING SETS ((), ({_BEDS_BUCKET}))
+            ORDER BY bucket
             """
         ).fetchall()
+
+    # "()" set: one row, all active listings regardless of price/beds nullness.
+    grand = next(r for r in agg_rows if r["rolled_up"] == 1)
+    active_total, reposted_share = grand["active_total"], grand["reposted_share"]
+    cov_laundry = grand["cov_laundry"]
+    cov_parking, cov_housing = grand["cov_parking"], grand["cov_housing"]
+
+    # "(bucket)" set: per-bucket rows. Keep only buckets with a priced+bedded
+    # row (priced_total > 0), matching the original by_beds/amenity queries'
+    # `price IS NOT NULL AND beds IS NOT NULL` WHERE — this drops the NULL-beds
+    # bucket and any all-NULL-price bucket (whose percentiles would be NULL).
+    bucket_rows = [r for r in agg_rows
+                   if r["rolled_up"] == 0 and r["bucket"] is not None
+                   and r["priced_total"] > 0]
+
+    by_beds = [
+        {"beds": r["bucket"], "label": "3+" if r["bucket"] == 3 else str(r["bucket"]),
+         "count": r["priced_total"], "p10": round(r["p10"]), "p25": round(r["p25"]),
+         "median": round(r["median"]), "p75": round(r["p75"]), "p90": round(r["p90"])}
+        for r in bucket_rows
+    ]
+
+    amenities_out = [
+        {"key": key, **_agg_amenity([
+            (r["bucket"], r["priced_total"], r[f"{key}_n_with"],
+             r[f"{key}_med_with"], r[f"{key}_med_without"])
+            for r in bucket_rows
+        ])}
+        for key in _AMENITY_PREDICATES
     ]
 
     supply = [
@@ -1264,49 +1336,6 @@ def market(conn: psycopg.Connection) -> dict:
         WHERE a.delisted_at IS NULL AND a.hidden_at IS NULL
         """
     ).fetchone()
-
-    amenities_out = []
-    for key, pred in _AMENITY_PREDICATES.items():
-        # COALESCE to false: a NULL attrs (or absent jsonb key) is "without", not
-        # NULL — else NOT(NULL) drops those rows from the without-side entirely.
-        has = f"COALESCE({pred}, false)"
-        rows = conn.execute(
-            f"""
-            SELECT {_BEDS_BUCKET} AS bucket, count(*),
-                   count(*) FILTER (WHERE {has}),
-                   percentile_cont(0.5) WITHIN GROUP (ORDER BY price)
-                     FILTER (WHERE {has}),
-                   percentile_cont(0.5) WITHIN GROUP (ORDER BY price)
-                     FILTER (WHERE NOT {has})
-            FROM listings
-            WHERE delisted_at IS NULL AND hidden_at IS NULL
-              AND price IS NOT NULL AND beds IS NOT NULL
-            GROUP BY bucket
-            """
-        ).fetchall()
-        amenities_out.append({"key": key, **_agg_amenity(rows)})
-
-    reposted_share, active_total, cov_laundry, cov_parking, cov_housing = \
-        conn.execute(
-            """
-            WITH g AS (
-              SELECT repost_group_id, count(*) AS rc FROM listings
-              WHERE repost_group_id IS NOT NULL AND hidden_at IS NULL GROUP BY 1
-            )
-            SELECT
-              count(*) FILTER (WHERE g.rc >= 2)::float / NULLIF(count(*), 0),
-              count(*),
-              count(*) FILTER (WHERE l.attrs ? 'laundry')::float
-                / NULLIF(count(*), 0),
-              count(*) FILTER (WHERE l.attrs ? 'parking')::float
-                / NULLIF(count(*), 0),
-              count(*) FILTER (WHERE l.attrs ? 'housing_type')::float
-                / NULLIF(count(*), 0)
-            FROM listings l
-            LEFT JOIN g ON g.repost_group_id = l.repost_group_id
-            WHERE l.delisted_at IS NULL AND l.hidden_at IS NULL
-            """
-        ).fetchone()
 
     r4 = lambda x: round(x, 4) if x is not None else 0.0
     return {
