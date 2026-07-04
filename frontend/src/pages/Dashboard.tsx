@@ -1,6 +1,7 @@
 // Dashboard: global filters drive trend, comparison, velocity, distribution,
 // inventory and scam-rate views (DESIGN.md §9).
 
+import { Link } from 'react-router-dom';
 import { Chart } from '../components/Chart';
 import { FilterBar } from '../components/FilterBar';
 import { MarketPulse } from '../components/MarketPulse';
@@ -78,7 +79,12 @@ export function Dashboard() {
         <Stat
           label="Median rent"
           value={fmtUsd(medianRent)}
-          sub="active median, current filter"
+          sub={
+            <>
+              Craigslist sub-market ·{' '}
+              <Link to="/methodology">methodology</Link>
+            </>
+          }
         />
         <Stat
           label="Active inventory"

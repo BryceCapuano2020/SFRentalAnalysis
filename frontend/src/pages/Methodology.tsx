@@ -26,6 +26,21 @@ export function Methodology() {
         </p>
       </header>
 
+      {/* Static: source disclosure comes first — the reader should know the
+          data's scope before any derived number below carries weight. */}
+      <section className="meth-section">
+        <div className="eyebrow">Source & scope</div>
+        <h2 className="meth-h2">What this data is — and isn't</h2>
+        <p className="meth-lede">
+          Every number here comes from <b>Craigslist listings only</b>. That
+          misses professionally managed and higher-end buildings and skews
+          toward small-landlord stock. Scam filtering removes far-below-market
+          posts, so published medians run higher than the raw Craigslist
+          stream. Treat these figures as a directional read of the Craigslist
+          sub-market, not the whole SF rental market.
+        </p>
+      </section>
+
       {isLoading && <div className="state">Loading…</div>}
       {isError && (
         <div className="state err">
