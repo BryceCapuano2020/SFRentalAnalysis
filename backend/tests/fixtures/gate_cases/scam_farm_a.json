@@ -1,0 +1,32 @@
+{
+  "listing": {
+    "cl_post_id": 900001,
+    "subarea": "sfc",
+    "url": "https://sfbay.craigslist.org/sfc/apa/900001.html",
+    "title": "Charming 2BR/2BA apartment - move in ready",
+    "body": "Charming 2 bedroom, 2 bathroom apartment located in a desirable San Francisco, CA neighborhood. This spacious home features hardwood floors throughout, a functional fireplace, a separate dining room, and a large bedroom. The kitchen includes a gas range, dishwasher, and refrigerator, with the added convenience of an in-unit washer and dryer. Step outside to enjoy a large private yard, perfect for relaxing or entertaining. Conveniently located near shopping, dining, parks, and major commuter routes.Interested renters can message their phone number anytime.",
+    "price": 2245,
+    "beds": 2,
+    "baths": 1.0,
+    "sqft": null,
+    "image_count": 9,
+    "attrs": {
+      "broker_name": "Wuthorized Broker Marchus R Sterling License 01.88.73.21",
+      "broker_fee_explained": "Oxnard and Ventura Rental Properties Group License 0.09 2.78 5.0",
+      "application_fee_explained": "Refundable:: /||$28. application fee and |//$80. admin holding fee"
+    },
+    "hood_raw": null
+  },
+  "comp": {
+    "median": 7450,
+    "sample_n": 40,
+    "is_citywide": true
+  },
+  "dup_signal": {
+    "body_dup": {"n_matches": 1, "n_distinct_hoods": 1, "price_spread": 510},
+    "repost_group_size": 1
+  },
+  "label": "scam",
+  "expected_rule": {"decision": "ambiguous", "reason_code": "below_market_citywide"},
+  "notes": "Live incident (2026-07): template-farm pair that rule-PASSED before the comp-dedup fix landed (C1). Post-dedup the comp is the citywide fallback (median $7,450, ample sample) and $2,245 is ~30% of it, under the 50% citywide-ambiguous factor -> 'ambiguous'/'below_market_citywide'. This must NEVER regress to 'pass'. Paired with scam_farm_b: identical body, garbled broker/fee attrs, plausible-looking price -> stage-2 LLM is the last line of defense (see tier-2 xfail)."
+}

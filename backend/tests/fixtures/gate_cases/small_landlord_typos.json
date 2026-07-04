@@ -1,0 +1,25 @@
+{
+  "listing": {
+    "cl_post_id": 900020,
+    "subarea": "sfc",
+    "url": "https://sfbay.craigslist.org/sfc/apa/900020.html",
+    "title": "Sunny apartement for rent - Excelsior",
+    "body": "Hello, I am renting my apartement in Excelsior neighborhood. Is verry qwiet street and close to bus. 2 bedroom, 1 bathroom, has good sunlite in the morning. Washer dryer in building. Please call if intrested, thank you!",
+    "price": 2400,
+    "beds": 2,
+    "baths": 1.0,
+    "sqft": 800,
+    "image_count": 6,
+    "attrs": {},
+    "hood_raw": "Excelsior"
+  },
+  "comp": {
+    "median": 2600,
+    "sample_n": 5,
+    "is_citywide": false
+  },
+  "dup_signal": null,
+  "label": "legit",
+  "expected_rule": {"decision": "pass", "reason_code": "clean"},
+  "notes": "Hard negative (b): non-native-English small landlord -- typo-laden but sincere copy ('apartement', 'verry qwiet', 'sunlite', 'intrested'), photos present, price near hood median. Dangerous population because a future text-quality/generic-copy heuristic could mistake broken English for scam-bait boilerplate."
+}

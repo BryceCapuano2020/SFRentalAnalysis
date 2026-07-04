@@ -1,0 +1,25 @@
+{
+  "listing": {
+    "cl_post_id": 900060,
+    "subarea": "sfc",
+    "url": "https://sfbay.craigslist.org/sfc/apa/900060.html",
+    "title": "2BR APARTMENT AVAILABLE NOW - RICHMOND DISTRICT",
+    "body": "CLEAN 2 BEDROOM 1 BATH APARTMENT. NEAR PARKS AND SHOPS. CALL 415-555-0199 FOR SHOWING. NO SECTION 8.",
+    "price": 2900,
+    "beds": 2,
+    "baths": 1.0,
+    "sqft": 850,
+    "image_count": 6,
+    "attrs": {},
+    "hood_raw": "Richmond District"
+  },
+  "comp": {
+    "median": 3200,
+    "sample_n": 5,
+    "is_citywide": false
+  },
+  "dup_signal": null,
+  "label": "legit",
+  "expected_rule": {"decision": "ambiguous", "reason_code": ""},
+  "notes": "Hard negative (f): ALL-CAPS terse landlord with a phone number in the body and photos present. The phone number's offplatform_no_photos auto-reject is guarded by has_photos, so it survives that check, but the same phone number defeats the has_photos+price_ok auto-PASS (_has_offplatform includes phone matches) -- falls through to bare 'ambiguous' with no reason_code. Dangerous population because it's an easy false 'reject' target for a future 'phone number = offplatform' tightening that forgets the has_photos guard."
+}

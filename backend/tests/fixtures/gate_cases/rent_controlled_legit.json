@@ -1,0 +1,25 @@
+{
+  "listing": {
+    "cl_post_id": 900040,
+    "subarea": "sfc",
+    "url": "https://sfbay.craigslist.org/sfc/apa/900040.html",
+    "title": "Rent-controlled 1BR near 24th & Guerrero",
+    "body": "Rent-controlled 1BR at the corner of 24th and Guerrero St, unit 2. Long-term tenant just moved out after 15 years. Original hardwood floors, clawfoot tub, updated kitchen. Street parking permit available. On-site laundry in basement. No pets please.",
+    "price": 2200,
+    "beds": 1,
+    "baths": 1.0,
+    "sqft": 650,
+    "image_count": 5,
+    "attrs": {},
+    "hood_raw": "Mission"
+  },
+  "comp": {
+    "median": 3400,
+    "sample_n": 6,
+    "is_citywide": false
+  },
+  "dup_signal": null,
+  "label": "legit",
+  "expected_rule": {"decision": "pass", "reason_code": "clean"},
+  "notes": "Hard negative (d): rent-controlled unit at ~65% of the hood median ($2,200 of $3,400), well above the 40% below-market-review floor, with specific cross-streets and tenancy history. Dangerous population because rent control legitimately produces below-market prices that must never be treated as scam bait."
+}

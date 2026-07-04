@@ -1,0 +1,25 @@
+{
+  "listing": {
+    "cl_post_id": 900011,
+    "subarea": "sfc",
+    "url": "https://sfbay.craigslist.org/sfc/apa/900011.html",
+    "title": "1BR Unit 6B - Nob Hill Tower",
+    "body": "Located in the heart of Nob Hill, this professionally managed building offers on-site laundry, a fitness center, and 24-hour maintenance. Unit features include stainless steel appliances, in-unit washer/dryer hookups, and a private balcony. Applications processed through our resident portal; schedule a tour with our leasing office.",
+    "price": 4200,
+    "beds": 1,
+    "baths": 1.0,
+    "sqft": 750,
+    "image_count": 8,
+    "attrs": {"managed_by": "Nob Hill Realty Group", "unit": "6B"},
+    "hood_raw": "Nob Hill"
+  },
+  "comp": {
+    "median": 4300,
+    "sample_n": 10,
+    "is_citywide": false
+  },
+  "dup_signal": null,
+  "label": "legit",
+  "expected_rule": {"decision": "pass", "reason_code": "clean"},
+  "notes": "Hard negative (a), unit 2 of 2: same building/price/copy as pm_boilerplate_1, different unit number -- the identical-copy-across-units pattern a stricter dup rule must not punish."
+}

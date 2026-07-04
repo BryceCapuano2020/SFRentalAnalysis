@@ -1,0 +1,25 @@
+{
+  "listing": {
+    "cl_post_id": 900031,
+    "subarea": "sfc",
+    "url": "https://sfbay.craigslist.org/sfc/apa/900031.html",
+    "title": "2BR Floor 45 - One Vista Tower",
+    "body": "Located in a full-service luxury high-rise in SOMA. Building offers 24/7 doorman, rooftop pool, fitness center, and resident lounge. Unit features floor-to-ceiling windows, quartz countertops, and in-unit washer/dryer. Available for immediate move-in; schedule your tour today.",
+    "price": 6800,
+    "beds": 2,
+    "baths": 2.0,
+    "sqft": 1100,
+    "image_count": 10,
+    "attrs": {"building": "One Vista Tower", "unit": "4501"},
+    "hood_raw": "SOMA"
+  },
+  "comp": {
+    "median": 6500,
+    "sample_n": 12,
+    "is_citywide": false
+  },
+  "dup_signal": null,
+  "label": "legit",
+  "expected_rule": {"decision": "pass", "reason_code": "clean"},
+  "notes": "Hard negative (c), unit 2 of 2: same building/price/copy as luxury_tower_1, different floor -- the legit high-price identical-copy pattern a stricter dup rule must not punish."
+}

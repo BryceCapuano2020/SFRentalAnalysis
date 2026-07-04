@@ -1,0 +1,25 @@
+{
+  "listing": {
+    "cl_post_id": 900010,
+    "subarea": "sfc",
+    "url": "https://sfbay.craigslist.org/sfc/apa/900010.html",
+    "title": "1BR Unit 4B - Nob Hill Tower",
+    "body": "Located in the heart of Nob Hill, this professionally managed building offers on-site laundry, a fitness center, and 24-hour maintenance. Unit features include stainless steel appliances, in-unit washer/dryer hookups, and a private balcony. Applications processed through our resident portal; schedule a tour with our leasing office.",
+    "price": 4200,
+    "beds": 1,
+    "baths": 1.0,
+    "sqft": 750,
+    "image_count": 8,
+    "attrs": {"managed_by": "Nob Hill Realty Group", "unit": "4B"},
+    "hood_raw": "Nob Hill"
+  },
+  "comp": {
+    "median": 4300,
+    "sample_n": 10,
+    "is_citywide": false
+  },
+  "dup_signal": null,
+  "label": "legit",
+  "expected_rule": {"decision": "pass", "reason_code": "clean"},
+  "notes": "Hard negative (a), unit 1 of 2: professional property-management boilerplate, identical amenity copy to pm_boilerplate_2 (same building/price, different unit). Dangerous population because template-farm dup detection could over-fire on legitimate multi-unit listings from one landlord/PM company -- must stay 'pass', never 'reject'."
+}

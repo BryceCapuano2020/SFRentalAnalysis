@@ -1,0 +1,25 @@
+{
+  "listing": {
+    "cl_post_id": 900050,
+    "subarea": "sfc",
+    "url": "https://sfbay.craigslist.org/sfc/apa/900050.html",
+    "title": "Legal in-law unit - private entrance",
+    "body": "Legal, permitted in-law unit below the main house in the Sunset. Private entrance, private room with kitchenette and full bathroom, includes small yard access. Great for a single professional. On-site parking spot included.",
+    "price": 2200,
+    "beds": 1,
+    "baths": 1.0,
+    "sqft": 450,
+    "image_count": 4,
+    "attrs": {},
+    "hood_raw": "Sunset"
+  },
+  "comp": {
+    "median": 2600,
+    "sample_n": 5,
+    "is_citywide": false
+  },
+  "dup_signal": null,
+  "label": "legit",
+  "expected_rule": {"decision": "ambiguous", "reason_code": "room_not_apartment"},
+  "notes": "Hard negative (e): legal in-law/ADU with room-ish wording ('private room with kitchenette') deliberately trips the room_not_apartment keyword rule -- this is BY DESIGN (rules.py defers to the LLM rather than auto-rejecting so genuine in-law/ADU stock survives). 'ambiguous' is correct and expected; must never become 'reject'."
+}
