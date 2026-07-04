@@ -66,6 +66,9 @@ class Settings:
     cl_flag_lookback_days: int = 14   # scam-ring condemnation scan window
     # Scam gate
     llm_model: str = "claude-haiku-4-5"
+    # Confidence below this on an LLM verdict is tagged for audit (gate.py) and
+    # changes sweep re-review cadence (sweep.py::llm_band_review) — see DESIGN §5.
+    scam_lowconf_threshold: float = 0.5
     # Stage-2 LLM backend: 'api' | 'claude-cli' | None (auto-resolve). See
     # scam/backend.py for the resolution order (documented in .env.example).
     scam_llm_backend: str | None = None
@@ -101,6 +104,7 @@ class Settings:
             regate_batch_cap=_int_env("REGATE_BATCH_CAP", 20),
             regate_review_ttl_days=_int_env("REGATE_REVIEW_TTL_DAYS", 7),
             cl_flag_lookback_days=_int_env("CL_FLAG_LOOKBACK_DAYS", 14),
+            scam_lowconf_threshold=_float_env("SCAM_LOWCONF_THRESHOLD", 0.5),
             scam_llm_backend=os.environ.get("SCAM_LLM_BACKEND"),
             max_images_per_listing=_int_env("MAX_IMAGES_PER_LISTING", 2),
             max_image_listings_per_batch=_int_env("MAX_IMAGE_LISTINGS_PER_BATCH", 10),

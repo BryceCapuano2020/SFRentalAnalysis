@@ -75,8 +75,8 @@ def _scam(reason="below_market_generic"):
     return llm.LLMVerdict("scam", 0.85, reason)
 
 
-def _clean():
-    return llm.LLMVerdict("clean", 0.9, "looks_fine")
+def _clean(confidence=0.9):
+    return llm.LLMVerdict("clean", confidence, "looks_fine")
 
 
 # --- band candidate selection ----------------------------------------------
@@ -199,6 +199,43 @@ def test_llm_failopen_stays_visible_and_unstamped_for_re_review(db):
         "SELECT hidden_at, llm_regated_at FROM listings WHERE cl_post_id=99").fetchone()
     assert hidden_at is None and regated is None  # unstamped
     assert _ids(db) == [99]  # re-queued for the next cycle's re-review
+
+
+def test_llm_lowconf_clean_stays_unstamped_within_ttl_window(db):
+    # Below settings.scam_lowconf_threshold (0.5): a shaky clean is left
+    # unstamped like a fail-open, so it re-enters review next cycle rather than
+    # waiting the full 7-day TTL — as long as the listing is still within one
+    # TTL window of first_seen (the churn guard).
+    _band_fixture(db)
+    backend = FakeBackend({99: _clean(confidence=0.3)})
+    assert sweep.llm_band_review(db, backend) == (1, 0, 0)
+    hidden_at, regated = db.execute(
+        "SELECT hidden_at, llm_regated_at FROM listings WHERE cl_post_id=99").fetchone()
+    assert hidden_at is None and regated is None  # unstamped
+    assert _ids(db) == [99]  # re-queued for the next cycle
+
+
+def test_llm_highconf_clean_stamps_normally(db):
+    _band_fixture(db)
+    backend = FakeBackend({99: _clean(confidence=0.9)})
+    assert sweep.llm_band_review(db, backend) == (1, 0, 0)
+    regated = db.execute(
+        "SELECT llm_regated_at FROM listings WHERE cl_post_id=99").fetchone()[0]
+    assert regated is not None  # confident clean → holds for the TTL
+
+
+def test_llm_lowconf_clean_churn_guard_stamps_after_ttl_window(db):
+    # A listing already older than the TTL has had its fast-reentry chances —
+    # the guard falls back to the normal stamped cadence so a persistently
+    # low-confidence row can't churn the LLM every cycle forever.
+    _band_fixture(db)
+    db.execute("UPDATE listings SET first_seen = now() - interval '8 days' "
+               "WHERE cl_post_id = 99")
+    backend = FakeBackend({99: _clean(confidence=0.3)})
+    assert sweep.llm_band_review(db, backend) == (1, 0, 0)
+    hidden_at, regated = db.execute(
+        "SELECT hidden_at, llm_regated_at FROM listings WHERE cl_post_id=99").fetchone()
+    assert hidden_at is None and regated is not None  # guard kicked in → stamped
 
 
 # --- scam-ring condemnation -------------------------------------------------

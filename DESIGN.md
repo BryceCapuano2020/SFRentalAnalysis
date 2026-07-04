@@ -184,6 +184,19 @@ most are decided by rules.
 - `scam` → reject; `clean` → pass. Low-confidence scam still rejects (renter
   safety over recall of borderline-legit posts).
 
+**Confidence drives audit/cadence, never the verdict.** A `scam` verdict below
+`settings.scam_lowconf_threshold` (default 0.5) still rejects, but its
+`reason_code` gets an `_lowconf` suffix — a free audit tag on the
+`rejected_listings` ledger / `hidden_reason` for calibration review, with zero
+change to gate behavior. On the sweep's LLM band re-review
+(`sweep.py::llm_band_review`), a low-confidence `clean` verdict is left
+unstamped (mirroring the fail-open non-stamp) so the row re-enters review next
+cycle instead of waiting the full `regate_review_ttl_days`. Churn guard: this
+fast lane only applies within one TTL window of the listing's `first_seen`; a
+row still shaky after that has had ample looks and falls back to the normal
+stamped cadence, bounding worst-case extra LLM calls to one TTL period per
+listing.
+
 **Comps** for the below-market signal come from the current neighborhood×beds
 median matview (self-referential but bootstrapped: until enough data, price rule
 is disabled and only language/photo signals apply).

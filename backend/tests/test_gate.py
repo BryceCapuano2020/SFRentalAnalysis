@@ -65,3 +65,25 @@ def test_llm_failure_fails_open_to_pass():
     client = FakeClient(raise_exc=RuntimeError("api down"))
     v = gate.classify(mk(), llm_client=client)
     assert v.decision == "pass" and v.reason_code == "needs_review_failopen"
+
+
+# --- confidence -> review cadence (low-confidence scam is tagged, not softened) ---
+
+def test_lowconf_scam_still_rejects_but_tags_reason():
+    # Below settings.scam_lowconf_threshold (0.5): verdict is unchanged (reject —
+    # DESIGN §5 false-negative aversion), reason_code gets an audit tag.
+    client = FakeClient(verdict="scam", confidence=0.4, reason="bait")
+    v = gate.classify(mk(), llm_client=client)
+    assert v.decision == "reject" and v.reason_code == "bait_lowconf"
+
+
+def test_highconf_scam_reason_untagged():
+    client = FakeClient(verdict="scam", confidence=0.6, reason="bait")
+    v = gate.classify(mk(), llm_client=client)
+    assert v.decision == "reject" and v.reason_code == "bait"
+
+
+def test_lowconf_clean_never_tagged():
+    client = FakeClient(verdict="clean", confidence=0.1, reason="looks_fine")
+    v = gate.classify(mk(), llm_client=client)
+    assert v.decision == "pass" and v.reason_code == "looks_fine"

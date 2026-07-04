@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 import psycopg
 import structlog
@@ -133,7 +133,7 @@ def _band_candidates(conn: psycopg.Connection) -> list[tuple]:
         f"""
         WITH hood AS ({comps.hood_beds_median_cte('comp_min')}),
         city AS ({comps.citywide_beds_median_cte('city_min')})
-        SELECT {_CANDIDATE_COLS},
+        SELECT {_CANDIDATE_COLS}, l.first_seen,
                CASE WHEN h.neighborhood_id IS NOT NULL
                     THEN 'below_market_review' ELSE 'below_market_citywide' END,
                CASE WHEN h.neighborhood_id IS NOT NULL THEN h.median ELSE c.median END
@@ -169,7 +169,7 @@ def _to_context(conn: psycopg.Connection, row: tuple):
     the corpus dup/repost queries and the batched gate routes it to the LLM."""
     (pid, subarea, url, title, body, price, beds, baths, sqft, hood_raw, lat,
      lng, image_count, attrs, posted_at, _nid, signature, image_hashes,
-     band, median) = row
+     _first_seen, band, median) = row
     listing = ParsedListing(
         cl_post_id=pid, subarea=subarea, url=url, title=title, body=body,
         price=price, beds=beds, baths=float(baths) if baths is not None else None,
@@ -181,16 +181,35 @@ def _to_context(conn: psycopg.Connection, row: tuple):
                                       signature=signature, image_hashes=image_hashes)
 
 
+def _lowconf_fast_reentry(verdict, first_seen: datetime) -> bool:
+    """True if a low-confidence 'clean' verdict should skip the TTL stamp so the
+    row re-enters review next cycle instead of waiting regate_review_ttl_days
+    (DESIGN §5: a shaky clean deserves another look sooner than a confident one).
+
+    Churn guard: only within one TTL window of the listing's first_seen — reuses
+    that existing column rather than adding a review-count column. A listing
+    still sitting at low confidence after a full TTL window has had ample fast
+    re-looks already; from there it falls back to the normal stamped cadence,
+    bounding the worst case to ~one TTL period of extra per-cycle LLM calls."""
+    if verdict.confidence is None or verdict.confidence >= settings.scam_lowconf_threshold:
+        return False
+    age = datetime.now(timezone.utc) - first_seen
+    return age < timedelta(days=settings.regate_review_ttl_days)
+
+
 def llm_band_review(conn: psycopg.Connection, backend) -> tuple[int, int, int]:
     """Re-review the below-market suspect band with ONE batched LLM call. Scam
     verdicts soft-hide (reason = the LLM's own reason_code). Real verdicts (scam
     or clean) stamp llm_regated_at so they hold for the TTL; fail-open verdicts
     (gate was blind) are NOT stamped, so an LLM outage can't defer their real
     re-review by the full 7-day TTL — they re-enter next cycle once the LLM
-    recovers. Returns (reviewed, hidden, failopen)."""
+    recovers. Low-confidence clean verdicts are likewise left unstamped (see
+    _lowconf_fast_reentry) until the churn guard kicks in. Returns
+    (reviewed, hidden, failopen)."""
     rows = _band_candidates(conn)
     if not rows:
         return 0, 0, 0
+    first_seen_by_id = {r[0]: r[-3] for r in rows}  # band, median trail; first_seen before them
     verdicts = gate.classify_batch([_to_context(conn, r) for r in rows], backend)
     reviewed_ids = [r[0] for r in rows]
     by_reason: dict[str, list[int]] = defaultdict(list)
@@ -202,8 +221,10 @@ def llm_band_review(conn: psycopg.Connection, backend) -> tuple[int, int, int]:
             stamp_ids.append(post_id)
         elif verdict.reason_code == gate.FAILOPEN_REASON:
             failopen += 1  # blind verdict — leave unstamped for prompt re-review
+        elif _lowconf_fast_reentry(verdict, first_seen_by_id[post_id]):
+            pass  # shaky clean, still within the fast-reentry window — no stamp
         else:
-            stamp_ids.append(post_id)  # real clean verdict → hold for the TTL
+            stamp_ids.append(post_id)  # confident clean (or guard expired) → TTL
     hidden = 0
     for reason, ids in by_reason.items():
         hidden += len(persist.hide_listings(conn, ids, reason))

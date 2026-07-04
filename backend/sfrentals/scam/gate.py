@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import structlog
 
+from ..config import settings
 from ..models import ParsedListing, Verdict
 from . import backend as backend_mod
 from . import llm, rules
@@ -24,7 +25,12 @@ def _final(r: rules.RuleResult, v: llm.LLMVerdict | None) -> Verdict:
     # Ambiguous → LLM verdict (v is always set for ambiguous listings).
     assert v is not None
     if v.verdict == "scam":
-        return Verdict("reject", "llm", v.reason_code, v.confidence)
+        # Verdict semantics never change on confidence (DESIGN §5: low-confidence
+        # scam still rejects) — this only tags the ledger row for audit/tuning.
+        reason = v.reason_code
+        if v.confidence < settings.scam_lowconf_threshold:
+            reason += "_lowconf"
+        return Verdict("reject", "llm", reason, v.confidence)
     # 'clean' or 'needs_review' (fail-open) → pass.
     reason = v.reason_code if v.verdict == "clean" else FAILOPEN_REASON
     return Verdict("pass", "llm", reason, v.confidence)
