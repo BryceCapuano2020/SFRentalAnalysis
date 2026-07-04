@@ -3,9 +3,8 @@
 // useFilters pattern). Pure parse/serialize + guard helpers are unit-tested;
 // useListingFilters wires them to the URL with replace-style updates.
 
-import { useCallback, useMemo } from 'react';
-import { useSearchParams } from 'react-router-dom';
 import type { HousingType, ListingSort, ListingsFilter } from '../api/types';
+import { useUrlState } from './useUrlState';
 
 export type SortKey =
   | 'price'
@@ -190,21 +189,11 @@ export function filterGuard(f: ListingFilters): FilterGuard {
 }
 
 export function useListingFilters() {
-  const [params, setParams] = useSearchParams();
-  const filters = useMemo(() => parseListingFilters(params), [params]);
-  const update = useCallback(
-    (patch: Partial<ListingFilters>) => {
-      setParams(
-        (prev) => {
-          const next = { ...parseListingFilters(prev), ...patch };
-          // Any filter change resets to page 1 unless the page itself moved.
-          if (!('page' in patch)) next.page = 1;
-          return serializeListingFilters(next);
-        },
-        { replace: true },
-      );
-    },
-    [setParams],
-  );
+  const [filters, update] = useUrlState(parseListingFilters, (patch, current) => {
+    const next = { ...current, ...patch };
+    // Any filter change resets to page 1 unless the page itself moved.
+    if (!('page' in patch)) next.page = 1;
+    return serializeListingFilters(next);
+  });
   return { filters, update };
 }

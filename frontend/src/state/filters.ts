@@ -1,9 +1,8 @@
 // Global dashboard filters persisted in the URL query string (DESIGN.md §9).
 // Pure parse/serialize helpers are unit-tested; the hook wires them to the URL.
 
-import { useCallback, useMemo } from 'react';
-import { useSearchParams } from 'react-router-dom';
 import type { Window } from '../api/types';
+import { useUrlState } from './useUrlState';
 
 export interface Filters {
   hood?: number; // neighborhood id
@@ -43,13 +42,8 @@ export function serializeFilters(
 }
 
 export function useFilters() {
-  const [params, setParams] = useSearchParams();
-  const filters = useMemo(() => parseFilters(params), [params]);
-  const update = useCallback(
-    (patch: Partial<Filters>) => {
-      setParams((prev) => serializeFilters(patch, prev), { replace: true });
-    },
-    [setParams],
+  const [filters, update] = useUrlState(parseFilters, (patch, _current, base) =>
+    serializeFilters(patch, base),
   );
   return { filters, update };
 }

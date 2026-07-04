@@ -2,8 +2,7 @@
 // ceiling + optional beds filter. Pure parse/serialize helpers are unit-tested;
 // the hook wires them to the query string like the dashboard filters.
 
-import { useCallback, useMemo } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useUrlState } from './useUrlState';
 
 export interface BudgetState {
   maxPrice: number;
@@ -39,13 +38,8 @@ export function serializeBudget(
 }
 
 export function useBudgetState() {
-  const [params, setParams] = useSearchParams();
-  const state = useMemo(() => parseBudget(params), [params]);
-  const update = useCallback(
-    (patch: Partial<BudgetState>) => {
-      setParams((prev) => serializeBudget(patch, prev), { replace: true });
-    },
-    [setParams],
+  const [state, update] = useUrlState(parseBudget, (patch, _current, base) =>
+    serializeBudget(patch, base),
   );
   return { state, update };
 }

@@ -3,7 +3,7 @@
 // app. Basemap: CARTO light raster (free, OSM+CARTO attribution).
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import maplibregl from 'maplibre-gl';
 import type {
   GeoJSONSource,
@@ -14,6 +14,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import type { FeatureCollection } from 'geojson';
 import { useListingsGeo, useNeighborhoodsGeo } from '../api/queries';
 import { BED_OPTIONS } from '../state/filters';
+import { useUrlState } from '../state/useUrlState';
 import { bedsLabel, fmtUsd } from '../utils/format';
 import { listingsToGeoJSON, rentScale } from '../utils/geo';
 import { BlockSkeleton } from '../components/Skeleton';
@@ -48,12 +49,41 @@ interface Hover {
   y: number;
 }
 
+// Raw map URL params — beds/min_price/max_price kept as strings 1:1 with the
+// query keys; `filter` below derives the typed GeoFilter used for fetching.
+interface MapUrlFilters {
+  beds: string;
+  min_price: string;
+  max_price: string;
+}
+
+function parseMapUrlFilters(p: URLSearchParams): MapUrlFilters {
+  return {
+    beds: p.get('beds') ?? '',
+    min_price: p.get('min_price') ?? '',
+    max_price: p.get('max_price') ?? '',
+  };
+}
+
+function serializeMapUrlFilters(
+  patch: Partial<MapUrlFilters>,
+  _current: MapUrlFilters,
+  base: URLSearchParams,
+): URLSearchParams {
+  const p = new URLSearchParams(base);
+  for (const [k, v] of Object.entries(patch)) {
+    if (v) p.set(k, v);
+    else p.delete(k);
+  }
+  return p;
+}
+
 export function MapView() {
   const navigate = useNavigate();
-  const [params, setParams] = useSearchParams();
-  const bedsRaw = params.get('beds');
-  const minPrice = params.get('min_price') ?? '';
-  const maxPrice = params.get('max_price') ?? '';
+  const [urlFilters, setUrlFilter] = useUrlState(parseMapUrlFilters, serializeMapUrlFilters);
+  const bedsRaw = urlFilters.beds;
+  const minPrice = urlFilters.min_price;
+  const maxPrice = urlFilters.max_price;
   const filter: GeoFilter = useMemo(
     () => ({
       beds: bedsRaw && /^\d+$/.test(bedsRaw) ? Number(bedsRaw) : undefined,
@@ -62,16 +92,7 @@ export function MapView() {
     }),
     [bedsRaw, minPrice, maxPrice],
   );
-  const setParam = (k: string, v: string) =>
-    setParams(
-      (prev) => {
-        const p = new URLSearchParams(prev);
-        if (v) p.set(k, v);
-        else p.delete(k);
-        return p;
-      },
-      { replace: true },
-    );
+  const setParam = (k: keyof MapUrlFilters, v: string) => setUrlFilter({ [k]: v });
 
   const { data: listings, isLoading, isError } = useListingsGeo(filter);
   const { data: hoods } = useNeighborhoodsGeo();
