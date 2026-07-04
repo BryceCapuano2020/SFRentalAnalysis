@@ -36,10 +36,10 @@ log = structlog.get_logger(__name__)
 
 _PLACEHOLDER_KEY = "sk-ant-..."  # the .env.example stand-in
 
-# Vision is API-backend-only: at most this many image-bearing listings attach
-# photos per batch (each capped at llm.MAX_IMAGES_PER_LISTING) so a busy cycle
-# can't balloon token cost. The remainder go text-only.
-MAX_IMAGE_LISTINGS_PER_BATCH = 10
+# Vision is API-backend-only (settings.max_image_listings_per_batch): at most
+# this many image-bearing listings attach photos per batch (each capped at
+# settings.max_images_per_listing) so a busy cycle can't balloon token cost.
+# The remainder go text-only.
 
 
 class BackendError(RuntimeError):
@@ -59,7 +59,7 @@ class ApiBackend:
         self._client = client
 
     def classify(self, ctxs: list[ScamContext]) -> list[llm.LLMVerdict]:
-        out, image_budget = [], MAX_IMAGE_LISTINGS_PER_BATCH
+        out, image_budget = [], settings.max_image_listings_per_batch
         for ctx in ctxs:
             attach = ctx.vision_eligible and bool(ctx.image_urls) and image_budget > 0
             if attach:

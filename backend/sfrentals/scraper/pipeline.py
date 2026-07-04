@@ -18,34 +18,32 @@ from .client import BlockedError, PoliteClient
 
 log = structlog.get_logger(__name__)
 
-# Content-fingerprint capture budget (politeness): dhash at most the first
-# IMAGES_PER_LISTING photos of each NEW listing, capped at IMAGE_FETCH_BUDGET
-# image downloads across the whole cycle.
-IMAGES_PER_LISTING = 2
-IMAGE_FETCH_BUDGET = 60
+# Content-fingerprint capture budget (politeness, settings.images_per_listing /
+# image_fetch_budget): dhash at most the first N photos of each NEW listing,
+# capped at a per-cycle image-download total.
 
-# Politeness cap: at most this many delisted-listing URL rechecks per cycle.
-# Delists beyond the cap (and any whose recheck fetch fails) keep delist_reason
-# NULL and are retried next cycle via persist.delists_needing_reason (7-day bound).
-MAX_DELIST_RECHECKS = 20
+# Politeness cap (settings.max_delist_rechecks): at most this many delisted-
+# listing URL rechecks per cycle. Delists beyond the cap (and any whose
+# recheck fetch fails) keep delist_reason NULL and are retried next cycle via
+# persist.delists_needing_reason (7-day bound).
 
 # Parser-drift detection (review #26): fields a selector rename could silently
 # NULL out. A field's NULL rate is "suspected drift" when it's high in
-# absolute terms AND has jumped materially over the prior run's baseline.
+# absolute terms (settings.drift_abs_threshold) AND has jumped materially over
+# the prior run's baseline (settings.drift_jump_threshold).
 DRIFT_FIELDS = ("price", "beds", "sqft", "lat", "lng")
-DRIFT_ABS_THRESHOLD = 0.5
-DRIFT_JUMP_THRESHOLD = 0.3
 
 
 def _capture_images(client: PoliteClient, urls: list[str], post_id: int,
                     budget: int) -> tuple[list[int], int]:
-    """dhash the first IMAGES_PER_LISTING photos within the cycle-wide download
-    ``budget``; return (hashes, remaining budget). Budget counts attempts
-    (requests made), not successes. Fetch/decode failures are non-fatal."""
-    n_take = min(len(urls), IMAGES_PER_LISTING)
+    """dhash the first settings.images_per_listing photos within the cycle-wide
+    download ``budget``; return (hashes, remaining budget). Budget counts
+    attempts (requests made), not successes. Fetch/decode failures are
+    non-fatal."""
+    n_take = min(len(urls), settings.images_per_listing)
     if n_take > budget:
         log.info("image_budget_truncated", post_id=post_id,
-                 cap=IMAGE_FETCH_BUDGET, dropped=n_take - budget)
+                 cap=settings.image_fetch_budget, dropped=n_take - budget)
         n_take = budget
     hashes: list[int] = []
     for url in urls[:n_take]:
@@ -61,11 +59,11 @@ def _capture_images(client: PoliteClient, urls: list[str], post_id: int,
 
 def _gather_delist_reasons(client: PoliteClient, conn) -> dict[int, str]:
     """Re-fetch recently sweep-delisted listings still missing a removal reason
-    (capped at MAX_DELIST_RECHECKS) and return Craigslist's verdict per id.
-    Read + network only — no writes, so this is safe to run before the write
-    transaction opens. Fetch failures leave the id out of the result for a
-    natural retry next cycle."""
-    pending = persist.delists_needing_reason(conn, MAX_DELIST_RECHECKS)
+    (capped at settings.max_delist_rechecks) and return Craigslist's verdict
+    per id. Read + network only — no writes, so this is safe to run before the
+    write transaction opens. Fetch failures leave the id out of the result for
+    a natural retry next cycle."""
+    pending = persist.delists_needing_reason(conn, settings.max_delist_rechecks)
     reasons: dict[int, str] = {}
     for post_id, url in pending:
         try:
@@ -116,10 +114,10 @@ def _drifted_fields(rates: dict[str, float],
     decides."""
     drifted = []
     for name, rate in rates.items():
-        if rate < DRIFT_ABS_THRESHOLD:
+        if rate < settings.drift_abs_threshold:
             continue
         base = 0.0 if baseline is None else baseline.get(name, 0.0)
-        if baseline is None or rate >= base + DRIFT_JUMP_THRESHOLD:
+        if baseline is None or rate >= base + settings.drift_jump_threshold:
             drifted.append(name)
     return drifted
 
@@ -261,7 +259,7 @@ def _gather(client: PoliteClient, backend, dsn: str | None,
         # ambiguous rows need them for the image-dup signal, persisted rows
         # reuse them (no re-download). Rule-rejected rows never persist and
         # aren't gated, so they don't spend the budget.
-        img_budget = IMAGE_FETCH_BUDGET  # per-cycle image-download allowance
+        img_budget = settings.image_fetch_budget  # per-cycle image-download allowance
         img_hashes: dict[int, list[int]] = {}
         for p in parsed_list:
             if rule_results[p.cl_post_id].decision == "reject":

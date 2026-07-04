@@ -200,7 +200,7 @@ def test_api_backend_attaches_images_only_for_price_reason():
     client = _SpyClient()
     be.ApiBackend(client=client).classify([price_ctx, text_ctx])
     # Price-driven reason → images attached, capped at 2 per listing.
-    assert len(_image_blocks(client.contents[0])) == llm.MAX_IMAGES_PER_LISTING == 2
+    assert len(_image_blocks(client.contents[0])) == llm.settings.max_images_per_listing == 2
     assert client.contents[0][0]["type"] == "text"  # text leads the block list
     # Text-suspicion reason → no vision (plain string content).
     assert isinstance(client.contents[1], str)
@@ -216,11 +216,11 @@ def test_api_backend_price_reason_without_urls_stays_text():
 def test_api_backend_caps_image_bearing_listings_per_batch():
     urls = ["https://cdn/a.jpg", "https://cdn/b.jpg"]
     ctxs = [ctx(mk(i, image_urls=urls), rules.Comp(6000, is_citywide=False))
-            for i in range(be.MAX_IMAGE_LISTINGS_PER_BATCH + 3)]
+            for i in range(be.settings.max_image_listings_per_batch + 3)]
     client = _SpyClient()
     be.ApiBackend(client=client).classify(ctxs)
     with_images = sum(1 for c in client.contents if _image_blocks(c))
-    assert with_images == be.MAX_IMAGE_LISTINGS_PER_BATCH  # remainder text-only
+    assert with_images == be.settings.max_image_listings_per_batch  # remainder text-only
 
 
 # --- selection logic ---

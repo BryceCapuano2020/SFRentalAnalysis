@@ -17,6 +17,16 @@ def _tuple_env(name: str, default: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(item.strip() for item in val.split(",") if item.strip())
 
 
+def _int_env(name: str, default: int) -> int:
+    val = os.environ.get(name)
+    return default if val is None else int(val)
+
+
+def _float_env(name: str, default: float) -> float:
+    val = os.environ.get(name)
+    return default if val is None else float(val)
+
+
 @dataclass(frozen=True)
 class Settings:
     database_url: str
@@ -37,6 +47,20 @@ class Settings:
     request_timeout_s: float = 25.0
     # Lifecycle (DESIGN §4): delist after N consecutive absent cycles.
     miss_limit: int = 3
+    # Politeness cap: delisted-URL rechecks per cycle (scraper/pipeline.py).
+    max_delist_rechecks: int = 20
+    # Content-fingerprint capture budget (politeness): dhash at most this many
+    # photos per NEW listing, capped at this many downloads per cycle overall.
+    images_per_listing: int = 2
+    image_fetch_budget: int = 60
+    # Parser-drift detection (review #26): a field's per-cycle NULL rate is
+    # "suspected drift" above this absolute floor AND this much above baseline.
+    drift_abs_threshold: float = 0.5
+    drift_jump_threshold: float = 0.3
+    # Second-look sweep (DESIGN §5 gap fix, scam/sweep.py)
+    regate_batch_cap: int = 20        # LLM cost governor: band candidates/cycle
+    regate_review_ttl_days: int = 7   # re-review cooldown per listing
+    cl_flag_lookback_days: int = 14   # scam-ring condemnation scan window
     # Scam gate
     llm_model: str = "claude-haiku-4-5"
     # Stage-2 LLM backend: 'api' | 'claude-cli' | None (auto-resolve). See
@@ -44,6 +68,10 @@ class Settings:
     scam_llm_backend: str | None = None
     claude_cli_bin: str = "claude"
     claude_cli_timeout_s: float = 120.0
+    # Vision budget (API backend only): at most this many photos attached per
+    # listing, and at most this many image-bearing listings per batch.
+    max_images_per_listing: int = 2
+    max_image_listings_per_batch: int = 10
     # Scheduler
     scrape_interval_hours: int = 2
     # API docs (/docs, /redoc, /openapi.json): off by default (prod-safe).
@@ -61,7 +89,17 @@ class Settings:
                 "postgresql://sfrentals:sfrentals@localhost:5432/sfrentals",
             ),
             anthropic_api_key=os.environ.get("ANTHROPIC_API_KEY"),
+            max_delist_rechecks=_int_env("MAX_DELIST_RECHECKS", 20),
+            images_per_listing=_int_env("IMAGES_PER_LISTING", 2),
+            image_fetch_budget=_int_env("IMAGE_FETCH_BUDGET", 60),
+            drift_abs_threshold=_float_env("DRIFT_ABS_THRESHOLD", 0.5),
+            drift_jump_threshold=_float_env("DRIFT_JUMP_THRESHOLD", 0.3),
+            regate_batch_cap=_int_env("REGATE_BATCH_CAP", 20),
+            regate_review_ttl_days=_int_env("REGATE_REVIEW_TTL_DAYS", 7),
+            cl_flag_lookback_days=_int_env("CL_FLAG_LOOKBACK_DAYS", 14),
             scam_llm_backend=os.environ.get("SCAM_LLM_BACKEND"),
+            max_images_per_listing=_int_env("MAX_IMAGES_PER_LISTING", 2),
+            max_image_listings_per_batch=_int_env("MAX_IMAGE_LISTINGS_PER_BATCH", 10),
             api_docs_enabled=_bool_env("API_DOCS"),
             cors_origins=_tuple_env(
                 "CORS_ORIGINS", ("http://localhost:5173", "http://localhost:8080")

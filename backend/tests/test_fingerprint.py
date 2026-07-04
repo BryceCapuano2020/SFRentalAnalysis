@@ -142,15 +142,15 @@ def test_capture_caps_at_images_per_listing():
     client = _FakeClient(_png(_hill()))
     urls = [f"u{i}" for i in range(5)]
     hashes, remaining = pipeline._capture_images(client, urls, 1, budget=60)
-    assert client.calls == pipeline.IMAGES_PER_LISTING
-    assert len(hashes) == pipeline.IMAGES_PER_LISTING
-    assert remaining == 60 - pipeline.IMAGES_PER_LISTING
+    assert client.calls == pipeline.settings.images_per_listing
+    assert len(hashes) == pipeline.settings.images_per_listing
+    assert remaining == 60 - pipeline.settings.images_per_listing
 
 
 def test_capture_truncated_by_budget():
     client = _FakeClient(_png(_hill()))
     hashes, remaining = pipeline._capture_images(client, ["a", "b"], 1, budget=1)
-    assert client.calls == 1 and remaining == 0  # budget, not IMAGES_PER_LISTING
+    assert client.calls == 1 and remaining == 0  # budget, not images_per_listing
 
 
 def test_capture_exhausted_budget_skips_download():
@@ -168,10 +168,10 @@ def test_capture_fetch_failure_non_fatal_but_counts_attempt():
 def test_capture_cycle_wide_cap():
     # Threading budget across many listings caps total downloads per cycle.
     client = _FakeClient(_png(_hill()))
-    budget = pipeline.IMAGE_FETCH_BUDGET
+    budget = pipeline.settings.image_fetch_budget
     for i in range(40):  # 40 listings x 2 imgs = 80 wanted > 60 cap
         _, budget = pipeline._capture_images(client, ["a", "b"], i, budget)
-    assert client.calls == pipeline.IMAGE_FETCH_BUDGET and budget == 0
+    assert client.calls == pipeline.settings.image_fetch_budget and budget == 0
 
 
 # --- dup-signal queries (DB) ----------------------------------------------

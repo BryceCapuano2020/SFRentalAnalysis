@@ -3,6 +3,8 @@ re-review, scam-ring condemnation, and pipeline ordering. DB-marked + a fake
 Backend (no live LLM). Require the compose `db` service."""
 from __future__ import annotations
 
+import dataclasses
+
 import pytest
 
 from sfrentals import persist, sweep
@@ -116,7 +118,8 @@ def test_seven_day_ttl_skips_recent_review(db):
 
 
 def test_cap_and_oldest_first_ordering(db, monkeypatch):
-    monkeypatch.setattr(sweep, "REGATE_BATCH_CAP", 2)
+    monkeypatch.setattr(sweep, "settings",
+                        dataclasses.replace(sweep.settings, regate_batch_cap=2))
     for i, price in enumerate([3000, 3200, 2900, 3100]):
         _persist(db, mk(pid=i + 1, price=price, beds=1))
     for pid in (91, 92, 93):

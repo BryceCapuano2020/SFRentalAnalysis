@@ -1,5 +1,6 @@
 """DB-backed pipeline logic tests. Require the compose `db` service:
 `docker compose up -d db` (auto-skipped if unreachable)."""
+import dataclasses
 from collections import Counter
 from types import SimpleNamespace
 
@@ -567,7 +568,8 @@ def test_recheck_fetch_failure_leaves_reason_null(db):
 
 
 def test_recheck_honors_cap(db, monkeypatch):
-    monkeypatch.setattr(pipeline, "MAX_DELIST_RECHECKS", 2)
+    monkeypatch.setattr(pipeline, "settings",
+                        dataclasses.replace(pipeline.settings, max_delist_rechecks=2))
     for pid in (1, 2, 3):
         _persist(db, mk(pid=pid)); _sweep_delist(db, pid)
     client = _FakeClient({f"u/{pid}": (200, _EXPIRED_HTML) for pid in (1, 2, 3)})

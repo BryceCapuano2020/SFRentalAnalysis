@@ -26,6 +26,7 @@ import psycopg
 import structlog
 
 from . import comps, persist
+from .config import settings
 from .models import ParsedListing
 from .scam import fingerprint, gate, rules
 from .scam.rules import (BELOW_MARKET_AMBIGUOUS_FACTOR,
@@ -35,16 +36,16 @@ from .scam.rules import (BELOW_MARKET_AMBIGUOUS_FACTOR,
 
 log = structlog.get_logger(__name__)
 
-# A clean (or fail-open) LLM verdict holds this long before the listing is
-# eligible for re-review — the price/comps rarely shift enough within a week to
-# change the answer, so re-asking every 2h cycle only burns tokens.
-REGATE_REVIEW_TTL = timedelta(days=7)
-# LLM cost governor: at most this many band candidates per cycle, oldest-first
-# by first_seen so a backlog drains deterministically (never starves old rows).
-REGATE_BATCH_CAP = 20
-# Only chase ring siblings off RECENTLY flagged listings: this runs every cycle,
-# so incremental coverage is enough and a 14-day window bounds the fan-out.
-CL_FLAG_LOOKBACK = timedelta(days=14)
+# Operational tunables (settings.regate_review_ttl_days / regate_batch_cap /
+# cl_flag_lookback_days):
+# - review TTL: a clean (or fail-open) LLM verdict holds this long before the
+#   listing is eligible for re-review — price/comps rarely shift enough within
+#   a week to change the answer, so re-asking every 2h cycle only burns tokens.
+# - batch cap: LLM cost governor — at most this many band candidates per
+#   cycle, oldest-first by first_seen so a backlog drains deterministically.
+# - flag lookback: only chase ring siblings off RECENTLY flagged listings —
+#   this runs every cycle, so incremental coverage is enough and the window
+#   bounds the fan-out.
 
 # The stored listings columns needed to rebuild a text-only ParsedListing +
 # assemble its ScamContext (no image_urls are stored — contexts are text-only,
@@ -78,13 +79,13 @@ def condemn_scam_rings(conn: psycopg.Connection) -> list[tuple[int, int]]:
           unit legitimately relisted, not a ring; and
       (b) it differs in neighborhood OR price — same-everything is repost-chain
           territory (the same ad re-posted), not ring evidence.
-    Bounded to listings flagged within CL_FLAG_LOOKBACK (incremental per cycle).
-    Returns (flagged_id, hidden_id) pairs."""
+    Bounded to listings flagged within settings.cl_flag_lookback_days (incremental
+    per cycle). Returns (flagged_id, hidden_id) pairs."""
     flagged = conn.execute(
         "SELECT cl_post_id, neighborhood_id, price, repost_group_id, body_simhash "
         "FROM listings WHERE hidden_reason = 'cl_flagged' "
         "AND hidden_at >= now() - %s AND body_simhash IS NOT NULL",
-        (CL_FLAG_LOOKBACK,),
+        (timedelta(days=settings.cl_flag_lookback_days),),
     ).fetchall()
     condemned: list[tuple[int, int]] = []
     for fid, fhood, fprice, fgroup, fsh in flagged:
@@ -125,8 +126,9 @@ def _band_candidates(conn: psycopg.Connection) -> list[tuple]:
       * citywide band — no mature hood bucket, and price < CITYWIDE x a mature
         citywide beds median (the thin-hood fallback the ingest rules use).
 
-    Skips rows re-reviewed within REGATE_REVIEW_TTL; caps at REGATE_BATCH_CAP,
-    oldest-first by first_seen so the backlog drains deterministically."""
+    Skips rows re-reviewed within settings.regate_review_ttl_days; caps at
+    settings.regate_batch_cap, oldest-first by first_seen so the backlog
+    drains deterministically."""
     return conn.execute(
         f"""
         WITH hood AS ({comps.hood_beds_median_cte('comp_min')}),
@@ -155,7 +157,8 @@ def _band_candidates(conn: psycopg.Connection) -> list[tuple]:
             "reject": BELOW_MARKET_REJECT_FACTOR,
             "ambiguous": BELOW_MARKET_AMBIGUOUS_FACTOR,
             "citywide": BELOW_MARKET_CITYWIDE_FACTOR,
-            "ttl": REGATE_REVIEW_TTL, "cap": REGATE_BATCH_CAP,
+            "ttl": timedelta(days=settings.regate_review_ttl_days),
+            "cap": settings.regate_batch_cap,
         },
     ).fetchall()
 

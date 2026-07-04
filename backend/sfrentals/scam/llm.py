@@ -15,9 +15,9 @@ from .context import ScamContext
 
 log = structlog.get_logger(__name__)
 
-# Vision cap (per listing). The per-batch image-bearing cap lives in backend.py
-# (it owns the loop that enforces it). ≤2 keeps a price-anomaly check cheap.
-MAX_IMAGES_PER_LISTING = 2
+# Vision cap (per listing, settings.max_images_per_listing). The per-batch
+# image-bearing cap lives in backend.py (it owns the loop that enforces it).
+# Default 2 keeps a price-anomaly check cheap.
 
 _TOOL = {
     "name": "record_verdict",
@@ -181,7 +181,7 @@ def _content(ctx: ScamContext, attach_images: bool):
     text = _prompt(ctx)
     if not (attach_images and ctx.vision_eligible and ctx.image_urls):
         return text
-    urls = ctx.image_urls[:MAX_IMAGES_PER_LISTING]
+    urls = ctx.image_urls[:settings.max_images_per_listing]
     return [{"type": "text", "text": f"{text}\n\n{_VISION_NOTE}"}] + [
         {"type": "image", "source": {"type": "url", "url": u}} for u in urls
     ]
