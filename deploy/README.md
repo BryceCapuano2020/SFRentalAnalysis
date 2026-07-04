@@ -18,3 +18,8 @@ Order of operations at provisioning: bring up Postgres on the VPS -> run
 -> wire the tailnet per `tailscale/README.md` -> flip `DATABASE_URL`s to the
 tailnet address + least-privilege roles -> point backups offsite per
 `backup/offsite.md`.
+
+[`hardening.md`](hardening.md) is different: container hardening (non-root,
+resource limits, healthchecks, digest pins, log caps) already applied in
+`docker-compose.yml`/`Dockerfile`s, plus patch-cadence and deploy-key-perms
+runbook notes.

@@ -2,7 +2,7 @@
 # then browse http://localhost:8080.
 services:
   db:
-    image: postgis/postgis:16-3.4
+    image: postgis/postgis@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5 # postgis/postgis:16-3.4
     restart: unless-stopped
     environment:
       POSTGRES_USER: sfrentals
@@ -17,6 +17,16 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          cpus: "1.0"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   scraper:
     build: ./backend
@@ -27,6 +37,16 @@ services:
     env_file: .env
     environment:
       DATABASE_URL: postgresql://sfrentals:${POSTGRES_PASSWORD:-sfrentals}@db:5432/sfrentals
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "0.5"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   # Read-only analytics API. Shares the backend image; scraper owns schema/refresh.
   api:
@@ -40,15 +60,47 @@ services:
       DATABASE_URL: postgresql://sfrentals:${POSTGRES_PASSWORD:-sfrentals}@db:5432/sfrentals
     ports:
       - "8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "0.5"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
-  # Static frontend (nginx). Serves the built SPA and proxies /api → api:8000.
+  # Static frontend (nginx, non-root). Serves the built SPA and proxies /api → api:8000.
   web:
     build: ./frontend
     restart: unless-stopped
     depends_on:
       - api
     ports:
-      - "8080:80"
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:8080/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+          cpus: "0.25"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
 volumes:
   pgdata:
