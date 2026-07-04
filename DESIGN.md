@@ -139,6 +139,24 @@ time-on-market (chained across reposts) and price-cut tracking.
 expired/404. `days_on_market = delisted_at − first_seen` (chained by
 repost_group when present).
 
+**Transaction shape.** Steps 1–6 (INDEX/DIFF/DETAIL/PARSE/SCAM GATE) run on an
+autocommit connection — no DB transaction held open across the network/LLM
+calls, which over a WAN can idle-in-transaction for minutes and trip
+managed-Postgres timeouts / block vacuum. Step 7–8 (PERSIST/LIFECYCLE) commit
+in one short write transaction with no network. Step 9 (REFRESH) runs on its
+own connection after that commit, so a matview-refresh failure only fails the
+refresh, never rolls back the cycle's writes. `scrape_runs` starts its own row
+(status `running`) in a separate leading transaction, committed immediately,
+so a crash mid-cycle leaves a visible orphan rather than silence; the next
+cycle flips any leftover `running` row to `interrupted` before it starts.
+
+**Parser-drift detection.** Step 10 (RECORD) also computes each tracked
+field's (`price`/`beds`/`sqft`/`lat`/`lng`) NULL fraction over the cycle's
+freshly-parsed listings and stores it as `scrape_runs.null_rates` (jsonb). A
+field ≥50% NULL and ≥0.3 above the prior run's rate is "suspected drift" (e.g.
+a renamed price selector) and marks the run `degraded` instead of `ok`, so a
+silently-corrupting parser surfaces in run health rather than reading clean.
+
 ---
 
 ## 5. Scam gate
@@ -228,13 +246,33 @@ CREATE TABLE listings (
   delisted_at     timestamptz,
   miss_count      smallint NOT NULL DEFAULT 0,
   repost_group_id uuid,                        -- shared across relists of a unit
-  signature       text                         -- geohash+simhash for repost match
+  signature       text,                        -- geohash+simhash for repost match
+  hidden_at       timestamptz,                 -- retro-hide (§6): soft-hidden,
+                                                -- row kept, excluded from the comp set
+  hidden_reason   text,                        -- why hide_listings hid it (e.g. cl_flagged)
+  delist_reason   text                         -- CL's own removal verdict on recheck
 );
 CREATE INDEX ON listings (neighborhood_id, beds);
 CREATE INDEX ON listings (delisted_at);        -- active = delisted_at IS NULL
 CREATE INDEX ON listings (repost_group_id);
 CREATE INDEX ON listings USING gist (geom);
 CREATE INDEX ON listings (first_seen);
+CREATE INDEX ON listings (signature text_pattern_ops);  -- repost prefix-LIKE
+                                                          -- match (0011); plain
+                                                          -- btree can't serve it
+CREATE INDEX listings_comp_bucket ON listings (neighborhood_id, beds, price)
+  WHERE delisted_at IS NULL AND hidden_at IS NULL AND price IS NOT NULL;
+  -- comp median/rank access path (0012): matches the comp-set predicate
+  -- (§13, comps.py) exactly so both queries index-scan it.
+
+ALTER TABLE listings ADD CONSTRAINT listings_price_positive
+  CHECK (price IS NULL OR price > 0);
+ALTER TABLE listings ADD CONSTRAINT listings_beds_nonneg
+  CHECK (beds IS NULL OR beds >= 0);            -- (0014)
+ALTER TABLE listings SET (autovacuum_vacuum_scale_factor = 0.05);
+ALTER TABLE price_history SET (autovacuum_vacuum_scale_factor = 0.05);
+  -- both churn every cycle (delist/repost + new price rows); vacuum 4x more
+  -- often than the 20%-dead-tuples default (0014).
 
 CREATE TABLE price_history (
   id          bigserial PRIMARY KEY,
@@ -257,15 +295,31 @@ CREATE TABLE scrape_runs (
   id            bigserial PRIMARY KEY,
   started_at    timestamptz NOT NULL,
   finished_at   timestamptz,
-  status        text NOT NULL DEFAULT 'running', -- running|ok|blocked|error
+  status        text NOT NULL DEFAULT 'running',
+    -- running|ok|degraded|blocked|error|interrupted (free text, no CHECK, so
+    -- adding a value never needs a migration). degraded = otherwise-ok run
+    -- with an LLM fail-open or suspected parser drift (0010/0013).
+    -- interrupted = orphaned 'running' row from a crashed process, flipped by
+    -- reconcile_orphaned_runs() at the next cycle's start.
   pages_fetched integer NOT NULL DEFAULT 0,
   new_count     integer NOT NULL DEFAULT 0,
   delisted_count integer NOT NULL DEFAULT 0,
   rejected_rule integer NOT NULL DEFAULT 0,
   rejected_llm  integer NOT NULL DEFAULT 0,
   parse_errors  integer NOT NULL DEFAULT 0,
+  llm_failopen  integer NOT NULL DEFAULT 0,  -- ambiguous rows admitted unjudged (0010)
+  null_rates    jsonb,                       -- per-field NULL rate this cycle (0013, §4)
   error         text
 );
+
+-- Retention (sfrentals.maintenance, not scheduled — run manually/cron): rows
+-- delisted longer than the window (default 365d) move here out of the hot
+-- tables, never hard-deleted (a listing's detail page is the surviving
+-- record once it's gone from CL). `LIKE ... INCLUDING DEFAULTS` only — no
+-- PK/FK/indexes, since archived rows take no further writes or hot-path
+-- lookups (0015).
+CREATE TABLE listings_archive (LIKE listings INCLUDING DEFAULTS);
+CREATE TABLE price_history_archive (LIKE price_history INCLUDING DEFAULTS);
 ```
 
 **Rollups (materialized views, `REFRESH ... CONCURRENTLY` post-cycle):**
@@ -315,8 +369,14 @@ Small surface. JSON, read-only (writes come only from the scraper).
 | `/api/meta/last-run` | — | last scrape_runs row → powers "updated N min ago" + health |
 | `/api/meta/neighborhoods` | — | dropdown source (id, name) |
 
-Query params validated via Pydantic models; consistent pagination envelope
-`{data, page, total}`.
+Query params validated via Pydantic models (bounded ge/le on every numeric
+param — an out-of-range value is a 422, not an unhandled 500); consistent
+pagination envelope `{data, page, total}`.
+
+`/docs`, `/redoc`, `/openapi.json` are env-gated behind `API_DOCS` (default
+off — 404 in prod). CORS is an env-configured allow-list (`CORS_ORIGINS`, no
+wildcard); moot in prod where the frontend calls same-origin through the
+nginx `/api` proxy.
 
 ---
 
@@ -326,12 +386,17 @@ Two pages, clean enterprise feel, global filter bar (neighborhood dropdown,
 beds, date window) persisted in URL query state.
 
 **Dashboard**
-- Header: "Updated N min ago" + run-health chip (ok/blocked/error) from
-  `/api/meta/last-run`.
+- Header: "Updated N min ago" + run-health chip (ok/degraded/blocked/error) from
+  `/api/meta/last-run`, plus a `stale` chip when the last run is older than 2×
+  the scrape interval (dead-scraper signal, independent of `status`).
 - Trend chart: median line with p25–p75 band, multi-series by beds (ECharts).
-- Neighborhood comparison table: median rent, $/sqft, inventory, WoW % (sortable).
-- Velocity: median DOM + DOM distribution.
-- Distribution: rent histogram for current filters.
+- Neighborhood comparison table: median rent, $/sqft, inventory, WoW %
+  (sortable); medians null out below a 3-listing sample floor, row + true
+  inventory still shown.
+- Velocity: median DOM + DOM distribution, measured from the group-aware
+  market start (§4 `_START` — repost groups don't reset the clock), with `n`.
+- Distribution: rent histogram for current filters, bucketed in SQL via
+  `width_bucket`, with `n`.
 - Inventory by beds; scam-rate trend (small ops-flavored chart).
 
 **Listings**
@@ -348,14 +413,23 @@ fresh-on-scrape UX (poll `/api/meta/last-run`; refetch views on new run id).
 - **docker-compose:** `postgres` (named volume), `scraper` (APScheduler, restart
   unless-stopped), `api`, `frontend` (nginx). `api`/`scraper` share the DB DSN
   and `ANTHROPIC_API_KEY` via env.
+- **Runner entrypoints:** `migrate` (DDL: migrations + neighborhood seed, one
+  shot, privileged role) is split from `once`/`serve` (DDL-free per-cycle
+  path, so it can run under a least-privilege writer role once DB roles are
+  split at provisioning); `serve` still self-migrates once at startup for dev
+  convenience.
 - **Scheduling:** APScheduler cron `*/2h` inside scraper; `coalesce=True`,
   `max_instances=1` so a slow run never overlaps.
 - **Logging:** structured JSON (structlog) to stdout; one correlation id per
   scrape run. `scrape_runs` is the durable ops record.
-- **Health:** dashboard surfaces last run status/age; a run marked `blocked`
-  (repeated 403s) or `error` shows a warning chip.
+- **Health:** dashboard surfaces last run status/age; a run marked `degraded`,
+  `blocked` (repeated 403s), or `error` shows a warning chip; `stale` (no run
+  in 2× the scrape interval) shows independently of `status`.
 - **Secrets:** `.env` (gitignored) for `ANTHROPIC_API_KEY`, DB creds.
 - **Backups:** nightly `pg_dump` to a local volume (data is unbackfillable, §11).
+- **Retention:** `sfrentals.maintenance` archives listings delisted >365d ago
+  into `listings_archive`/`price_history_archive` (§7); dry-run by default,
+  not scheduled — run manually or via cron.
 
 ---
 
@@ -397,7 +471,9 @@ anyone can audit. Thin data renders honestly rather than faking confidence.
 
 **Leverage model.** Per listing, five components:
 - `price_position` — percentile within its active hood×beds comp bucket (null
-  below `min_sample=4`).
+  below `min_sample=4`), computed as one windowed pass over the bucket
+  (`count(...) FILTER (...) OVER (PARTITION BY neighborhood_id, beds ...)`)
+  rather than a self-join, served by the `listings_comp_bucket` partial index (§7).
 - `market_time` — DOM ÷ bucket median days-to-delist (trailing 90d), with a
   citywide per-beds fallback when the local norm is thin (`norm_min_sample=5`).
 - `cuts` — count and cumulative % of downward price changes.

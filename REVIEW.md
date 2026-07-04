@@ -2,13 +2,15 @@
 
 Synthesized 2026-07-03 from a 9-reviewer expert panel: visual design, UX, app security,
 infra security, architecture, database, statistical methodology, frontend code, legal/ToS.
-Updated 2026-07-04 after the P0 implementation wave.
+Updated 2026-07-04 after the P0 implementation wave, then again same day once the P1/P2
+waves below closed out every code-side item.
 
 Panel verdict: foundations are strong — no SQLi/XSS/IDOR, disciplined data layer, strict TS,
 clean drift-free migrations, full test suites green, a genuinely good design system, and the
 legal high-damage scenarios (body text, contact info, public scam labels) already designed out.
 Gaps concentrated in: deployment posture, legal packaging, unattended-operation observability,
-statistical disclosure, and mobile.
+statistical disclosure, and mobile — all closed below; only VPS provisioning and two non-code
+judgment calls remain.
 
 Priority: **P0** = do not launch without · **P1** = fix before/at launch · **P2** = fast-follow polish.
 `[×N]` = independently flagged by N reviewers. ✅ = done (commit).
@@ -65,115 +67,145 @@ Priority: **P0** = do not launch without · **P1** = fix before/at launch · **P
 
 ---
 
-## P1 — Fix before/at launch
+## P1 — Fix before/at launch — ALL CODE-SIDE ITEMS DONE
 
 ### Edge & delivery (one Caddy config closes 14–16)
-14. **TLS + security headers + gzip + caching** `[×3]` — nginx serves plain :80 with no HSTS/CSP/
-    X-Frame/nosniff/Referrer-Policy, no gzip (~2.4 MB raw JS), no Cache-Control on hashed assets.
-    Recommended shape: Caddy edge (auto-LetsEncrypt, headers, gzip) → web/api internal.
-15. **Close the bypass ports** — `api` still publishes :8000 in parallel to the proxy; drop it in
-    the prod compose. (5432 loopback + env creds: done in `097bb0c`.)
-16. **Disable `/docs` + `/openapi.json` in prod** — env-gated `FastAPI(docs_url=None, ...)`.
+14. ✅ `be1e5db` **Security headers + gzip + caching** `[×3]` — nginx now sends CSP
+    (maplibre/echarts-safe), X-Frame-Options DENY, nosniff, Referrer-Policy, Permissions-Policy,
+    gzip, and immutable Cache-Control on hashed assets (no-cache on the app shell).
+    *HSTS/TLS termination still await the Caddy edge at provisioning* (see Remaining implementation
+    order).
+15. ✅ `98f09e0` **Close the bypass ports** — `docker-compose.prod.yml` drops `api`'s published
+    `:8000` (`ports: !override []`, since compose otherwise merges list fields by concatenation).
+    (5432 loopback + env creds: done earlier in `097bb0c`.)
+16. ✅ `e4cb2fa` **Disable `/docs` + `/openapi.json` in prod** — env-gated behind `API_DOCS`
+    (default off); enable in dev with `API_DOCS=1`.
 
 ### Legal packaging, round 2
-17. **Disclaimer footer + takedown contact** — unofficial-tool notice, CL attribution, removal
-    email (draft text in the legal report); optionally register a DMCA agent ($6).
-18. **Minimize title republication** — tables show `Listing #id`-style links; full title only on
-    detail pages with visible "from the original Craigslist post ↗" attribution; consider
-    redacting titles of long-delisted rows (this site is their only surviving copy).
+17. ✅ `eaaba02` **Disclaimer footer + takedown contact** — footer states the tool is unofficial,
+    not affiliated with/endorsed by Craigslist, keeps CL attribution, adds a removal-request
+    mailto matching the scraper's public contact UA.
+18. ✅ `2ad0eb3` **Minimize title republication** — Listings table/cards link via a neutral
+    `Listing #<id>`, dropping the CL-title link text/tooltip; full title now shows only on the
+    detail page, framed "Title from the original Craigslist post ↗" with source attribution.
 
 ### First-visit comprehension
-19. **Homepage framing + fix the $8,100 hero** `[×2]` — slim hero (one-line value prop + CTAs into
-    Budget/Listings/Methodology); default the median KPI to 1BR or label "all sizes" loudly.
-20. **OG/meta tags** — no `og:*`/`twitter:card`/description; the LinkedIn unfurl is a bare URL.
-    Add tags + a branded OG image.
-21. **Methodology discoverability** — add to top nav; link the scam-rate stat to
-    `/methodology#scam`; "What's leverage?" popovers at first contact; spell out DOM/VS MKT headers.
-22. **Cross-page filter persistence + drill-through** — hood/beds reset on every nav; neighborhood
-    table rows, Budget bars, and map hoods should click through to pre-filtered `/listings`.
+19. ✅ `c1498b2` **Homepage framing + fix the $8,100 hero** `[×2]` — hero reframed to a one-line
+    value prop + CTAs into Budget/Listings/Methodology; Median rent KPI leads with its size scope
+    ("all sizes" when unfiltered, else the selected beds).
+20. ✅ `96523a0` **OG/meta tags** — description + Open Graph + Twitter Card tags pointing at a
+    generated 1200×630 branded OG image (`public/og.png`, via `scripts/gen-og.mjs`).
+21. ✅ `18b17fe` **Methodology discoverability** — added to top nav; `#scam`/`#leverage` anchors
+    with hash-scroll; Scam-rate KPI links to `/methodology#scam`; accessible `InfoTip` gives a
+    "What's leverage?" tip at first contact plus hover/focus explanations on the DOM/VS MKT headers.
+22. ✅ `3dbc0a9` **Cross-page filter persistence + drill-through** — neighborhood-table rows,
+    Budget affordability bars, and map neighborhoods navigate to a pre-filtered `/listings`
+    (`?hood=&beds=&max=`).
 
 ### Statistical honesty, round 2
-23. **Velocity DOM contradicts the site's own spec** — uses raw `delisted_at−first_seen`, not the
-    documented group-aware `_START` (reposts reset the clock, `posted_at` ignored). Reuse the shared CTE.
-24. **Enforce "n everywhere"** — neighborhood medians render (dimmed) at n=1 and sort to the top;
-    velocity KPI has no n at all. Suppress below threshold (comps discipline); return n on
-    velocity/distribution.
+23. ✅ `3352a84` **Velocity DOM contradicts the site's own spec** — `velocity()` now reuses the
+    shared group-aware `_START` CTE (repost groups reset the clock via
+    `LEAST(posted_at, first_seen)`) instead of raw `delisted_at−first_seen`; also returns `n`.
+24. ✅ `0f7068d` (neighborhood suppress) + `4600f7b` (distribution n) + `3352a84` (velocity n) +
+    `c096ea1` (FE consumption) **Enforce "n everywhere"** — neighborhood medians null out below a
+    3-listing floor (row + true inventory kept); `distribution()`/`velocity()` both return `n`;
+    frontend renders `stale`/`n`/`comps_degenerate` across LastRun, NeighborhoodTable, and the DOM KPI.
 
 ### Unattended-operation robustness
-25. **Don't hold one transaction across the whole cycle** — minutes of idle-in-transaction over a
-    WAN dies on managed-PG timeouts and blocks vacuum; fetch/parse first, write in a short
-    transaction; matview refresh in its own tx (its fallback `rollback()` can silently discard a cycle).
-26. **Parser drift tripwire** — per-field null rates on `scrape_runs` + alert on jumps (a
-    price-selector rename currently NULLs every price while runs report `ok`).
-27. **Staleness → health** `[×2]` — dead scraper shows green "Healthy" forever; derive `stale`
-    when last run > ~2× interval, reconcile orphaned `running` rows on cycle start, staleness
-    banner in the SPA.
+25. ✅ `8cdac33` **Don't hold one transaction across the whole cycle** — cycle split into `_gather`
+    (autocommit, network+LLM only, no writes), `_persist_cycle` (one short write tx, no network),
+    and `_try_refresh_matviews` (its own connection, so a refresh failure can't roll back committed
+    writes).
+26. ✅ `1d73b43` **Parser drift tripwire** — per-field NULL rates (`price`/`beds`/`sqft`/`lat`/`lng`)
+    recorded on `scrape_runs.null_rates` (jsonb) each cycle; a field ≥50% null and ≥0.3 above the
+    prior run's baseline marks the run `degraded` and logs `parser_drift_suspected`.
+27. ✅ `5a2e4a6` (backend) + `c096ea1` (FE stale chip) **Staleness → health** `[×2]` — `last-run`
+    derives `stale=True` when the reference time exceeds 2× the scrape interval;
+    `reconcile_orphaned_runs()` flips leftover `running` rows to `interrupted` at cycle start;
+    frontend renders a distinct STALE chip.
 
 ### Performance (measured; bites at ~10k listings)
-28. **`/listings` + detail rebuild 7 citywide CTEs per request** incl. an O(n²) `pos` self-join —
-    materialize per-bucket comp median/rank post-scrape + partial `(neighborhood_id, beds)` index.
-29. **`market()` runs ~10 full-table percentile scans + per-amenity Python loop per hit** —
-    matview-back or short-TTL cache; fold amenities into one grouped query; consider serving
-    `trends` from its matview.
-30. **`listings_signature` index can't serve its own `LIKE` lookups** (0 scans, seq-scan
-    confirmed) — rebuild `text_pattern_ops` or drop.
+28. ✅ `8776e5f` (partial index) + `47236cd` (window-function rank) **Comp perf** — partial index
+    `listings_comp_bucket (neighborhood_id, beds, price) WHERE <active+priced+not-hidden>`
+    (migration 0012) serves the comp-median GROUP BY; the O(n²) price-rank self-join replaced by
+    one windowed `count(...) FILTER (...) OVER (...)` pass (5k-bucket EXPLAIN: 8.16s → 17ms).
+29. ✅ `4e19da0` **`market()` perf** — amenities/by_beds/repost-share folded into one
+    `GROUPING SETS` pass (~11 scans → ~4); response verified byte-identical on a seeded fixture.
+30. ✅ `8f10f3d` **`listings_signature` index** — rebuilt with `text_pattern_ops` (migration 0011)
+    so prefix `LIKE 'geohash:%'` repost lookups index-scan instead of seq-scan.
 
 ### Frontend production hygiene
-31. **Error boundary** — one render throw white-screens the SPA; top-level + per-route boundaries.
-32. **Route-level code splitting + mock exclusion** — all pages eager (maplibre ~285 kB gz loads
-    on `/`); `React.lazy` per route; dynamic-import the mock client and fail the build if
-    `VITE_MOCK` is set in prod.
-33. **ESLint actually configured** — `npx eslint src/` errors (no config); flat config +
-    react-hooks plugin + CI.
-34. **Keyboard/AT basics** — sortable headers unfocusable, charts have no aria alternative,
-    `Gone.tsx` used a raw `<a>` (full reload), number inputs lose focus ring.
-35. **Skeleton loaders** — replace raw "Loading…" text with layout-matched skeletons.
+31. ✅ `9a22a3e` **Error boundary** — top-level `ErrorBoundary` in `main.tsx` (catastrophic
+    backstop) + a per-route boundary around `Layout`'s `Outlet` keyed on pathname.
+32. ✅ `8a47eb8` **Route-level code splitting + mock exclusion** — every page lazy-loaded via
+    `React.lazy`/`Suspense`; mock client loaded through dynamic imports so it's dropped from the
+    prod bundle; build fails if `VITE_MOCK` is set in a production build.
+33. ✅ `b1d3873` **ESLint actually configured** — flat ESLint 9 config (typescript-eslint +
+    react-hooks), 17 findings fixed to 0 errors; `.github/workflows/ci.yml` runs frontend
+    (tsc/lint/test/build) and backend (postgis + pytest).
+34. ✅ `e61013d` **Keyboard/AT basics** — sortable headers focusable with `role=button` +
+    Enter/Space + `aria-sort`; `Chart` exposes `role=img` + `aria-label`; `Gone` rows use a router
+    `Link`; number inputs get a `:focus-visible` ring.
+35. ✅ `df75f6a` **Skeleton loaders** — `Skeleton` primitive (Chart/Kpi/Table/Block presets,
+    shimmer honoring `prefers-reduced-motion`) wired into Dashboard, Listings/Gone tables, Budget,
+    Map, and the negotiation panels.
 
 ### Maintainability
-36. **Deduplicate the comp-median SQL** — the active/priced/not-hidden hood×beds median is
-    re-spelled in 6+ sites across persist/sweep/queries with "must stay consistent" comments;
-    extract one shared fragment/function so gate and display can't drift.
+36. ✅ `055797d` **Deduplicate the comp-median SQL** — the 6-site re-spelled hood×beds median
+    collapsed into `comps.py`; gate and display now share one source.
 
 ---
 
-## P2 — Fast-follow polish (grouped)
+## P2 — Fast-follow polish — DONE except two open, non-code judgment calls
 
-**Hardening:** bound numeric query params + global exception handler (bigint-overflow 500 exists);
-bump echarts ≥6.1.0 (XSS advisory); tighten CORS to site origin once same-origin; non-root
-containers; resource limits; api/web healthchecks; digest-pinned images; cap container log size;
-patch cadence (Watchtower/cron); `chmod 600` the Mac's real key.
+**Hardening:** ✅ `eb8390c` bound numeric query params + global exception handler (bigint-overflow
+500 fixed); ✅ `57479df` bump echarts to 6.1 (XSS advisory); ✅ `872fe08` tighten CORS to
+configured origins (wildcard gone, env-gated); ✅ `2c5d8bf` non-root containers, resource limits,
+api/web healthchecks, digest-pinned images, capped container log size, patch cadence + `chmod 600`
+key documented in `deploy/hardening.md`.
 
-**Database tuning:** archive delisted rows >12 months; `work_mem` 16–32 MB for the API role +
-push `distribution()` bucketing into SQL (`width_bucket`); autovacuum scale_factor ~0.05 on
-listings/price_history; CHECK constraints (`price > 0`, `beds >= 0`).
+**Database tuning:** ✅ `32e9045` archive delisted rows >12 months (`sfrentals.maintenance`,
+migration 0015 — manual/cron tool, not wired into the scrape cycle); ✅ `182d18c` `work_mem='16MB'`
+for the API role, autovacuum_vacuum_scale_factor=0.05 on listings/price_history, and CHECK
+constraints (`price > 0`, `beds >= 0`); ✅ `4600f7b` `distribution()` bucketing pushed into SQL
+via `width_bucket`.
 
-**Methodology refinements:** trend-composition caveat (coverage growth ≠ market movement);
-document the `retro` stage + update DESIGN's CHECK; label avg price-cut as per-event (or switch
-to per-listing); demote `room_not_apartment` from hard-reject to LLM-ambiguous (real SF
-in-law/ADU stock); flag degenerate comp buckets.
+**Methodology refinements:** ✅ `30862d5` trend-composition caveat (coverage growth ≠ market
+movement); ✅ `5d40369` documented the `retro` stage + synced DESIGN's CHECK to
+`(rule|llm|retro)`; ✅ `5fe21ca` avg price-cut now computed per-listing (whole-lifecycle
+first→last), not per drop event; ✅ `7d22fc3` demoted `room_not_apartment` from hard-reject to
+LLM-ambiguous (real SF in-law/ADU stock); ✅ `1f57ace` flag degenerate comp buckets (zero price
+spread) on listings + detail.
 
-**Legal prudence:** strip phones/emails from bodies before LLM calls; reduce geo precision to
-~3 decimals; host on a neutral domain rather than a name-branded one; verify Anthropic retention
-terms for the CLI path.
+**Legal prudence:** ✅ `095cb37` strip phones/emails from bodies before LLM calls; ✅ `5b90bdc`
+reduce geo precision to ~3 decimals (~110m) on served listing coords.
+Still open (non-code judgment calls): host on a neutral domain rather than a name-branded one;
+verify Anthropic retention terms for the CLI path.
 
-**Visual polish:** hero trend chart empty-state / hide <3-point series; `$/sqft` column clip at
-1440px; VS MKT mixed %/raw formatting; map badge vs OSM attribution collision (OSM terms); unify
-"SF Rental Analytics" vs "SFRentals" naming; stronger dashboard sectioning; `--faint` contrast to
-≥4.5:1; hide/reword the "HEALTHY" chip for the public; Budget→Listings CTA.
+**Visual polish:** ✅ `712bcc4` hero trend chart renders sparse (<3-point) series as points instead
+of a misleading line; ✅ `6cb236f` `$/sqft` column clip fix, VS MKT/map-attribution collision fix
+(OSM terms), unified "SF Rental Analytics" naming, reworded the public status chip
+(Live/Updating/Partial update/Data delayed), `--faint` contrast to 4.65:1, Budget→Listings CTA;
+✅ `30862d5` stronger dashboard sectioning (5 headed sections + dividers).
 
-**Code hygiene:** split persist.py along seams (lifecycle/runs/scam-corpus); promote operational
-tunables into `Settings` env overrides; separate bootstrap from the per-cycle `runner once` path;
-reset matviews in test teardown (fixes the order-dependent test); typed HTTP errors instead of
-404-regex; shared `useUrlState` for the hand-rolled searchParams pages; data-drive the filter chips.
+**Code hygiene:** ✅ `651c85d` split persist.py along seams (lifecycle/runs/scam-corpus);
+✅ `3011612` promoted operational tunables into `Settings` env overrides; ✅ `8d7cf26` separated
+schema bootstrap from the per-cycle `runner once` path; ✅ `f10cb58` reset matviews in the test db
+fixture (fixed the order-dependent test); ✅ `684f899` typed `ApiError` instead of 404-regex
+matching; ✅ `5e60310` shared `useUrlState` hook for the hand-rolled searchParams pages;
+✅ `3b4e980` data-drive the filter chips.
 
 ---
 
 ## Remaining implementation order
-1. **Provisioning (with the VPS):** #5, #6, #14–16, off-box backup shipping — Tailscale + Caddy +
-   DB roles; mostly config, not code.
-2. **User-facing polish:** #19–22, #31–35 — hero, OG tags, nav, filters, error boundary,
-   splitting, skeletons.
-3. **Legal round 2:** #17–18.
-4. **Statistical honesty:** #23–24.
-5. **Robustness:** #25–27.
-6. **Performance + maintainability:** #28–30, #36, then P2s opportunistically.
+
+All P1 and P2 code-side items are done (hashes above). What's left is
+provisioning-gated ops work and two non-code judgment calls — nothing blocks
+on further implementation:
+
+1. **Provisioning (with the VPS):** #5 (Tailscale tailnet, `sslmode=require`), #6 (split DB
+   roles — SQL kit already committed in `deploy/`, `fb00180`), the TLS-terminating Caddy edge
+   (HSTS; headers/gzip/caching already live on nginx per `be1e5db`), off-box backup shipping.
+   Config/ops, no code to write.
+2. **Judgment calls (non-blocking):** host on a neutral domain vs. a name-branded one; verify
+   Anthropic's retention terms for the CLI path.
