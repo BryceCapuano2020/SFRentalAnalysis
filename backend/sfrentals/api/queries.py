@@ -158,16 +158,22 @@ def neighborhood_stats(conn: psycopg.Connection) -> list[dict]:
 def velocity(conn: psycopg.Connection, hood: int | None, beds: int | None,
              since: datetime | None) -> dict:
     row = conn.execute(
-        """
-        WITH d AS (
-          SELECT extract(epoch from (delisted_at - first_seen)) / 86400.0 AS dom
-          FROM listings
-          WHERE delisted_at IS NOT NULL AND hidden_at IS NULL
-            AND (%(hood)s::int IS NULL OR neighborhood_id = %(hood)s)
-            AND (%(beds)s::int IS NULL OR beds = %(beds)s)
-            AND (%(since)s::timestamptz IS NULL OR delisted_at >= %(since)s)
+        f"""
+        WITH groups AS (
+          SELECT repost_group_id, min(LEAST(posted_at, first_seen)) AS group_start
+          FROM listings WHERE repost_group_id IS NOT NULL AND hidden_at IS NULL
+          GROUP BY 1
+        ),
+        d AS (
+          SELECT extract(epoch from (l.delisted_at - {_START})) / 86400.0 AS dom
+          FROM listings l LEFT JOIN groups g ON g.repost_group_id = l.repost_group_id
+          WHERE l.delisted_at IS NOT NULL AND l.hidden_at IS NULL
+            AND (%(hood)s::int IS NULL OR l.neighborhood_id = %(hood)s)
+            AND (%(beds)s::int IS NULL OR l.beds = %(beds)s)
+            AND (%(since)s::timestamptz IS NULL OR l.delisted_at >= %(since)s)
         )
         SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY dom) AS median_dom,
+               count(*) AS n,
                count(*) FILTER (WHERE dom <= 7),
                count(*) FILTER (WHERE dom > 7  AND dom <= 14),
                count(*) FILTER (WHERE dom > 14 AND dom <= 30),
@@ -180,8 +186,8 @@ def velocity(conn: psycopg.Connection, hood: int | None, beds: int | None,
     ).fetchone()
     labels = ["0-7d", "8-14d", "15-30d", "31-60d", "61-90d", "90d+"]
     median = round(row[0]) if row[0] is not None else None
-    distribution = [{"label": lb, "count": c} for lb, c in zip(labels, row[1:])]
-    return {"median_dom": median, "distribution": distribution}
+    distribution = [{"label": lb, "count": c} for lb, c in zip(labels, row[2:])]
+    return {"median_dom": median, "n": row[1], "distribution": distribution}
 
 
 def distribution(conn: psycopg.Connection, hood: int | None, beds: int | None,

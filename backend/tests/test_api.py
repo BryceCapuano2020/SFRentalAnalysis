@@ -113,10 +113,28 @@ def test_velocity_median_and_buckets(db):
         ins(db, 100 + i, h, seen=130, delisted=130 - dom)
     db.commit()
     r = client.get("/api/stats/velocity").json()
+    assert r["n"] == 5
     assert r["median_dom"] == 20              # middle of {5,10,20,40,80}
     counts = {b["label"]: b["count"] for b in r["distribution"]}
     assert counts == {"0-7d": 1, "8-14d": 1, "15-30d": 1,
                       "31-60d": 1, "61-90d": 1, "90d+": 0}
+
+
+def test_velocity_dom_group_uses_earliest_start(db):
+    import uuid
+    h = hoods(db)[0]
+    g = uuid.uuid4()
+    # Earliest member sets the group's true market start (60d back); still active.
+    ins(db, 1, h, seen=60, posted=60, repost_group=g)
+    # Later repost delisted 2d ago after only 5d under this cl_post_id — naive
+    # first_seen-based DOM would read ~3d; group-aware DOM must read ~58d.
+    ins(db, 2, h, seen=5, posted=5, delisted=2, repost_group=g)
+    db.commit()
+    r = client.get("/api/stats/velocity").json()
+    assert r["n"] == 1                        # only the delisted member counts
+    assert r["median_dom"] == 58               # from the group's earliest start, not 3d
+    counts = {b["label"]: b["count"] for b in r["distribution"]}
+    assert counts["31-60d"] == 1
 
 
 # --- distribution ---------------------------------------------------------

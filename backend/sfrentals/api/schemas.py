@@ -43,6 +43,7 @@ class VelocityBucket(BaseModel):
 
 class VelocityResponse(BaseModel):
     median_dom: int | None
+    n: int
     distribution: list[VelocityBucket]
 
 
