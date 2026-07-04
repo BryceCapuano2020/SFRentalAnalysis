@@ -10,6 +10,13 @@ def _bool_env(name: str, default: bool = False) -> bool:
     return default if val is None else val.strip().lower() in ("1", "true", "yes")
 
 
+def _tuple_env(name: str, default: tuple[str, ...]) -> tuple[str, ...]:
+    val = os.environ.get(name)
+    if val is None:
+        return default
+    return tuple(item.strip() for item in val.split(",") if item.strip())
+
+
 @dataclass(frozen=True)
 class Settings:
     database_url: str
@@ -41,6 +48,10 @@ class Settings:
     scrape_interval_hours: int = 2
     # API docs (/docs, /redoc, /openapi.json): off by default (prod-safe).
     api_docs_enabled: bool = False
+    # CORS allow-list (DESIGN §2): dev origins by default. In production the
+    # frontend is served same-origin via nginx (/api proxy), so CORS is largely
+    # moot there — but set CORS_ORIGINS to the real site origin regardless.
+    cors_origins: tuple[str, ...] = ("http://localhost:5173", "http://localhost:8080")
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -52,6 +63,9 @@ class Settings:
             anthropic_api_key=os.environ.get("ANTHROPIC_API_KEY"),
             scam_llm_backend=os.environ.get("SCAM_LLM_BACKEND"),
             api_docs_enabled=_bool_env("API_DOCS"),
+            cors_origins=_tuple_env(
+                "CORS_ORIGINS", ("http://localhost:5173", "http://localhost:8080")
+            ),
         )
 
 

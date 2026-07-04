@@ -56,10 +56,11 @@ app = FastAPI(
     openapi_url="/openapi.json" if settings.api_docs_enabled else None,
 )
 
-# Dev-friendly CORS; in production nginx proxies /api same-origin (DESIGN §2).
+# Allow-listed origins (settings.cors_origins / CORS_ORIGINS env); in production
+# nginx proxies /api same-origin (DESIGN §2), so this mainly guards dev/direct access.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=list(settings.cors_origins),
     allow_methods=["GET"],
     allow_headers=["*"],
 )
