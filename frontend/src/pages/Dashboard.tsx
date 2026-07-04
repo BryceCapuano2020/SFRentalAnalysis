@@ -31,6 +31,12 @@ import { useFilters } from '../state/filters';
 import { fmtInt, fmtPct, fmtUsd } from '../utils/format';
 import { bedsLabel } from '../utils/format';
 
+// All-sizes medians blend studios..3BR+, so an unscoped filter reads high;
+// label the scope up front so the KPI can't be mistaken for a typical unit.
+export function medianScopeLabel(beds: number | undefined): string {
+  return beds !== undefined ? bedsLabel(beds) : 'all sizes';
+}
+
 export function Dashboard() {
   const { filters } = useFilters();
   const statFilter = {
@@ -71,10 +77,11 @@ export function Dashboard() {
     <div>
       <h1 className="page-title">Market Overview</h1>
       <p className="page-desc">
-        San Francisco rentals from Craigslist ·{' '}
-        {filters.hood ? 'selected neighborhood' : 'all neighborhoods'} ·{' '}
-        {filters.beds !== undefined ? bedsLabel(filters.beds) : 'all beds'} ·{' '}
-        {filters.window}
+        SF rental market analytics from Craigslist — medians, negotiation
+        leverage, and neighborhood trends.{' '}
+        <Link to="/budget">Budget</Link> ·{' '}
+        <Link to="/listings">Listings</Link> ·{' '}
+        <Link to="/methodology">Methodology</Link>
       </p>
 
       <FilterBar />
@@ -93,7 +100,7 @@ export function Dashboard() {
               value={fmtUsd(medianRent)}
               sub={
                 <>
-                  Craigslist sub-market ·{' '}
+                  {medianScopeLabel(filters.beds)} · Craigslist sub-market ·{' '}
                   <Link to="/methodology">methodology</Link>
                 </>
               }
