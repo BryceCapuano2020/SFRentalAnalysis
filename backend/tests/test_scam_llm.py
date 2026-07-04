@@ -115,3 +115,20 @@ def test_prompt_truncates_body_at_4000():
     p = llm._prompt(ctx(mk(body="x" * 5000)))
     assert "x" * 4000 in p
     assert "x" * 4001 not in p
+
+
+# --- contact-info redaction: never send emails/phones to the third-party LLM ---
+
+def test_prompt_redacts_email_and_phone_from_body_and_title():
+    p = llm._prompt(ctx(mk(
+        title="Call 415-555-1234 for a tour",
+        body="Great unit, text landlord@example.com or 415-555-1234. "
+             "Two bedrooms, one bath, hardwood floors, laundry in building.",
+    )))
+    assert "landlord@example.com" not in p
+    assert "415-555-1234" not in p
+    assert "[redacted-email]" in p
+    assert "[redacted-phone]" in p
+    # rest of the body is intact
+    assert "Two bedrooms, one bath, hardwood floors, laundry in building." in p
+    assert "Great unit, text" in p

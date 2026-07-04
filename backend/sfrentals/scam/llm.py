@@ -10,6 +10,7 @@ from __future__ import annotations
 import structlog
 
 from ..config import settings
+from . import rules
 from .context import ScamContext
 
 log = structlog.get_logger(__name__)
@@ -111,6 +112,14 @@ def verdict_from(d: dict) -> LLMVerdict:
     )
 
 
+def _redact_contact(text: str) -> str:
+    """Strip emails/phones before they reach a third-party LLM. Legal prudence
+    only — reuses the rules gate's detectors; storage/serve paths are untouched
+    since this runs on the LLM-bound copy, never on ``li.body`` itself."""
+    text = rules._EMAIL.sub("[redacted-email]", text)
+    return rules._PHONE.sub("[redacted-phone]", text)
+
+
 def _comp_line(ctx: ScamContext) -> str:
     comp, beds = ctx.comp, ctx.listing.beds
     if comp is None:
@@ -160,8 +169,9 @@ def _prompt(ctx: ScamContext) -> str:
         lines.append(f"reposted/duplicated {ctx.repost_group_size}x at this "
                      "location (repost tell)")
 
-    body = (li.body or "")[:4000]
-    return "\n".join(lines) + f"\n\nTITLE: {li.title}\n\nBODY:\n{body}"
+    body = _redact_contact((li.body or "")[:4000])
+    title = _redact_contact(li.title or "")
+    return "\n".join(lines) + f"\n\nTITLE: {title}\n\nBODY:\n{body}"
 
 
 def _content(ctx: ScamContext, attach_images: bool):
