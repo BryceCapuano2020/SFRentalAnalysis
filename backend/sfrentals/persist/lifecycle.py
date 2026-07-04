@@ -242,3 +242,48 @@ def set_delist_reason(conn: psycopg.Connection, reasons: dict[int, str]) -> None
         "WHERE l.cl_post_id = r.cl_post_id AND l.delist_reason IS NULL",
         (list(reasons), list(reasons.values())),
     )
+
+
+# --- GATE-ACCURACY RECHECK (§6 persistence tradeoff) ------------------------
+
+# A hidden row keeps recheck-eligible while never checked or last seen 'live';
+# stops once a terminal outcome lands, or once it's aged past the max window
+# (a wrongful hide that stays unproven this long isn't worth chasing forever).
+HIDDEN_RECHECK_TTL_DAYS = 7
+HIDDEN_RECHECK_MAX_AGE_DAYS = 45
+
+
+def hidden_needing_recheck(conn: psycopg.Connection, limit: int) -> list[tuple[int, str]]:
+    """Hidden, still-live listings due a gate-accuracy CL-page recheck: never
+    rechecked or past the TTL, no terminal outcome recorded yet ('live' keeps
+    recurring; flagged/expired/deleted/gone_404 don't), and hidden within the
+    max-age window. Oldest-hidden first, up to ``limit`` (the per-cycle cap)."""
+    rows = conn.execute(
+        f"""
+        SELECT cl_post_id, url FROM listings
+        WHERE hidden_at IS NOT NULL AND delisted_at IS NULL
+          AND (hidden_recheck_outcome IS NULL OR hidden_recheck_outcome = 'live')
+          AND (hidden_rechecked_at IS NULL
+               OR hidden_rechecked_at < now() - interval '{HIDDEN_RECHECK_TTL_DAYS} days')
+          AND hidden_at >= now() - interval '{HIDDEN_RECHECK_MAX_AGE_DAYS} days'
+        ORDER BY hidden_at ASC LIMIT %s
+        """,
+        (limit,),
+    ).fetchall()
+    return [(r[0], r[1]) for r in rows]
+
+
+def record_hidden_recheck(conn: psycopg.Connection, outcomes: dict[int, str]) -> None:
+    """Persist gate-accuracy recheck outcomes. Only stamps hidden_rechecked_at/
+    hidden_recheck_outcome — never delisted_at (the row is still live) and never
+    hidden_at/hidden_reason (unhiding a proven-wrongful hide is a later, separate
+    concern)."""
+    if not outcomes:
+        return
+    conn.execute(
+        "UPDATE listings l SET hidden_rechecked_at = now(), "
+        "hidden_recheck_outcome = r.outcome "
+        "FROM unnest(%s::bigint[], %s::text[]) AS r(cl_post_id, outcome) "
+        "WHERE l.cl_post_id = r.cl_post_id",
+        (list(outcomes), list(outcomes.values())),
+    )

@@ -630,3 +630,99 @@ def test_followup_recheck_picks_up_deferred_delist(db):
     client = _FakeClient({"u/1": (200, _EXPIRED_HTML)})
     pipeline._recheck_delist_reasons(client, db)
     assert db.execute("SELECT delist_reason FROM listings WHERE cl_post_id=1").fetchone()[0] == "expired"
+
+
+# --- gate-accuracy: hidden-listing recheck pass -----------------------------
+
+def _hide(db, pid, reason="below_market_scam"):
+    persist.hide_listings(db, [pid], reason)
+
+
+def test_hidden_needing_recheck_selects_hidden_live_only(db):
+    _persist(db, mk(pid=1)); _hide(db, 1)              # hidden, live → in
+    _persist(db, mk(pid=2))                             # never hidden → out
+    _persist(db, mk(pid=3)); _hide(db, 3); _sweep_delist(db, 3)  # hidden AND delisted → out
+    ids = [pid for pid, _ in persist.hidden_needing_recheck(db, 20)]
+    assert ids == [1]
+
+
+def test_hidden_needing_recheck_honors_ttl(db):
+    _persist(db, mk(pid=1)); _hide(db, 1)
+    db.execute("UPDATE listings SET hidden_rechecked_at = now(), "
+               "hidden_recheck_outcome = 'live' WHERE cl_post_id = 1")
+    assert persist.hidden_needing_recheck(db, 20) == []
+    db.execute("UPDATE listings SET hidden_rechecked_at = now() - interval '8 days' "
+               "WHERE cl_post_id = 1")
+    assert [pid for pid, _ in persist.hidden_needing_recheck(db, 20)] == [1]  # TTL lapsed
+
+
+def test_hidden_needing_recheck_skips_terminal_outcome(db):
+    # A 'live' outcome keeps recurring, but a terminal one stops it for good
+    # even once the TTL has lapsed.
+    _persist(db, mk(pid=1)); _hide(db, 1)
+    db.execute("UPDATE listings SET hidden_rechecked_at = now() - interval '8 days', "
+               "hidden_recheck_outcome = 'flagged' WHERE cl_post_id = 1")
+    assert persist.hidden_needing_recheck(db, 20) == []
+
+
+def test_hidden_needing_recheck_excludes_past_max_age(db):
+    _persist(db, mk(pid=1)); _hide(db, 1)
+    db.execute("UPDATE listings SET hidden_at = now() - interval '46 days' "
+               "WHERE cl_post_id = 1")
+    assert persist.hidden_needing_recheck(db, 20) == []
+    db.execute("UPDATE listings SET hidden_at = now() - interval '44 days' "
+               "WHERE cl_post_id = 1")
+    assert [pid for pid, _ in persist.hidden_needing_recheck(db, 20)] == [1]
+
+
+def test_hidden_needing_recheck_cap_and_oldest_first(db):
+    for pid in (1, 2, 3):
+        _persist(db, mk(pid=pid)); _hide(db, pid)
+    db.execute("UPDATE listings SET hidden_at = now() - interval '3 days' WHERE cl_post_id = 3")
+    db.execute("UPDATE listings SET hidden_at = now() - interval '2 days' WHERE cl_post_id = 2")
+    db.execute("UPDATE listings SET hidden_at = now() - interval '1 days' WHERE cl_post_id = 1")
+    ids = [pid for pid, _ in persist.hidden_needing_recheck(db, 2)]
+    assert ids == [3, 2]  # cap honored, oldest-hidden first
+
+
+def test_recheck_hidden_records_outcomes_without_touching_liveness(db):
+    _persist(db, mk(pid=1)); _hide(db, 1)   # will still be flagged
+    _persist(db, mk(pid=2)); _hide(db, 2)   # will turn out to have expired
+    _persist(db, mk(pid=3)); _hide(db, 3)   # still live, no verdict yet
+    client = _FakeClient({
+        "u/1": (200, _FLAGGED_HTML), "u/2": (200, _EXPIRED_HTML), "u/3": (200, "<html></html>"),
+    })
+    outcomes = pipeline._recheck_hidden(client, db)
+    assert outcomes == {1: "flagged", 2: "expired", 3: "live"}
+    rows = {pid: (rechecked is not None, outcome) for pid, rechecked, outcome in db.execute(
+        "SELECT cl_post_id, hidden_rechecked_at, hidden_recheck_outcome "
+        "FROM listings ORDER BY cl_post_id"
+    ).fetchall()}
+    assert rows == {1: (True, "flagged"), 2: (True, "expired"), 3: (True, "live")}
+    # A recheck never unhides or delists — that's a separate, later concern.
+    still_hidden = {r[0] for r in db.execute(
+        "SELECT cl_post_id FROM listings WHERE hidden_at IS NOT NULL AND delisted_at IS NULL"
+    ).fetchall()}
+    assert still_hidden == {1, 2, 3}
+
+
+def test_recheck_hidden_fetch_failure_leaves_outcome_null(db):
+    _persist(db, mk(pid=1)); _hide(db, 1)
+    client = _FakeClient({}, fail_urls=["u/1"])
+    assert pipeline._recheck_hidden(client, db) == {}
+    assert db.execute(
+        "SELECT hidden_rechecked_at FROM listings WHERE cl_post_id=1"
+    ).fetchone()[0] is None
+
+
+def test_recheck_hidden_honors_cap(db, monkeypatch):
+    monkeypatch.setattr(pipeline, "settings",
+                        dataclasses.replace(pipeline.settings, max_hidden_rechecks=2))
+    for pid in (1, 2, 3):
+        _persist(db, mk(pid=pid)); _hide(db, pid)
+    client = _FakeClient({f"u/{pid}": (200, _EXPIRED_HTML) for pid in (1, 2, 3)})
+    pipeline._recheck_hidden(client, db)
+    assert len(client.calls) == 2
+    assert db.execute(
+        "SELECT count(*) FROM listings WHERE hidden_rechecked_at IS NOT NULL"
+    ).fetchone()[0] == 2

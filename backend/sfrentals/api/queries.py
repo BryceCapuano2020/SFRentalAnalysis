@@ -395,6 +395,68 @@ def scam_rate(conn: psycopg.Connection, since: datetime | None) -> dict:
     return {"points": points, "overall_rate": overall}
 
 
+# Gate-accuracy proof window (§6 persistence tradeoff): a wrongful hide counts
+# as "proven legit" only once its live-recheck outcome has held for this long
+# past hidden_at -- a listing rechecked live the day after hiding it hasn't
+# proven anything yet.
+WRONGFUL_HIDE_PROOF_DAYS = 30
+
+
+def gate_accuracy(conn: psycopg.Connection, days: int = 30) -> dict:
+    """M1 escape rate: of listings accepted in the window (scam_rate's own
+    'accepted' definition -- hidden_at IS NULL, first_seen >= since), what
+    fraction did Craigslist itself later catch (retro-hidden as cl_flagged)?
+    That retro-hide can land any time after acceptance, so its own window is
+    hidden_at, not first_seen -- the two counts are related but not a strict
+    numerator/denominator of the same cohort.
+
+    M2 wrongful-hide rate: of listings WE hid in the window for a reason other
+    than cl_flagged, what fraction has the hidden-recheck pass since proven
+    legit -- delisted organically (expired/deleted, never flagged) or still
+    live WRONGFUL_HIDE_PROOF_DAYS+ after the hide (long enough that "CL just
+    hasn't gotten to it yet" stops being a plausible excuse)?
+    """
+    since = datetime.now(timezone.utc) - timedelta(days=days)
+    m1_num, m1_den = conn.execute(
+        """
+        SELECT
+          (SELECT count(*) FROM listings
+           WHERE hidden_reason = 'cl_flagged' AND hidden_at >= %(since)s),
+          (SELECT count(*) FROM listings
+           WHERE hidden_at IS NULL AND first_seen >= %(since)s)
+        """,
+        {"since": since},
+    ).fetchone()
+    m2_den, m2_num = conn.execute(
+        """
+        WITH hidden AS (
+          SELECT hidden_at, hidden_rechecked_at, hidden_recheck_outcome
+          FROM listings
+          WHERE hidden_at >= %(since)s
+            AND hidden_reason IS DISTINCT FROM 'cl_flagged'
+        )
+        SELECT count(*),
+               count(*) FILTER (
+                 WHERE hidden_recheck_outcome IN ('expired', 'deleted')
+                    OR (hidden_recheck_outcome = 'live'
+                        AND hidden_rechecked_at
+                          >= hidden_at + make_interval(days => %(proof_days)s))
+               )
+        FROM hidden
+        """,
+        {"since": since, "proof_days": WRONGFUL_HIDE_PROOF_DAYS},
+    ).fetchone()
+    return {
+        "days": days,
+        "m1_escape_rate": round(m1_num / m1_den, 4) if m1_den else 0.0,
+        "m1_flagged_after_accept": m1_num,
+        "m1_accepted": m1_den,
+        "m2_wrongful_hide_rate": round(m2_num / m2_den, 4) if m2_den else 0.0,
+        "m2_proven_legit": m2_num,
+        "m2_hidden_non_flagged": m2_den,
+    }
+
+
 def price_cuts(conn: psycopg.Connection, since: datetime | None) -> dict:
     events = conn.execute(
         """

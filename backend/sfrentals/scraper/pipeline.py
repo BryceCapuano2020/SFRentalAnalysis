@@ -94,6 +94,35 @@ def _recheck_delist_reasons(client: PoliteClient, conn) -> Counter:
     return _apply_delist_reasons(conn, _gather_delist_reasons(client, conn))
 
 
+def _gather_hidden_rechecks(client: PoliteClient, conn) -> dict[int, str]:
+    """Gate-accuracy pass (§6): re-fetch hidden-but-still-live listings due a
+    recheck (capped at settings.max_hidden_rechecks) and return CL's current
+    verdict per id -- a live/unrecognized page maps to 'live', everything else
+    is detail.classify_removal's reason verbatim. Read + network only, so this
+    runs alongside the delist-reason gather, before the write transaction
+    opens. Fetch failures leave the id out for a natural retry next cycle."""
+    pending = persist.hidden_needing_recheck(conn, settings.max_hidden_rechecks)
+    outcomes: dict[int, str] = {}
+    for post_id, url in pending:
+        try:
+            resp = client.get(url)
+        except BlockedError:
+            raise
+        except Exception as exc:  # noqa: BLE001 — best-effort; retry next cycle
+            log.warning("hidden_recheck_failed", post_id=post_id, err=str(exc))
+            continue
+        reason = detail.classify_removal(resp.status_code, resp.text)
+        outcomes[post_id] = "live" if reason == detail.UNKNOWN else reason
+    return outcomes
+
+
+def _recheck_hidden(client: PoliteClient, conn) -> dict[int, str]:
+    """Gather + apply in one shot (used directly by tests)."""
+    outcomes = _gather_hidden_rechecks(client, conn)
+    persist.record_hidden_recheck(conn, outcomes)
+    return outcomes
+
+
 def _null_rates(parsed_list: list) -> dict[str, float]:
     """Per-field NULL fraction over this cycle's freshly parsed listings -- the
     signal a renamed parser selector would corrupt while the run still looks
@@ -139,6 +168,8 @@ class CycleResult:
     llm_failopen: int = 0     # ambiguous rows admitted unjudged (gate was blind)
     parse_errors: int = 0
     delist_reasons: dict[str, int] = field(default_factory=dict)
+    cl_flagged_count: int = 0       # gate-accuracy M1: retro-hidden as cl_flagged this cycle
+    hidden_rechecked_count: int = 0  # gate-accuracy M2: hidden-recheck outcomes recorded
 
 
 @dataclass
@@ -156,6 +187,7 @@ class _Gathered:
     img_hashes: dict[int, list[int]]
     delist_reasons: dict[int, str]     # gathered, not yet persisted
     null_rates: dict[str, float]       # per-field NULL fraction (parser drift)
+    hidden_recheck_outcomes: dict[int, str]  # gate-accuracy: gathered, not yet persisted
 
 
 def run_cycle(client: PoliteClient | None = None, backend=None,
@@ -283,11 +315,16 @@ def _gather(client: PoliteClient, backend, dsn: str | None,
         # 7-day self-healing bound documented on delists_needing_reason.
         delist_reasons = _gather_delist_reasons(client, conn)
 
+        # Gate-accuracy pass (§6): CL verdicts for hidden-but-still-live rows
+        # due a recheck. Same read-only/network-only shape as the delist-reason
+        # gather above.
+        hidden_recheck_outcomes = _gather_hidden_rechecks(client, conn)
+
     return _Gathered(
         items=items, listing_ids=listing_ids, present_known=present_known,
         removed=removed, parsed_list=parsed_list, hoods=hoods, sigs=sigs,
         verdicts=verdicts, img_hashes=img_hashes, delist_reasons=delist_reasons,
-        null_rates=null_rates,
+        null_rates=null_rates, hidden_recheck_outcomes=hidden_recheck_outcomes,
     )
 
 
@@ -331,8 +368,18 @@ def _persist_cycle(dsn: str | None, run_id: int, res: CycleResult, backend,
         present_for_lifecycle = g.present_known + persisted_ids
         res.delisted += persist.sweep_absent(conn, present_for_lifecycle)
         reason_counts = Counter(g.removed.values())
+        # Gate-accuracy M1: every id in g.delist_reasons has delist_reason NULL
+        # (that's how delists_needing_reason selects it), so a 'flagged' verdict
+        # here can only be recorded once ever -- this count IS the number newly
+        # retro-hidden as cl_flagged by the _apply_delist_reasons call below.
+        res.cl_flagged_count = sum(
+            1 for r in g.delist_reasons.values() if r == detail.FLAGGED)
         reason_counts += _apply_delist_reasons(conn, g.delist_reasons)
         res.delist_reasons = dict(reason_counts)
+
+        # Gate-accuracy M2: persist this cycle's hidden-recheck outcomes.
+        persist.record_hidden_recheck(conn, g.hidden_recheck_outcomes)
+        res.hidden_rechecked_count = len(g.hidden_recheck_outcomes)
 
         # Second-look sweep: re-judge already-accepted listings against
         # matured comps, CL ground-truth flags, and grown dup clusters
@@ -367,6 +414,8 @@ def _persist_cycle(dsn: str | None, run_id: int, res: CycleResult, backend,
             rejected_rule=res.rejected_rule + res.rejected_regate,
             rejected_llm=res.rejected_llm, parse_errors=res.parse_errors,
             llm_failopen=res.llm_failopen, null_rates=g.null_rates,
+            cl_flagged_count=res.cl_flagged_count,
+            hidden_rechecked_count=res.hidden_rechecked_count,
         )
 
 

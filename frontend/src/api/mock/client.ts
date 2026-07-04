@@ -8,6 +8,7 @@ import type {
   BudgetResponse,
   DelistedListing,
   DistributionResponse,
+  GateAccuracyResponse,
   GeoFilter,
   GeoListing,
   HoodCollection,
@@ -273,6 +274,23 @@ export const mockClient: ApiClient = {
       });
     }
     return delay({ points, overall_rate: +(sumRate / k).toFixed(4) });
+  },
+
+  async gateAccuracy(): Promise<GateAccuracyResponse> {
+    const rand = rng(97);
+    const m1_accepted = Math.round(2000 + rand() * 1000);
+    const m1_flagged_after_accept = Math.round(rand() * 8);
+    const m2_hidden_non_flagged = Math.round(30 + rand() * 20);
+    const m2_proven_legit = Math.round(rand() * m2_hidden_non_flagged * 0.4);
+    return delay({
+      days: 30,
+      m1_accepted,
+      m1_flagged_after_accept,
+      m1_escape_rate: +(m1_flagged_after_accept / m1_accepted).toFixed(4),
+      m2_hidden_non_flagged,
+      m2_proven_legit,
+      m2_wrongful_hide_rate: +(m2_proven_legit / m2_hidden_non_flagged).toFixed(4),
+    });
   },
 
   async listings(f: ListingsFilter): Promise<Paginated<Listing>> {

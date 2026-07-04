@@ -206,6 +206,22 @@ content to review a wrongful rejection. **Mitigation:** stage-1 rules auto-rejec
 only on high-precision signals; all ambiguity is deferred to the LLM rather than
 rule-rejected.
 
+**Gate-accuracy instrumentation** quantifies this tradeoff instead of leaving it
+anecdotal. Two ground-truth-harvesting passes run each cycle (`scraper/pipeline.py`,
+capped for politeness — `max_delist_rechecks`/`max_hidden_rechecks`):
+- The existing delist-reason recheck retro-hides `cl_flagged` verdicts — CL
+  confirming a scam we accepted.
+- A new hidden-listing recheck (`hidden_at IS NOT NULL AND delisted_at IS NULL`,
+  7d TTL, 45d cutoff) re-fetches our own hides to see whether CL later agreed
+  (flagged), the listing delisted organically (expired/deleted — also
+  consistent with a correct hide), or it's still just sitting there live.
+
+`api/queries.gate_accuracy` (`/stats/gate-accuracy`) turns these into two rates:
+**M1 escape rate** = accepted listings CL later flagged (false negatives) and
+**M2 wrongful-hide rate** = our hides later proven legit — live 30d+ after
+hiding, or delisted organically (false positives). Surfaced on the Dashboard
+next to the volume-only scam-rate tile.
+
 ---
 
 ## 7. Schema (DDL sketch)

@@ -101,6 +101,16 @@ class ScamRateResponse(BaseModel):
     overall_rate: float
 
 
+class GateAccuracyResponse(BaseModel):
+    days: int
+    m1_escape_rate: float          # scams we accepted that CL later caught
+    m1_flagged_after_accept: int
+    m1_accepted: int
+    m2_wrongful_hide_rate: float   # our hides later proven legit
+    m2_proven_legit: int
+    m2_hidden_non_flagged: int
+
+
 class PriceCutPoint(BaseModel):
     day: date
     reposts: int

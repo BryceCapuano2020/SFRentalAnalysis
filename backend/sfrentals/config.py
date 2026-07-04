@@ -49,6 +49,9 @@ class Settings:
     miss_limit: int = 3
     # Politeness cap: delisted-URL rechecks per cycle (scraper/pipeline.py).
     max_delist_rechecks: int = 20
+    # Gate-accuracy: hidden-but-still-live listing rechecks per cycle (measures
+    # M1 escape rate / M2 wrongful-hide rate; scraper/pipeline.py).
+    max_hidden_rechecks: int = 10
     # Content-fingerprint capture budget (politeness): dhash at most this many
     # photos per NEW listing, capped at this many downloads per cycle overall.
     images_per_listing: int = 2
@@ -90,6 +93,7 @@ class Settings:
             ),
             anthropic_api_key=os.environ.get("ANTHROPIC_API_KEY"),
             max_delist_rechecks=_int_env("MAX_DELIST_RECHECKS", 20),
+            max_hidden_rechecks=_int_env("MAX_HIDDEN_RECHECKS", 10),
             images_per_listing=_int_env("IMAGES_PER_LISTING", 2),
             image_fetch_budget=_int_env("IMAGE_FETCH_BUDGET", 60),
             drift_abs_threshold=_float_env("DRIFT_ABS_THRESHOLD", 0.5),

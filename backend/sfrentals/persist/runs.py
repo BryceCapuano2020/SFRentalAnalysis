@@ -30,14 +30,17 @@ def finish_run(conn: psycopg.Connection, run_id: int, status: str,
                *, pages: int = 0, new: int = 0, delisted: int = 0,
                rejected_rule: int = 0, rejected_llm: int = 0,
                parse_errors: int = 0, llm_failopen: int = 0,
+               cl_flagged_count: int = 0, hidden_rechecked_count: int = 0,
                null_rates: dict[str, float] | None = None,
                error: str | None = None) -> None:
     conn.execute(
         "UPDATE scrape_runs SET finished_at = now(), status = %s, pages_fetched = %s, "
         "new_count = %s, delisted_count = %s, rejected_rule = %s, rejected_llm = %s, "
-        "parse_errors = %s, llm_failopen = %s, null_rates = %s, error = %s WHERE id = %s",
+        "parse_errors = %s, llm_failopen = %s, cl_flagged_count = %s, "
+        "hidden_rechecked_count = %s, null_rates = %s, error = %s WHERE id = %s",
         (status, pages, new, delisted, rejected_rule, rejected_llm, parse_errors,
-         llm_failopen, json.dumps(null_rates) if null_rates else None, error, run_id),
+         llm_failopen, cl_flagged_count, hidden_rechecked_count,
+         json.dumps(null_rates) if null_rates else None, error, run_id),
     )
 
 

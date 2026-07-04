@@ -308,6 +308,68 @@ def test_scam_rate_per_day_and_overall(db):
     assert r["overall_rate"] == 0.2           # 4 / 20
 
 
+# --- gate-accuracy ----------------------------------------------------------
+
+def test_gate_accuracy_m1_escape_rate(db):
+    h = hoods(db)[0]
+    for i in range(8):
+        ins(db, 500 + i, h, seen=2)  # accepted, never hidden
+    for i in range(2):
+        ins(db, 510 + i, h, seen=2)
+        db.execute(
+            "UPDATE listings SET hidden_at = now() - interval '1 day', "
+            "hidden_reason = 'cl_flagged' WHERE cl_post_id = %s", (510 + i,))
+    db.commit()
+
+    r = client.get("/api/stats/gate-accuracy").json()
+    assert r["m1_accepted"] == 8            # hidden_at IS NULL, in-window (scam_rate's "accepted")
+    assert r["m1_flagged_after_accept"] == 2  # CL confirmed our miss
+    assert r["m1_escape_rate"] == 0.25
+
+
+def test_gate_accuracy_m2_wrongful_hide_rate(db):
+    h = hoods(db)[0]
+
+    def hide(pid, reason, hidden_days_ago, outcome=None, rechecked_days_ago=None):
+        ins(db, pid, h, seen=hidden_days_ago)
+        db.execute(
+            "UPDATE listings SET hidden_at = now() - make_interval(days => %s), "
+            "hidden_reason = %s WHERE cl_post_id = %s",
+            (hidden_days_ago, reason, pid))
+        if outcome is not None:
+            db.execute(
+                "UPDATE listings SET hidden_recheck_outcome = %s, "
+                "hidden_rechecked_at = now() - make_interval(days => %s) "
+                "WHERE cl_post_id = %s",
+                (outcome, rechecked_days_ago, pid))
+
+    hide(600, "below_market_scam", 20, outcome="expired")                     # organic delist → proven legit
+    hide(601, "below_market_scam", 20, outcome="deleted")                     # organic delist → proven legit
+    hide(602, "below_market_scam", 50, outcome="live", rechecked_days_ago=5)  # live 45d after hide → proven legit
+    hide(603, "below_market_scam", 20, outcome="live", rechecked_days_ago=19)  # live 1d after hide → not proven
+    hide(604, "below_market_scam", 20)                                        # never rechecked → not proven
+    hide(605, "cl_flagged", 20)                                               # excluded: not a wrongful-hide candidate
+    db.commit()
+
+    r = client.get("/api/stats/gate-accuracy", params={"days": 100}).json()
+    assert r["m2_hidden_non_flagged"] == 5   # 600-604 (605's cl_flagged reason excludes it)
+    assert r["m2_proven_legit"] == 3         # 600, 601, 602
+    assert r["m2_wrongful_hide_rate"] == 0.6
+
+
+def test_gate_accuracy_days_param_scopes_window(db):
+    h = hoods(db)[0]
+    ins(db, 700, h, seen=2)
+    db.execute(
+        "UPDATE listings SET hidden_at = now() - interval '40 days', "
+        "hidden_reason = 'below_market_scam' WHERE cl_post_id = 700")
+    db.commit()
+    assert client.get(
+        "/api/stats/gate-accuracy", params={"days": 30}).json()["m2_hidden_non_flagged"] == 0
+    assert client.get(
+        "/api/stats/gate-accuracy", params={"days": 60}).json()["m2_hidden_non_flagged"] == 1
+
+
 # --- price-cuts -----------------------------------------------------------
 
 def test_price_cuts_reposts_and_avg(db):
