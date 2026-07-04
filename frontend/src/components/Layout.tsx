@@ -56,11 +56,18 @@ export function Layout() {
         </ErrorBoundary>
       </main>
       <footer className="footer">
-        <Link to="/methodology">Methodology</Link>
-        <span className="footer-dot">·</span>
-        <span>data refreshed every 2h</span>
-        <span className="footer-dot">·</span>
-        <span>listings from Craigslist, analysis ours</span>
+        <div className="footer-meta">
+          <Link to="/methodology">Methodology</Link>
+          <span className="footer-dot">·</span>
+          <span>data refreshed every 2h</span>
+          <span className="footer-dot">·</span>
+          <span>listings from Craigslist, analysis ours</span>
+        </div>
+        <div className="footer-legal">
+          Unofficial tool — not affiliated with, endorsed by, or sponsored by
+          Craigslist. Removal requests:{' '}
+          <a href="mailto:bryce.capuano@gmail.com">bryce.capuano@gmail.com</a>
+        </div>
       </footer>
     </div>
   );
