@@ -45,6 +45,7 @@ export function MarketPulse() {
             isLoading={market.isLoading}
             isError={market.isError}
             isEmpty={!d?.by_beds.length}
+            skeleton="chart"
           >
             {d && <RentLadder buckets={d.by_beds} />}
           </AsyncState>
@@ -55,6 +56,7 @@ export function MarketPulse() {
             isLoading={market.isLoading}
             isError={market.isError}
             isEmpty={!d?.supply.some((p) => p.new_count || p.delisted_count)}
+            skeleton="chart"
           >
             {d && <Chart option={supplyOption(d.supply)} height={300} />}
           </AsyncState>
@@ -83,6 +85,7 @@ export function MarketPulse() {
             isLoading={market.isLoading}
             isError={market.isError}
             isEmpty={!d}
+            skeleton="chart"
           >
             {d && <AmenityPremiums amenities={d.amenities} />}
           </AsyncState>

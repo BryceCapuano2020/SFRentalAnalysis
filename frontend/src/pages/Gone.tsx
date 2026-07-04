@@ -177,6 +177,7 @@ export function Gone() {
         isError={isError}
         isEmpty={data?.data.length === 0}
         emptyMessage="No delisted listings for this selection"
+        skeleton="table"
       >
         {data && (
           <>

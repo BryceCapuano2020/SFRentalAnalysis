@@ -64,6 +64,7 @@ export function NegotiationClimate() {
             isLoading={neg.isLoading}
             isError={neg.isError}
             isEmpty={total === 0}
+            skeleton="chart"
           >
             {mix && <LeverageBar mix={mix} total={total} />}
           </AsyncState>
@@ -78,6 +79,7 @@ export function NegotiationClimate() {
             isLoading={neg.isLoading}
             isError={neg.isError}
             isEmpty={!d?.time_to_delist.by_beds.length}
+            skeleton="chart"
           >
             {d && <DelistByBeds rows={d.time_to_delist.by_beds} />}
           </AsyncState>
@@ -92,6 +94,7 @@ export function NegotiationClimate() {
             isLoading={neg.isLoading}
             isError={neg.isError}
             isEmpty={!d?.time_to_delist.by_hood.length}
+            skeleton="chart"
           >
             {d && <DelistByHood rows={d.time_to_delist.by_hood} />}
           </AsyncState>
@@ -105,6 +108,7 @@ export function NegotiationClimate() {
           <AsyncState
             isLoading={neg.isLoading}
             isError={neg.isError}
+            skeleton="table"
           >
             {d && (
               <CutWatch

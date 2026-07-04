@@ -561,6 +561,50 @@ tbody tr:hover {
 }
 .state.err { color: var(--neg); }
 
+/* Skeleton placeholders — shimmer sweeps a lighter band across a faint-toned
+   fill; shape variants below approximate the content's real footprint so
+   nothing shifts when data lands. */
+@keyframes skel-shimmer {
+  from { background-position: -120% 0; }
+  to { background-position: 120% 0; }
+}
+.skel {
+  background: linear-gradient(
+    90deg,
+    var(--border) 25%,
+    var(--border-strong) 50%,
+    var(--border) 75%
+  );
+  background-size: 200% 100%;
+  animation: skel-shimmer 1.4s ease-in-out infinite;
+  border-radius: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .skel {
+    animation: none;
+    background: var(--border);
+  }
+}
+.skel-chart {
+  display: flex;
+  align-items: stretch;
+  padding: 4px 0;
+}
+.skel-chart-bars {
+  flex: 1;
+}
+.skel-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 2px 0;
+}
+.skel-table {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
 .page-title {
   font-size: 24px;
   font-weight: 800;
@@ -619,6 +663,14 @@ tbody tr:hover {
 }
 .map-overlay.err {
   color: var(--neg);
+}
+/* Loading state: fills the canvas footprint rather than centering text, so
+   the shimmer reads as the map itself loading in. */
+.map-overlay-skel {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  padding: 2px;
 }
 .map-count {
   position: absolute;

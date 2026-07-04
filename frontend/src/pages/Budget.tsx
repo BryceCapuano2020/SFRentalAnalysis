@@ -110,6 +110,7 @@ export function Budget() {
         isLoading={isLoading}
         isError={isError}
         isEmpty={!!data && data.total_active === 0}
+        skeleton="chart"
       >
         {data && (
           <>

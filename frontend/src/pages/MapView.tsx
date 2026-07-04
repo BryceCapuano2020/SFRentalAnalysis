@@ -16,6 +16,7 @@ import { useListingsGeo, useNeighborhoodsGeo } from '../api/queries';
 import { BED_OPTIONS } from '../state/filters';
 import { bedsLabel, fmtUsd } from '../utils/format';
 import { listingsToGeoJSON, rentScale } from '../utils/geo';
+import { BlockSkeleton } from '../components/Skeleton';
 import type { GeoFilter } from '../api/types';
 
 const SF_CENTER: [number, number] = [-122.444, 37.759];
@@ -271,7 +272,11 @@ export function MapView() {
       <div className="map-panel">
         <div ref={mapEl} className="map-canvas" />
 
-        {isLoading && <div className="map-overlay">Loading map…</div>}
+        {isLoading && (
+          <div className="map-overlay-skel">
+            <BlockSkeleton height="100%" />
+          </div>
+        )}
         {isError && <div className="map-overlay err">Failed to load listings</div>}
         {!isLoading && !isError && listings?.length === 0 && (
           <div className="map-overlay">No listings match these filters</div>

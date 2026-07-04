@@ -7,6 +7,7 @@ import { FilterBar } from '../components/FilterBar';
 import { MarketPulse } from '../components/MarketPulse';
 import { NegotiationClimate } from '../components/NegotiationClimate';
 import { NeighborhoodTable } from '../components/NeighborhoodTable';
+import { KpiSkeleton } from '../components/Skeleton';
 import { AsyncState, Card, Stat } from '../components/ui';
 import {
   distributionOption,
@@ -62,6 +63,7 @@ export function Dashboard() {
   const domSub =
     medianDom === 0 ? 'newest bucket (< 7d)' : 'median time to delist';
   const avgCut = priceCuts.data?.avg_cut_pct ?? null;
+  const kpiLoading = inventoryKpi.isLoading || velocity.isLoading || scam.isLoading;
 
   return (
     <div>
@@ -76,31 +78,41 @@ export function Dashboard() {
       <FilterBar />
 
       <div className="metrics-strip">
-        <Stat
-          label="Median rent"
-          value={fmtUsd(medianRent)}
-          sub={
-            <>
-              Craigslist sub-market ·{' '}
-              <Link to="/methodology">methodology</Link>
-            </>
-          }
-        />
-        <Stat
-          label="Active inventory"
-          value={fmtInt(totalInventory)}
-          sub="listings on market"
-        />
-        <Stat label="Days on market" value={domLabel} sub={domSub} />
-        <Stat
-          label="Scam rate"
-          value={scamPct}
-          sub={
-            lastRun.data
-              ? `${lastRun.data.rejected_rule + lastRun.data.rejected_llm} rejected last run · SF-wide`
-              : 'gated at ingest · SF-wide'
-          }
-        />
+        {kpiLoading ? (
+          Array.from({ length: 4 }, (_, i) => (
+            <div className="metric" key={i}>
+              <KpiSkeleton />
+            </div>
+          ))
+        ) : (
+          <>
+            <Stat
+              label="Median rent"
+              value={fmtUsd(medianRent)}
+              sub={
+                <>
+                  Craigslist sub-market ·{' '}
+                  <Link to="/methodology">methodology</Link>
+                </>
+              }
+            />
+            <Stat
+              label="Active inventory"
+              value={fmtInt(totalInventory)}
+              sub="listings on market"
+            />
+            <Stat label="Days on market" value={domLabel} sub={domSub} />
+            <Stat
+              label="Scam rate"
+              value={scamPct}
+              sub={
+                lastRun.data
+                  ? `${lastRun.data.rejected_rule + lastRun.data.rejected_llm} rejected last run · SF-wide`
+                  : 'gated at ingest · SF-wide'
+              }
+            />
+          </>
+        )}
       </div>
 
       <div className="grid">
@@ -113,6 +125,7 @@ export function Dashboard() {
             isLoading={trends.isLoading}
             isError={trends.isError}
             isEmpty={!trends.data?.series.length}
+            skeleton="chart"
           >
             {trends.data && (
               <Chart option={trendOption(trends.data)} height={300} />
@@ -129,6 +142,7 @@ export function Dashboard() {
             isLoading={inventoryChart.isLoading}
             isError={inventoryChart.isError}
             isEmpty={!inventoryChart.data?.counts.length}
+            skeleton="chart"
           >
             {inventoryChart.data && (
               <Chart option={inventoryOption(inventoryChart.data)} height={300} />
@@ -146,7 +160,11 @@ export function Dashboard() {
           span={8}
           flush
         >
-          <AsyncState isLoading={stats.isLoading} isError={stats.isError}>
+          <AsyncState
+            isLoading={stats.isLoading}
+            isError={stats.isError}
+            skeleton="table"
+          >
             {stats.data && (
               <NeighborhoodTable rows={stats.data} selectedHood={filters.hood} />
             )}
@@ -162,6 +180,7 @@ export function Dashboard() {
             isLoading={distribution.isLoading}
             isError={distribution.isError}
             isEmpty={!distribution.data?.buckets.length}
+            skeleton="chart"
           >
             {distribution.data && (
               <Chart
@@ -193,6 +212,7 @@ export function Dashboard() {
             isLoading={velocity.isLoading}
             isError={velocity.isError}
             isEmpty={!velocity.data?.distribution.some((d) => d.count > 0)}
+            skeleton="chart"
           >
             {velocity.data && (
               <Chart option={velocityOption(velocity.data)} height={260} />
@@ -205,7 +225,11 @@ export function Dashboard() {
           sub={scam.data ? `avg ${scamPct} · SF-wide` : 'SF-wide'}
           span={6}
         >
-          <AsyncState isLoading={scam.isLoading} isError={scam.isError}>
+          <AsyncState
+            isLoading={scam.isLoading}
+            isError={scam.isError}
+            skeleton="chart"
+          >
             {scam.data && (
               <Chart option={scamRateOption(scam.data)} height={260} />
             )}
@@ -229,6 +253,7 @@ export function Dashboard() {
                 (e) => e.price_cuts > 0 || e.reposts > 0,
               )
             }
+            skeleton="chart"
           >
             {priceCuts.data && (
               <Chart option={priceCutsOption(priceCuts.data)} height={260} />

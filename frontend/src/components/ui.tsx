@@ -1,6 +1,12 @@
 // Small presentational primitives shared across pages.
 
 import type { ReactNode } from 'react';
+import {
+  BlockSkeleton,
+  ChartSkeleton,
+  KpiSkeleton,
+  TableSkeleton,
+} from './Skeleton';
 
 export function Card({
   title,
@@ -45,21 +51,35 @@ export function Stat({
   );
 }
 
+const SKELETONS = {
+  chart: ChartSkeleton,
+  kpi: KpiSkeleton,
+  table: TableSkeleton,
+  block: BlockSkeleton,
+} as const;
+
+export type SkeletonShape = keyof typeof SKELETONS;
+
 // unified loading / error / empty gate for query-driven content.
 export function AsyncState({
   isLoading,
   isError,
   isEmpty,
   emptyMessage = 'No data for this selection',
+  skeleton = 'block',
   children,
 }: {
   isLoading: boolean;
   isError: boolean;
   isEmpty?: boolean;
   emptyMessage?: ReactNode; // contextual copy for the zero-result state
+  skeleton?: SkeletonShape; // layout-matched loading placeholder
   children: ReactNode;
 }) {
-  if (isLoading) return <div className="state">Loading…</div>;
+  if (isLoading) {
+    const Shape = SKELETONS[skeleton];
+    return <Shape />;
+  }
   if (isError) return <div className="state err">Failed to load data</div>;
   if (isEmpty) return <div className="state">{emptyMessage}</div>;
   return <>{children}</>;

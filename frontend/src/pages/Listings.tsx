@@ -306,6 +306,7 @@ export function Listings() {
           isError={isError}
           isEmpty={data?.data.length === 0}
           emptyMessage={emptyMessage}
+          skeleton="table"
         >
           {data && (
             <>
