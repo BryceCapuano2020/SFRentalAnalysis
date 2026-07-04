@@ -428,17 +428,34 @@ def price_cuts(conn: psycopg.Connection, since: datetime | None) -> dict:
         """,
         {"since": since},
     ).fetchall()
+    # Per-listing, not per-event: a listing cut 3 times should contribute ONE
+    # value to the average, not 3 (which over-weights choppy repricers). `since`
+    # gates which listings are in scope (had a qualifying cut event in the
+    # window); the magnitude averaged is each listing's whole-lifecycle
+    # first->last drop, mirroring negotiation()'s _TOTAL_CUT_PCT grain.
     avg = conn.execute(
         """
-        SELECT avg((prev - price)::numeric / prev * 100)
-        FROM (
-          SELECT observed_at, price,
-                 lag(price) OVER (PARTITION BY cl_post_id
-                                  ORDER BY observed_at, id) AS prev
+        WITH cut_listings AS (
+          SELECT DISTINCT cl_post_id
+          FROM (
+            SELECT cl_post_id, observed_at, price,
+                   lag(price) OVER (PARTITION BY cl_post_id
+                                    ORDER BY observed_at, id) AS prev
+            FROM price_history
+          ) p
+          WHERE prev IS NOT NULL AND price < prev
+            AND (%(since)s::timestamptz IS NULL OR observed_at >= %(since)s)
+        ),
+        ph AS (
+          SELECT cl_post_id,
+                 (array_agg(price ORDER BY observed_at, id))[1] AS first_price,
+                 (array_agg(price ORDER BY observed_at DESC, id DESC))[1] AS last_price
           FROM price_history
-        ) p
-        WHERE prev IS NOT NULL AND price < prev
-          AND (%(since)s::timestamptz IS NULL OR observed_at >= %(since)s)
+          GROUP BY cl_post_id
+        )
+        SELECT avg((ph.first_price - ph.last_price)::numeric / ph.first_price * 100)
+        FROM cut_listings cl JOIN ph ON ph.cl_post_id = cl.cl_post_id
+        WHERE ph.last_price < ph.first_price
         """,
         {"since": since},
     ).fetchone()[0]

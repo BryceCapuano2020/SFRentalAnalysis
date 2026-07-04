@@ -109,7 +109,7 @@ class PriceCutPoint(BaseModel):
 
 class PriceCutsResponse(BaseModel):
     events: list[PriceCutPoint]
-    avg_cut_pct: float | None
+    avg_cut_pct: float | None  # per-listing whole-lifecycle first->last drop, averaged
 
 
 class PriceCut(BaseModel):
