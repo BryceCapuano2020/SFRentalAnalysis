@@ -46,6 +46,20 @@ def test_market_time_null_when_both_thin():
     assert c["ratio"] is None and c["scope"] is None and c["norm_median"] is None
 
 
+def test_market_time_null_when_norm_below_credibility_floor():
+    # Well-sampled bucket but median < MIN_CREDIBLE_NORM_DAYS = young-tracker artifact.
+    c = base(dom=1, hood_median=0.4, hood_n=20)["components"]["market_time"]
+    assert c["ratio"] is None and c["scope"] is None
+
+
+def test_low_norm_same_tier_as_absent_norm():
+    # 1-day listing vs 0.4-day norm was previously "moderate" (ratio 2.5); must now
+    # equal the no-norm tier (only cuts/repost/competition active).
+    low_norm = base(dom=1, hood_median=0.4, hood_n=20)
+    no_norm  = base(dom=1, hood_n=1, city_n=1)
+    assert low_norm["tier"] == no_norm["tier"]
+
+
 # --- cuts ------------------------------------------------------------------
 
 def test_cuts_clamps_net_raise_to_zero():

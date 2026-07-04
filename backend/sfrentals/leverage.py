@@ -15,6 +15,9 @@ from .scam.rules import COMP_MIN_SAMPLE
 # for the market_time ratio; below it we fall back to the citywide per-beds row.
 NORM_MIN_SAMPLE = 5
 
+# Sub-2-day bucket medians are young-tracker artifacts, not market signal.
+MIN_CREDIBLE_NORM_DAYS = 2.0
+
 # --- tier scoring thresholds (one point each; named so methodology can't drift) --
 STALE_RATIO = 1.5          # DOM / norm median days-to-delist above this = stale
 CUT_DEPTH = 0.05           # net cumulative cut of >= 5%
@@ -58,6 +61,8 @@ def assess(*, percentile: float | None, comp_n: int | None, dom: int | None,
     elif city_n and city_n >= NORM_MIN_SAMPLE:
         norm_median, norm_n, scope = city_median, city_n, "citywide"
     else:
+        norm_median = norm_n = scope = None
+    if norm_median is not None and norm_median < MIN_CREDIBLE_NORM_DAYS:
         norm_median = norm_n = scope = None
     ratio_raw = dom / norm_median if norm_median else None
     market_time = {
@@ -119,7 +124,8 @@ def methodology() -> dict:
                 "inputs": ["days_on_market", "median days-to-delist", "sample n",
                            "scope (neighborhood|citywide)"],
                 "thresholds": {"norm_min_sample": NORM_MIN_SAMPLE,
-                               "stale_ratio": STALE_RATIO},
+                               "stale_ratio": STALE_RATIO,
+                               "min_credible_norm_days": MIN_CREDIBLE_NORM_DAYS},
             },
             {
                 "name": "cuts",
@@ -172,7 +178,8 @@ def methodology() -> dict:
             f"(< {COMP_MIN_SAMPLE}) yields a null price_position and 0 competition.",
             "market_time norms cover the trailing 90 days and fall back from the "
             "neighborhood bucket to a citywide per-beds row when the local sample "
-            f"is thin (< {NORM_MIN_SAMPLE}).",
+            f"is thin (< {NORM_MIN_SAMPLE}); norms below {MIN_CREDIBLE_NORM_DAYS} "
+            "days are discarded as not yet credible.",
             "Signals describe listing conditions, not a guaranteed discount; use "
             "them to prioritize where to negotiate.",
         ],

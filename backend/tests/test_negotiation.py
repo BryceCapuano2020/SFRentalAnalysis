@@ -188,3 +188,31 @@ def test_methodology_endpoint(db):
     assert m["tiers"]["strong_min_points"] == L.STRONG_MIN_POINTS
     assert m["components"][1]["thresholds"]["stale_ratio"] == L.STALE_RATIO
     assert "insufficient_data" in m["tiers"]
+
+
+def test_low_norm_sql_matches_python(db):
+    """SQL tier must agree with Python when norm median is below the credibility
+    floor (MIN_CREDIBLE_NORM_DAYS) — exercises the new lev_min_credible_norm param."""
+    a = hoods(db)[0]
+    # seed a norm with 1-day median (< 2.0 floor) but ample sample (n=5).
+    seed_delist_norm(db, a, beds=1, n=5, start=41, delisted=40)   # dtd = 1d
+    # active comp bucket (>= COMP_MIN_SAMPLE) keeps price_position as the anchor so
+    # the row stays gradable once the sub-2-day norm is discarded; subject priced low.
+    for i in range(4):
+        ins(db, 20 + i, a, beds=1, price=3200, seen=5)
+    ins(db, 1, a, beds=1, price=3000, seen=5)
+    ph(db, 1, (3000, 5), (2900, 2))    # one cut — gives 1 point (moderate) IF norm absent
+    db.commit()
+    refresh_matviews()
+
+    everyone = client.get("/api/listings").json()["data"]
+    py_tier = next(r["leverage_tier"] for r in everyone if r["cl_post_id"] == 1)
+    sql_strong = {r["cl_post_id"] for r in
+                  client.get("/api/listings", params={"leverage": "strong"}).json()["data"]}
+    sql_moderate = {r["cl_post_id"] for r in
+                    client.get("/api/listings", params={"leverage": "moderate"}).json()["data"]}
+
+    # Python and SQL agree: norm is discarded, listing gets moderate (1 cut = 1 point).
+    assert py_tier == "moderate"
+    assert 1 not in sql_strong
+    assert 1 in sql_moderate

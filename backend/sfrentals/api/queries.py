@@ -732,8 +732,10 @@ _ROW_SELECT = f"""
 # the leverage_mix rollup, so list/detail display stay Python-sourced. A test
 # asserts this agrees with leverage.assess() over seeded rows.
 _LEV_PCTILE = f"CASE WHEN c.n >= %(comp_min)s THEN pos.pctile END"
-_LEV_NORM = ("CASE WHEN dnh.n >= %(lev_norm_min)s THEN dnh.median_days "
-             "WHEN dnc.n >= %(lev_norm_min)s THEN dnc.median_days END")
+_LEV_NORM = ("CASE WHEN dnh.n >= %(lev_norm_min)s "
+             "AND dnh.median_days >= %(lev_min_credible_norm)s THEN dnh.median_days "
+             "WHEN dnc.n >= %(lev_norm_min)s "
+             "AND dnc.median_days >= %(lev_min_credible_norm)s THEN dnc.median_days END")
 _LEV_POINTS = f"""(
     (CASE WHEN round({_DOM}) / NULLIF({_LEV_NORM}, 0) > %(lev_stale_ratio)s
           THEN 1 ELSE 0 END)
@@ -762,6 +764,7 @@ def _lev_params() -> dict:
     """Leverage thresholds as query params — single source is leverage.py."""
     return {
         "lev_norm_min": leverage.NORM_MIN_SAMPLE,
+        "lev_min_credible_norm": leverage.MIN_CREDIBLE_NORM_DAYS,
         "lev_stale_ratio": leverage.STALE_RATIO,
         "lev_cut_depth": leverage.CUT_DEPTH,
         "lev_repost_size": leverage.REPOST_SIZE,
