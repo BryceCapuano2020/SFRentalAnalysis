@@ -3,6 +3,7 @@
 import { useEffect } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import { LastUpdated } from './LastUpdated';
+import { ErrorBoundary } from './ErrorBoundary';
 import { USE_MOCK } from '../api';
 
 // Per-route document titles (centralized here so page files stay untouched).
@@ -49,7 +50,9 @@ export function Layout() {
         </div>
       </header>
       <main id="main-content" className="content">
-        <Outlet />
+        <ErrorBoundary resetKey={pathname}>
+          <Outlet />
+        </ErrorBoundary>
       </main>
       <footer className="footer">
         <Link to="/methodology">Methodology</Link>
