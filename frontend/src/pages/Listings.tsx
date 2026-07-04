@@ -111,18 +111,6 @@ export function Listings() {
   // Skip the request entirely for contradictory selections.
   const { data, isLoading, isError } = useListings(apiFilter, guard === null);
 
-  // Deep-link to the RSS feed with the current hood/beds/max-price/concession
-  // filters; params ordered deterministically to match the feed contract.
-  const rssHref = useMemo(() => {
-    const p = new URLSearchParams();
-    if (filters.hood !== undefined) p.set('hood', String(filters.hood));
-    if (filters.beds !== undefined) p.set('beds', String(filters.beds));
-    if (filters.maxPrice) p.set('max_price', filters.maxPrice);
-    if (filters.concession) p.set('has_concession', 'true');
-    const qs = p.toString();
-    return `/feeds/listings.rss${qs ? `?${qs}` : ''}`;
-  }, [filters.hood, filters.beds, filters.maxPrice, filters.concession]);
-
   const onSort = (k?: SortKey) => {
     if (!k) return;
     if (k === filters.sortKey) update({ sortDesc: !filters.sortDesc });
@@ -304,16 +292,6 @@ export function Listings() {
         >
           Strong leverage
         </button>
-        <a
-          className="filter-chip rss-link"
-          href={rssHref}
-          target="_blank"
-          rel="noreferrer"
-          title="Subscribe to new listings (RSS)"
-          aria-label="RSS feed for the current filters"
-        >
-          RSS
-        </a>
       </div>
 
       {guard ? (

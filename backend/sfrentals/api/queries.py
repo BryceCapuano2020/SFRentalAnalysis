@@ -1062,52 +1062,6 @@ def listings_geo(conn: psycopg.Connection, *, beds: int | None,
         for r in rows
     ]
 
-# --- feeds ------------------------------------------------------------------
-
-FEED_WINDOW_DAYS = 7   # only listings first seen this recently
-FEED_LIMIT = 50        # cap items per feed
-
-
-def feed_listings(conn: psycopg.Connection, *, hood: int | None,
-                  beds: int | None, max_price: int | None,
-                  has_concession: bool | None) -> list[dict]:
-    """ACTIVE listings first seen in the last FEED_WINDOW_DAYS, newest first,
-    capped at FEED_LIMIT — the renter-facing RSS/JSON feed source."""
-    where = ["l.delisted_at IS NULL", NOT_HIDDEN_SQL,
-             "l.first_seen >= now() - make_interval(days => %(days)s)"]
-    params: dict = {"days": FEED_WINDOW_DAYS, "limit": FEED_LIMIT}
-    if hood is not None:
-        where.append("l.neighborhood_id = %(hood)s"); params["hood"] = hood
-    if beds is not None:
-        where.append("l.beds = %(beds)s"); params["beds"] = beds
-    if max_price is not None:
-        where.append("l.price <= %(max_price)s"); params["max_price"] = max_price
-    if has_concession:
-        where.append("cardinality(l.concessions) > 0")
-    rows = conn.execute(
-        f"""
-        SELECT l.cl_post_id, l.title, l.price, n.name, l.url, l.first_seen
-        FROM listings l
-        LEFT JOIN neighborhoods n ON n.id = l.neighborhood_id
-        WHERE {" AND ".join(where)}
-        ORDER BY l.first_seen DESC, l.cl_post_id DESC
-        LIMIT %(limit)s
-        """,
-        params,
-    ).fetchall()
-    return [
-        {"cl_post_id": r[0], "title": r[1], "price": r[2], "neighborhood": r[3],
-         "url": r[4], "first_seen": r[5]}
-        for r in rows
-    ]
-
-
-def neighborhood_name(conn: psycopg.Connection, hood: int) -> str | None:
-    row = conn.execute(
-        "SELECT name FROM neighborhoods WHERE id = %s", (hood,)
-    ).fetchone()
-    return row[0] if row else None
-
 
 def concession_stats(conn: psycopg.Connection) -> dict:
     """Concession rate over active listings: overall + per neighborhood."""
