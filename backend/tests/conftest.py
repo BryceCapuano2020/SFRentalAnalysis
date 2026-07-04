@@ -78,8 +78,22 @@ def _schema() -> str:
     return dsn
 
 
+@pytest.fixture(scope="session")
+def _api_pool(_schema):
+    """Open the app's connection pool for the session. The module-level
+    `TestClient(app)` in the API tests doesn't run the lifespan unless it's
+    context-managed, so enter it once here (after `_schema` repoints settings at
+    the test DB) to populate `app.state.pool` for request handling."""
+    from fastapi.testclient import TestClient
+
+    from sfrentals.api.app import app
+
+    with TestClient(app):
+        yield
+
+
 @pytest.fixture
-def db(_schema) -> psycopg.Connection:
+def db(_schema, _api_pool) -> psycopg.Connection:
     """A connection with the mutable tables truncated before/after each test.
 
     Hard-fails (never skips) if the DSN's dbname is not `*_test`, so a
