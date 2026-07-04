@@ -209,8 +209,10 @@ def build_scam_context(conn: psycopg.Connection, listing: ParsedListing,
     photos claimed at all) and never trips this."""
     ppsf = (listing.price / listing.sqft
             if listing.price and listing.sqft else None)
+    attrs_excerpt = rules.free_text_excerpt(listing.attrs)
     if rule.decision == "reject":
-        return ScamContext(listing, comp, rule, price_per_sqft=ppsf)
+        return ScamContext(listing, comp, rule, price_per_sqft=ppsf,
+                            attrs_excerpt=attrs_excerpt)
     body_simhash = fingerprint.simhash64(listing.body or "")
     body_dup = body_dup_signal(conn, body_simhash, listing.cl_post_id)
     image_dup = image_dup_signal(conn, image_hashes or [], listing.cl_post_id)
@@ -224,4 +226,5 @@ def build_scam_context(conn: psycopg.Connection, listing: ParsedListing,
         listing, comp, rule, price_per_sqft=ppsf,
         repost_group_size=repost_sig["n_matches"],
         body_dup=body_dup, image_dup=image_dup,
+        attrs_excerpt=attrs_excerpt,
     )

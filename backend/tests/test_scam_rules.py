@@ -223,6 +223,35 @@ def test_attrs_noise_does_not_flag_ordinary_typos():
     assert r.reason_code != "attrs_noise"
 
 
+# --- free_text_excerpt (stage-2 prompt: attrs excerpt, redacted + truncated) ---
+
+def test_free_text_excerpt_joins_allowlisted_keys_only():
+    excerpt = rules.free_text_excerpt({
+        "broker_name": "Wuthorized Broker Marchus R Sterling",
+        "managed_by": "Not allowlisted",
+    })
+    assert "Wuthorized Broker" in excerpt
+    assert "Not allowlisted" not in excerpt
+
+
+def test_free_text_excerpt_redacts_contact_info():
+    excerpt = rules.free_text_excerpt({
+        "broker_fee_explained": "Call 415-555-1234 or landlord@example.com",
+    })
+    assert "415-555-1234" not in excerpt
+    assert "landlord@example.com" not in excerpt
+    assert "[redacted-phone]" in excerpt and "[redacted-email]" in excerpt
+
+
+def test_free_text_excerpt_truncates():
+    excerpt = rules.free_text_excerpt({"broker_name": "x" * 500}, max_len=300)
+    assert len(excerpt) == 300
+
+
+def test_free_text_excerpt_empty_when_no_allowlisted_keys():
+    assert rules.free_text_excerpt({"managed_by": "some PM"}) == ""
+
+
 # --- Evasive off-platform pivot (blocks auto-pass only, ambiguous "offplatform_evasive") ---
 
 def test_evasive_offplatform_pivot_fires_on_live_scam_body():

@@ -46,6 +46,7 @@ class ScamContext:
     body_dup: dict = field(default_factory=dict)   # n_matches/n_distinct_hoods/price_spread
     image_dup: dict = field(default_factory=dict)  # n_matches/n_distinct_hoods
     batch_dup: dict = field(default_factory=dict)  # n_matches/n_distinct_hoods/price_spread (same-cycle)
+    attrs_excerpt: str = ""  # redacted broker/fee free-text (rules._FREETEXT_ATTR_KEYS)
 
     @property
     def reason_code(self) -> str:

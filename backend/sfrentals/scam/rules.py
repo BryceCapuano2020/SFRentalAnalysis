@@ -57,6 +57,26 @@ def _attrs_text(attrs: dict) -> str:
                       if k in _FREETEXT_ATTR_KEYS and isinstance(v, str))
 
 
+def redact_contact(text: str) -> str:
+    """Strip emails/phones before text reaches a third-party LLM. Shared by the
+    body/title redaction in llm.py and the attrs excerpt below -- one place
+    owns "what counts as contact info" for everything sent off-box."""
+    return _PHONE.sub("[redacted-phone]", _EMAIL.sub("[redacted-email]", text))
+
+
+# Stage-2 prompt cap for the attrs excerpt: enough to carry a broker/fee field's
+# forged tell without ballooning the per-listing token cost.
+ATTRS_EXCERPT_MAX_LEN = 300
+
+
+def free_text_excerpt(attrs: dict, max_len: int = ATTRS_EXCERPT_MAX_LEN) -> str:
+    """Contact-redacted, truncated excerpt of the free-text attrs (broker/fee
+    fields) for the stage-2 LLM prompt -- the same allowlisted keys the wide-text
+    scan above reads, since those fields carry the forged-authority/fee tells a
+    title+body-only prompt never saw."""
+    return redact_contact(_attrs_text(attrs))[:max_len]
+
+
 # --- Template-noise score (ambiguous "attrs_noise") ---
 # NOT a spell-checker: real landlords write badly (typos, non-native English)
 # and must never be flagged for it (equity risk) -- these two detectors are

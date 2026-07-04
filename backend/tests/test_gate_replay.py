@@ -66,6 +66,7 @@ def _ctx(case: GateCase) -> ScamContext:
         case.listing, case.comp, case.expected_rule,
         body_dup=case.dup_signal.get("body_dup", {}),
         repost_group_size=case.dup_signal.get("repost_group_size", 0),
+        attrs_excerpt=rules.free_text_excerpt(case.listing.attrs),
     )
 
 
@@ -119,11 +120,6 @@ def test_live_llm_never_condemns_legit_hard_negatives():
 
 
 @pytest.mark.skipif(shutil.which("claude") is None, reason="claude CLI not on PATH")
-@pytest.mark.xfail(
-    reason="prompt cannot yet convict template farms at plausible prices -- "
-           "C8 prompt enrichment flips this to a hard assertion",
-    strict=False,
-)
 def test_live_llm_convicts_template_farm_scams():
     scams = [c for c in CASES if c.label == "scam"]
     ctxs = [_ctx(c) for c in scams]

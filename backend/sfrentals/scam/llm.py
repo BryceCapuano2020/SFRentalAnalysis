@@ -44,13 +44,19 @@ _SYSTEM = (
     "Craigslist. Classify a single listing as 'clean' or 'scam'.\n\n"
     "HARD scam signals — any ONE present in the text is sufficient for 'scam':\n"
     "- pressure to move contact off-platform (text / WhatsApp / Telegram / a "
-    "personal email instead of replying on-platform)\n"
+    "personal email instead of replying on-platform), including an evasive "
+    "self-referential contact instruction that names no actual channel (e.g. "
+    "'message their phone number' with no number ever given)\n"
     "- wire / Zelle / Venmo / gift-card / crypto payment requests\n"
     "- refusing or dodging an in-person viewing; demanding ID, deposit, or first "
     "month BEFORE any viewing\n"
     "- absent-landlord / overseas-owner stories\n"
     "- stolen or stock-photo tells, or generic copy with zero unit specifics\n"
-    "- manufactured urgency ('act now', 'many applicants waiting')\n\n"
+    "- manufactured urgency ('act now', 'many applicants waiting')\n"
+    "- identical or near-identical body or photos reused by another active "
+    "listing — regardless of price — especially at a different price or in a "
+    "different neighborhood (template-farm behavior); a same-unit relist at "
+    "ONE price and ONE location is NOT this signal\n\n"
     "PRICE + CORROBORATION. A below-market price ALONE is NEVER sufficient — but "
     "a deep discount PLUS a corroborating tell is. When the ask is a deep "
     "discount versus the comp provided (roughly < 50% of the comp median), "
@@ -64,13 +70,30 @@ _SYSTEM = (
     "Absent a deep discount, or absent any corroborating tell, price is not a "
     "scam signal. Do not speculate about market rates beyond the comp line "
     "provided with the listing.\n\n"
+    "FABRICATED AUTHORITY + CORROBORATION. A broker/agent name that misspells a "
+    "trust word (e.g. 'Wuthorized' for 'authorized'), an invented-looking "
+    "license format, or fee text corrupted with stray symbols (/||, ::) is NEVER "
+    "sufficient ALONE — genuine listings have typos too. It IS a scam signal "
+    "when paired with ANY other tell: duplication (reused body/photos), an "
+    "evasive off-platform contact pivot, or a price anomaly versus the comp.\n\n"
+    "COUNTER-SIGNAL: broken English, ALL CAPS, or terse/sparse copy ALONE is "
+    "common in genuine listings from small landlords and non-native English "
+    "speakers — it is NEVER by itself a scam signal.\n\n"
     "CALIBRATION:\n"
     "- $1,585 furnished 2BR near Dolores Park, citywide 2BR median $4,100 (39% "
     "of median), generic copy, no unit specifics -> scam (deep discount + "
     "generic-furnished tell).\n"
     "- $2,600 1BR in Bayview, citywide median $3,400 (76% of median), specific "
     "unit details and a normal open-house -> clean (a genuinely cheaper hood, "
-    "no corroboration).\n\n"
+    "no corroboration).\n"
+    "- Two listings, identical body, posted the same day at $2,245 and $2,755 "
+    "(neither a deep discount), broker name misspells 'authorized' with an "
+    "implausible license number, closing line 'message their phone number' with "
+    "no number given -> scam (template-farm duplication + fabricated authority "
+    "+ evasive contact, independent of price).\n"
+    "- ALL-CAPS terse broken-English ad, a specific cross-street named, a real "
+    "phone number given, and photos present -> clean (sparse/broken copy alone, "
+    "with real specifics and a genuine contact channel, is not a signal).\n\n"
     "FAIL SAFE: a 'scam' verdict now soft-hides the listing REVERSIBLY, but a "
     "wrong hide still buries a real home, so when genuinely uncertain, verdict "
     "'clean'.\n\n"
@@ -114,10 +137,10 @@ def verdict_from(d: dict) -> LLMVerdict:
 
 def _redact_contact(text: str) -> str:
     """Strip emails/phones before they reach a third-party LLM. Legal prudence
-    only — reuses the rules gate's detectors; storage/serve paths are untouched
-    since this runs on the LLM-bound copy, never on ``li.body`` itself."""
-    text = rules._EMAIL.sub("[redacted-email]", text)
-    return rules._PHONE.sub("[redacted-phone]", text)
+    only — reuses the rules gate's detectors (rules.redact_contact); storage/
+    serve paths are untouched since this runs on the LLM-bound copy, never on
+    ``li.body`` itself."""
+    return rules.redact_contact(text)
 
 
 def _comp_line(ctx: ScamContext) -> str:
@@ -149,6 +172,8 @@ def _prompt(ctx: ScamContext) -> str:
         lines.append(f"price/sqft: ${ctx.price_per_sqft:.2f} (SF typically ~$4-6/sqft)")
     lines.append(f"beds: {li.beds}    photos: {li.image_count}")
     lines.append(f"rules flagged: {ctx.reason_code or 'ambiguous'}")
+    if ctx.attrs_excerpt:
+        lines.append(f"listing attrs (broker/fees): {ctx.attrs_excerpt}")
 
     bd = ctx.body_dup or {}
     if bd.get("n_matches"):

@@ -51,6 +51,55 @@ def test_system_prompt_has_worked_calibration_example():
     assert "$2,600" in s and "Bayview" in s        # the clean example
 
 
+def test_system_prompt_has_standalone_duplication_hard_signal():
+    """Template-farm duplication must convict on its own, independent of the
+    price-anchored PRICE + CORROBORATION paragraph."""
+    s = llm._SYSTEM.lower()
+    assert "regardless of price" in s
+    assert "template-farm" in s
+    # A same-unit relist (one price, one location) is explicitly carved out.
+    assert "not this signal" in s
+
+
+def test_system_prompt_has_evasive_contact_and_fabricated_authority_tells():
+    s = llm._SYSTEM.lower()
+    assert "message their phone number" in s
+    assert "wuthorized" in s   # forged-broker near-miss example
+    assert "/||" in llm._SYSTEM and "::" in llm._SYSTEM  # junk-punctuation example
+    # Fabricated authority is explicitly gated on pairing with another tell.
+    assert "never" in s and "sufficient alone" in s
+
+
+def test_system_prompt_has_broken_english_counter_calibration():
+    """Owner's hard constraint: broken English/ALL CAPS/terse copy alone must
+    never be condemnable -- this must survive every future prompt edit."""
+    s = llm._SYSTEM.lower()
+    assert "broken english" in s
+    assert "all caps" in s
+    assert "never" in s and "by itself a scam signal" in s
+
+
+def test_system_prompt_has_template_farm_calibration_example():
+    s = llm._SYSTEM
+    assert "$2,245" in s and "$2,755" in s  # the incident's two farm prices
+    low = s.lower()
+    assert "message their phone number" in low
+    assert "cross-street" in low  # the counter-example
+
+
+# --- attrs excerpt (broker/fee free-text invisible to a title+body-only scan) ---
+
+def test_prompt_renders_attrs_excerpt_when_present():
+    p = llm._prompt(ctx(attrs_excerpt="Wuthorized Broker Marchus R Sterling License 01.88.73.21"))
+    assert "listing attrs (broker/fees):" in p
+    assert "Wuthorized Broker" in p
+
+
+def test_prompt_omits_attrs_excerpt_line_when_absent():
+    p = llm._prompt(ctx())
+    assert "listing attrs" not in p.lower()
+
+
 # --- comp grounding + provenance ---
 
 def test_prompt_grounds_hood_comp_when_available():
