@@ -52,12 +52,12 @@ def _capture_images(client: PoliteClient, urls: list[str], post_id: int,
     return hashes, budget - n_take
 
 
-def _recheck_delist_reasons(client: PoliteClient, conn) -> Counter:
+def _gather_delist_reasons(client: PoliteClient, conn) -> dict[int, str]:
     """Re-fetch recently sweep-delisted listings still missing a removal reason
-    (capped at MAX_DELIST_RECHECKS) and record Craigslist's verdict. A 'flagged'
-    verdict is CL's own moderation confirming a scam we accepted — the ground-truth
-    label — so retro-hide it. Fetch failures leave the reason NULL for a natural
-    retry next cycle. Returns a tally of the reasons recorded."""
+    (capped at MAX_DELIST_RECHECKS) and return Craigslist's verdict per id.
+    Read + network only — no writes, so this is safe to run before the write
+    transaction opens. Fetch failures leave the id out of the result for a
+    natural retry next cycle."""
     pending = persist.delists_needing_reason(conn, MAX_DELIST_RECHECKS)
     reasons: dict[int, str] = {}
     for post_id, url in pending:
@@ -69,11 +69,24 @@ def _recheck_delist_reasons(client: PoliteClient, conn) -> Counter:
             log.warning("delist_recheck_failed", post_id=post_id, err=str(exc))
             continue
         reasons[post_id] = detail.classify_removal(resp.status_code, resp.text)
+    return reasons
+
+
+def _apply_delist_reasons(conn, reasons: dict[int, str]) -> Counter:
+    """Persist gathered removal verdicts. A 'flagged' verdict is CL's own
+    moderation confirming a scam we accepted — the ground-truth label — so
+    retro-hide it. Returns a tally of the reasons recorded."""
     persist.set_delist_reason(conn, reasons)
     flagged = [pid for pid, r in reasons.items() if r == detail.FLAGGED]
     for pid in persist.hide_listings(conn, flagged, "cl_flagged"):
         log.info("cl_flagged_scam", post_id=pid)  # ground-truth scam label
     return Counter(reasons.values())
+
+
+def _recheck_delist_reasons(client: PoliteClient, conn) -> Counter:
+    """Gather + apply in one shot, on a single connection (used directly by
+    tests, and anywhere the gather/apply split isn't needed)."""
+    return _apply_delist_reasons(conn, _gather_delist_reasons(client, conn))
 
 
 @dataclass
@@ -95,6 +108,22 @@ class CycleResult:
     delist_reasons: dict[str, int] = field(default_factory=dict)
 
 
+@dataclass
+class _Gathered:
+    """Output of the network/LLM phase — everything the write phase needs, with
+    no DB transaction held open while it was produced."""
+    items: list                        # full index page (for touch_seen)
+    listing_ids: set[int]              # known ids at diff time (for touch_seen)
+    present_known: list[int]
+    removed: dict[int, str]
+    parsed_list: list
+    hoods: dict[int, int | None]
+    sigs: dict[int, str | None]
+    verdicts: list
+    img_hashes: dict[int, list[int]]
+    delist_reasons: dict[int, str]     # gathered, not yet persisted
+
+
 def run_cycle(client: PoliteClient | None = None, backend=None,
               dsn: str | None = None) -> CycleResult:
     """Run one full scrape cycle. Uses its own PoliteClient if none supplied."""
@@ -109,6 +138,9 @@ def run_cycle(client: PoliteClient | None = None, backend=None,
 
 
 def _run(client: PoliteClient, backend, dsn: str | None) -> CycleResult:
+    # Own short transaction, committed immediately: the run row must be visible
+    # as 'running' BEFORE the slow network/LLM phase starts, so a crash mid-cycle
+    # leaves an orphan for the next cycle's reconcile to find (not silence).
     with connect(dsn) as conn:
         persist.reconcile_orphaned_runs(conn)
         run_id = persist.start_run(conn)
@@ -116,136 +148,9 @@ def _run(client: PoliteClient, backend, dsn: str | None) -> CycleResult:
     res = CycleResult(run_id=run_id, status="ok")
 
     try:
-        with connect(dsn) as conn:
-            items = index.dedupe(index.fetch(client))
-            res.pages += 1
-            listing_ids, rejected_ids = persist.known_ids(conn)
-
-            index_ids = {it.cl_post_id for it in items}
-            present_known = list(index_ids & listing_ids)
-            new_items = [it for it in items
-                         if it.cl_post_id not in listing_ids
-                         and it.cl_post_id not in rejected_ids]
-            # Carry index price so in-place edits update listings + price_history.
-            persist.touch_seen(conn, [(it.cl_post_id, it.price) for it in items
-                                      if it.cl_post_id in listing_ids])
-            log.info("diff", index=len(index_ids), new=len(new_items),
-                     known=len(present_known))
-
-            persisted_ids: list[int] = []
-            # Removal verdicts for NEW listings already gone at fetch time
-            # ({cl_post_id: reason}); the HTML is in hand, so classify it now.
-            removed: dict[int, str] = {}
-            # Fetch + parse all detail pages, then gate them in one batch so the
-            # stage-2 LLM resolves every ambiguous listing in a single call.
-            parsed_list: list = []
-            for it in new_items:
-                resp = client.get(it.url)
-                res.pages += 1
-                reason = detail.classify_removal(resp.status_code, resp.text)
-                if reason != detail.UNKNOWN:
-                    removed[it.cl_post_id] = reason
-                    continue
-                try:
-                    parsed_list.append(detail.parse(resp.text, it))
-                except ValueError as exc:
-                    res.parse_errors += 1
-                    log.warning("parse_error", post_id=it.cl_post_id, err=str(exc))
-
-            # Resolve neighborhood + comp median up front so the below-market
-            # rule has context; reuse the hood on persist (no second lookup).
-            hoods = {
-                p.cl_post_id: (neighborhoods.resolve(conn, p.lat, p.lng)
-                               if p.lat is not None and p.lng is not None else None)
-                for p in parsed_list
-            }
-            comps = {p.cl_post_id: persist.comp_median(
-                        conn, hoods[p.cl_post_id], p.beds,
-                        rules.COMP_MIN_SAMPLE, rules.COMP_CITYWIDE_MIN_SAMPLE)
-                     for p in parsed_list}
-            rule_results = {p.cl_post_id: rules.evaluate(p, comps[p.cl_post_id])
-                            for p in parsed_list}
-            sigs = {p.cl_post_id: repost.signature(p.lat, p.lng, p.title, p.body)
-                    for p in parsed_list}
-
-            # Capture image dhashes up front for every non-rule-rejected listing:
-            # ambiguous rows need them for the image-dup signal, persisted rows
-            # reuse them (no re-download). Rule-rejected rows never persist and
-            # aren't gated, so they don't spend the budget.
-            img_budget = IMAGE_FETCH_BUDGET  # per-cycle image-download allowance
-            img_hashes: dict[int, list[int]] = {}
-            for p in parsed_list:
-                if rule_results[p.cl_post_id].decision == "reject":
-                    continue
-                img_hashes[p.cl_post_id], img_budget = _capture_images(
-                    client, p.image_urls, p.cl_post_id, img_budget)
-
-            contexts = [
-                persist.build_scam_context(
-                    conn, p, comps[p.cl_post_id], rule_results[p.cl_post_id],
-                    signature=sigs[p.cl_post_id],
-                    image_hashes=img_hashes.get(p.cl_post_id))
-                for p in parsed_list
-            ]
-            verdicts = gate.classify_batch(contexts, backend)
-            for parsed, verdict in zip(parsed_list, verdicts):
-                if verdict.decision == "reject":
-                    persist.record_rejected(conn, parsed.cl_post_id, verdict)
-                    if verdict.stage == "rule":
-                        res.rejected_rule += 1
-                    else:
-                        res.rejected_llm += 1
-                    continue
-                if verdict.reason_code == gate.FAILOPEN_REASON:
-                    res.llm_failopen += 1  # admitted unjudged — gate was blind
-
-                # Content fingerprints (SIGNALS only): simhash the body; images
-                # were dhashed up front and are reused here.
-                body_simhash = fingerprint.simhash64(parsed.body or "")
-                hood_id = hoods[parsed.cl_post_id]
-                sig = sigs[parsed.cl_post_id]
-                group_id = persist.match_repost_group(conn, sig)
-                persist.upsert_listing(conn, parsed, hood_id, sig, group_id,
-                                       body_simhash,
-                                       img_hashes.get(parsed.cl_post_id, []))
-                persisted_ids.append(parsed.cl_post_id)
-                res.new += 1
-
-            # Lifecycle: delist removed listings outright (reason in hand); sweep
-            # absent actives, then recheck their URLs to recover the reason CL
-            # threw away — 'flagged' rechecks feed the scam ground-truth labels.
-            res.delisted += persist.delist(conn, removed)
-            present_for_lifecycle = present_known + persisted_ids
-            res.delisted += persist.sweep_absent(conn, present_for_lifecycle)
-            reason_counts = Counter(removed.values())
-            reason_counts += _recheck_delist_reasons(client, conn)
-            res.delist_reasons = dict(reason_counts)
-
-            # Second-look sweep: re-judge already-accepted listings against
-            # matured comps, CL ground-truth flags, and grown dup clusters
-            # (DESIGN §5 gap fix). Cheapest-first — extreme-tier auto-hide, ring
-            # condemnation, then the batched LLM band review — so the LLM never
-            # re-reviews a row the free passes already hid.
-            sr = sweep.run_sweep(conn, backend)
-            res.regate_auto = sr.auto_hidden
-            res.regate_ring = sr.ring_hidden
-            res.regate_llm_reviewed = sr.llm_reviewed
-            res.regate_llm_hidden = sr.llm_hidden
-            res.rejected_regate = sr.auto_hidden + sr.ring_hidden + sr.llm_hidden
-            res.llm_failopen += sr.llm_failopen
-
-            # A blind gate admitted ambiguous listings unjudged this cycle — the
-            # run "succeeded" but its scam verdicts are untrustworthy, so degrade
-            # (blocked/error keep precedence, set in the except handlers below).
-            res.status = "degraded" if res.llm_failopen else "ok"
-            persist.refresh_matviews(conn)
-            persist.finish_run(
-                conn, run_id, res.status, pages=res.pages, new=res.new,
-                delisted=res.delisted,
-                rejected_rule=res.rejected_rule + res.rejected_regate,
-                rejected_llm=res.rejected_llm, parse_errors=res.parse_errors,
-                llm_failopen=res.llm_failopen,
-            )
+        gathered = _gather(client, backend, dsn, res)
+        _persist_cycle(dsn, run_id, res, backend, gathered)
+        _try_refresh_matviews(dsn, run_id)
         log.info("cycle_ok", **res.__dict__)
         return res
 
@@ -259,6 +164,177 @@ def _run(client: PoliteClient, backend, dsn: str | None) -> CycleResult:
         _fail(dsn, run_id, res, str(exc))
         log.error("cycle_error", err=str(exc))
         raise
+
+
+def _gather(client: PoliteClient, backend, dsn: str | None,
+           res: CycleResult) -> _Gathered:
+    """Network + LLM phase: index diff, detail fetch, scam gate. Runs on an
+    autocommit connection (read-only — commits per statement, never idle mid-
+    transaction) so no DB transaction is ever held open across a network call."""
+    with connect(dsn, autocommit=True) as conn:
+        items = index.dedupe(index.fetch(client))
+        res.pages += 1
+        listing_ids, rejected_ids = persist.known_ids(conn)
+
+        index_ids = {it.cl_post_id for it in items}
+        present_known = list(index_ids & listing_ids)
+        new_items = [it for it in items
+                     if it.cl_post_id not in listing_ids
+                     and it.cl_post_id not in rejected_ids]
+        log.info("diff", index=len(index_ids), new=len(new_items),
+                 known=len(present_known))
+
+        # Removal verdicts for NEW listings already gone at fetch time
+        # ({cl_post_id: reason}); the HTML is in hand, so classify it now.
+        removed: dict[int, str] = {}
+        # Fetch + parse all detail pages, then gate them in one batch so the
+        # stage-2 LLM resolves every ambiguous listing in a single call.
+        parsed_list: list = []
+        for it in new_items:
+            resp = client.get(it.url)
+            res.pages += 1
+            reason = detail.classify_removal(resp.status_code, resp.text)
+            if reason != detail.UNKNOWN:
+                removed[it.cl_post_id] = reason
+                continue
+            try:
+                parsed_list.append(detail.parse(resp.text, it))
+            except ValueError as exc:
+                res.parse_errors += 1
+                log.warning("parse_error", post_id=it.cl_post_id, err=str(exc))
+
+        # Resolve neighborhood + comp median up front so the below-market
+        # rule has context; reuse the hood on persist (no second lookup).
+        hoods = {
+            p.cl_post_id: (neighborhoods.resolve(conn, p.lat, p.lng)
+                           if p.lat is not None and p.lng is not None else None)
+            for p in parsed_list
+        }
+        comps = {p.cl_post_id: persist.comp_median(
+                    conn, hoods[p.cl_post_id], p.beds,
+                    rules.COMP_MIN_SAMPLE, rules.COMP_CITYWIDE_MIN_SAMPLE)
+                 for p in parsed_list}
+        rule_results = {p.cl_post_id: rules.evaluate(p, comps[p.cl_post_id])
+                        for p in parsed_list}
+        sigs = {p.cl_post_id: repost.signature(p.lat, p.lng, p.title, p.body)
+                for p in parsed_list}
+
+        # Capture image dhashes up front for every non-rule-rejected listing:
+        # ambiguous rows need them for the image-dup signal, persisted rows
+        # reuse them (no re-download). Rule-rejected rows never persist and
+        # aren't gated, so they don't spend the budget.
+        img_budget = IMAGE_FETCH_BUDGET  # per-cycle image-download allowance
+        img_hashes: dict[int, list[int]] = {}
+        for p in parsed_list:
+            if rule_results[p.cl_post_id].decision == "reject":
+                continue
+            img_hashes[p.cl_post_id], img_budget = _capture_images(
+                client, p.image_urls, p.cl_post_id, img_budget)
+
+        contexts = [
+            persist.build_scam_context(
+                conn, p, comps[p.cl_post_id], rule_results[p.cl_post_id],
+                signature=sigs[p.cl_post_id],
+                image_hashes=img_hashes.get(p.cl_post_id))
+            for p in parsed_list
+        ]
+        verdicts = gate.classify_batch(contexts, backend)
+
+        # Recently sweep-delisted listings still missing a reason: gather CL's
+        # verdict now (network) so the write phase only has to persist it.
+        # Only sees delists from PRIOR cycles here — this cycle's own
+        # sweep_absent delists (below) wait for next cycle's gather, within the
+        # 7-day self-healing bound documented on delists_needing_reason.
+        delist_reasons = _gather_delist_reasons(client, conn)
+
+    return _Gathered(
+        items=items, listing_ids=listing_ids, present_known=present_known,
+        removed=removed, parsed_list=parsed_list, hoods=hoods, sigs=sigs,
+        verdicts=verdicts, img_hashes=img_hashes, delist_reasons=delist_reasons,
+    )
+
+
+def _persist_cycle(dsn: str | None, run_id: int, res: CycleResult, backend,
+                   g: _Gathered) -> None:
+    """Short, atomic write transaction: upserts, lifecycle, sweep, finish_run.
+    No network happens here — everything network-bound was gathered already."""
+    with connect(dsn) as conn:
+        # Carry index price so in-place edits update listings + price_history.
+        persist.touch_seen(conn, [(it.cl_post_id, it.price) for it in g.items
+                                  if it.cl_post_id in g.listing_ids])
+
+        persisted_ids: list[int] = []
+        for parsed, verdict in zip(g.parsed_list, g.verdicts):
+            if verdict.decision == "reject":
+                persist.record_rejected(conn, parsed.cl_post_id, verdict)
+                if verdict.stage == "rule":
+                    res.rejected_rule += 1
+                else:
+                    res.rejected_llm += 1
+                continue
+            if verdict.reason_code == gate.FAILOPEN_REASON:
+                res.llm_failopen += 1  # admitted unjudged — gate was blind
+
+            # Content fingerprints (SIGNALS only): simhash the body; images
+            # were dhashed up front and are reused here.
+            body_simhash = fingerprint.simhash64(parsed.body or "")
+            hood_id = g.hoods[parsed.cl_post_id]
+            sig = g.sigs[parsed.cl_post_id]
+            group_id = persist.match_repost_group(conn, sig)
+            persist.upsert_listing(conn, parsed, hood_id, sig, group_id,
+                                   body_simhash,
+                                   g.img_hashes.get(parsed.cl_post_id, []))
+            persisted_ids.append(parsed.cl_post_id)
+            res.new += 1
+
+        # Lifecycle: delist removed listings outright (reason in hand); sweep
+        # absent actives, then persist the delist-reason recheck gathered
+        # earlier — 'flagged' verdicts feed the scam ground-truth labels.
+        res.delisted += persist.delist(conn, g.removed)
+        present_for_lifecycle = g.present_known + persisted_ids
+        res.delisted += persist.sweep_absent(conn, present_for_lifecycle)
+        reason_counts = Counter(g.removed.values())
+        reason_counts += _apply_delist_reasons(conn, g.delist_reasons)
+        res.delist_reasons = dict(reason_counts)
+
+        # Second-look sweep: re-judge already-accepted listings against
+        # matured comps, CL ground-truth flags, and grown dup clusters
+        # (DESIGN §5 gap fix). Cheapest-first — extreme-tier auto-hide, ring
+        # condemnation, then the batched LLM band review — so the LLM never
+        # re-reviews a row the free passes already hid.
+        sr = sweep.run_sweep(conn, backend)
+        res.regate_auto = sr.auto_hidden
+        res.regate_ring = sr.ring_hidden
+        res.regate_llm_reviewed = sr.llm_reviewed
+        res.regate_llm_hidden = sr.llm_hidden
+        res.rejected_regate = sr.auto_hidden + sr.ring_hidden + sr.llm_hidden
+        res.llm_failopen += sr.llm_failopen
+
+        # A blind gate admitted ambiguous listings unjudged this cycle — the
+        # run "succeeded" but its scam verdicts are untrustworthy, so degrade
+        # (blocked/error keep precedence, set in the except handlers in _run).
+        res.status = "degraded" if res.llm_failopen else "ok"
+        persist.finish_run(
+            conn, run_id, res.status, pages=res.pages, new=res.new,
+            delisted=res.delisted,
+            rejected_rule=res.rejected_rule + res.rejected_regate,
+            rejected_llm=res.rejected_llm, parse_errors=res.parse_errors,
+            llm_failopen=res.llm_failopen,
+        )
+
+
+def _try_refresh_matviews(dsn: str | None, run_id: int) -> None:
+    """Refresh on its own connection/transaction, opened only after the write
+    transaction above has already committed. Matviews are derived caches, not
+    cycle data: a refresh failure (or its non-concurrent-fallback rollback,
+    see persist.refresh_matviews) can therefore only ever discard this refresh
+    attempt — never the cycle's already-committed writes — and is logged, not
+    escalated to a run failure."""
+    try:
+        with connect(dsn) as conn:
+            persist.refresh_matviews(conn)
+    except Exception as exc:  # noqa: BLE001 — staleness is logged, not fatal
+        log.error("matview_refresh_failed", run_id=run_id, err=str(exc))
 
 
 def _fail(dsn, run_id, res: CycleResult, error: str) -> None:

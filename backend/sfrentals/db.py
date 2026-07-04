@@ -10,14 +10,22 @@ from .config import settings
 
 
 @contextmanager
-def connect(dsn: str | None = None) -> Iterator[psycopg.Connection]:
-    """Yield a connection, committing on success and rolling back on error."""
-    conn = psycopg.connect(dsn or settings.database_url)
+def connect(dsn: str | None = None, *,
+           autocommit: bool = False) -> Iterator[psycopg.Connection]:
+    """Yield a connection.
+
+    Default mode is transactional: commits on success, rolls back on error.
+    ``autocommit=True`` commits each statement immediately instead — use it for
+    read-only work interleaved with slow network I/O (index/detail fetches, the
+    LLM gate), so no transaction ever sits open across a network call."""
+    conn = psycopg.connect(dsn or settings.database_url, autocommit=autocommit)
     try:
         yield conn
-        conn.commit()
+        if not autocommit:
+            conn.commit()
     except Exception:
-        conn.rollback()
+        if not autocommit:
+            conn.rollback()
         raise
     finally:
         conn.close()
