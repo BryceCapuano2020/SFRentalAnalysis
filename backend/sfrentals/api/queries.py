@@ -35,7 +35,7 @@ def _amenities(attrs: dict | None) -> dict:
     }
 
 # Fair-price gauge: a listing's price vs the median of its active neighborhood x
-# beds comps (same basis as persist.neighborhood_comp_median, min sample
+# beds comps (same basis as persist.comp_median's hood tier, min sample
 # COMP_MIN_SAMPLE). value=good surfaces listings priced at/below this discount.
 VS_MARKET_GOOD = -0.10
 

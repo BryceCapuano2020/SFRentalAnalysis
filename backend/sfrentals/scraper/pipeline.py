@@ -91,8 +91,9 @@ def _run(client: PoliteClient, backend, dsn: str | None) -> CycleResult:
                                if p.lat is not None and p.lng is not None else None)
                 for p in parsed_list
             }
-            reqs = [(p, persist.neighborhood_comp_median(
-                        conn, hoods[p.cl_post_id], p.beds, rules.COMP_MIN_SAMPLE))
+            reqs = [(p, persist.comp_median(
+                        conn, hoods[p.cl_post_id], p.beds,
+                        rules.COMP_MIN_SAMPLE, rules.COMP_CITYWIDE_MIN_SAMPLE))
                     for p in parsed_list]
             verdicts = gate.classify_batch(reqs, backend)
             for parsed, verdict in zip(parsed_list, verdicts):

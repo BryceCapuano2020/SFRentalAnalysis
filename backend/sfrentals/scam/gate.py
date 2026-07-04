@@ -24,7 +24,7 @@ def _final(r: rules.RuleResult, v: llm.LLMVerdict | None) -> Verdict:
     return Verdict("pass", "llm", reason, v.confidence)
 
 
-def classify_batch(reqs: list[tuple[ParsedListing, int | None]],
+def classify_batch(reqs: list[tuple[ParsedListing, rules.Comp | None]],
                    backend: backend_mod.Backend) -> list[Verdict]:
     """Gate a batch of listings, batching the LLM call for the ambiguous ones."""
     results = [rules.evaluate(li, comp) for li, comp in reqs]
@@ -36,8 +36,8 @@ def classify_batch(reqs: list[tuple[ParsedListing, int | None]],
     return [_final(results[i], verdicts[i]) for i in range(len(reqs))]
 
 
-def classify(listing: ParsedListing, comp_median: int | None = None,
+def classify(listing: ParsedListing, comp: rules.Comp | None = None,
              llm_client=None) -> Verdict:
     """Single-listing convenience wrapper (SDK/api path). See classify_batch."""
     backend = backend_mod.ApiBackend(client=llm_client)
-    return classify_batch([(listing, comp_median)], backend)[0]
+    return classify_batch([(listing, comp)], backend)[0]

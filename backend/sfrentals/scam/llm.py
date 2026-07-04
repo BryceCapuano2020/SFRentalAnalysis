@@ -11,6 +11,7 @@ import structlog
 
 from ..config import settings
 from ..models import ParsedListing
+from . import rules
 
 log = structlog.get_logger(__name__)
 
@@ -75,21 +76,30 @@ def verdict_from(d: dict) -> LLMVerdict:
     )
 
 
-def _prompt(listing: ParsedListing, comp_median: int | None) -> str:
-    comp = (
-        f"neighborhood median rent for {listing.beds}BR here: ${comp_median} "
-        "(price context only — not a scam signal)\n"
-        if comp_median else
-        "no comp available for this area/size — do not speculate about market rates\n"
-    )
+def _prompt(listing: ParsedListing, comp: rules.Comp | None) -> str:
+    if comp is None:
+        comp_line = ("no comp available for this area/size — do not speculate "
+                     "about market rates\n")
+    elif comp.is_citywide:
+        # Citywide fallback: label it so the model doesn't read a thin-hood
+        # median as a firm local rate.
+        comp_line = (
+            f"citywide median rent for {listing.beds}BR: ${comp.median} "
+            "(neighborhood sample too thin; price context only — not a scam signal)\n"
+        )
+    else:
+        comp_line = (
+            f"neighborhood median rent for {listing.beds}BR here: ${comp.median} "
+            "(price context only — not a scam signal)\n"
+        )
     return (
-        f"{comp}price: {listing.price}\nbeds: {listing.beds}\n"
+        f"{comp_line}price: {listing.price}\nbeds: {listing.beds}\n"
         f"images: {listing.image_count}\n\n"
         f"TITLE: {listing.title}\n\nBODY:\n{(listing.body or '')[:4000]}"
     )
 
 
-def classify(listing: ParsedListing, comp_median: int | None = None,
+def classify(listing: ParsedListing, comp: rules.Comp | None = None,
              client=None) -> LLMVerdict:
     """Return a structured verdict; fail-open to 'needs_review' on any error."""
     if client is None:
@@ -106,7 +116,7 @@ def classify(listing: ParsedListing, comp_median: int | None = None,
             system=_SYSTEM,
             tools=[_TOOL],
             tool_choice={"type": "tool", "name": "record_verdict"},
-            messages=[{"role": "user", "content": _prompt(listing, comp_median)}],
+            messages=[{"role": "user", "content": _prompt(listing, comp)}],
         )
         for block in msg.content:
             if getattr(block, "type", None) == "tool_use":

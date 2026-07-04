@@ -397,7 +397,7 @@ def test_listings_rejects_bad_sort(db):
 
 def test_listings_vs_market_exact_math(db):
     # The comp median is over ALL active hood x beds listings (subject included),
-    # matching persist.neighborhood_comp_median. beds=1: {2000,2400,3000,3000,
+    # matching persist.comp_median's hood tier. beds=1: {2000,2400,3000,3000,
     # 3000,4000} → median 3000. The 2400 listing is exactly 20% below.
     a = hoods(db)[0]
     for i, p in enumerate((2000, 3000, 3000, 3000, 4000)):

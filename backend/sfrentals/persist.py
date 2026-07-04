@@ -12,7 +12,7 @@ import structlog
 from .config import settings
 from .models import ParsedListing, Verdict
 from .scam.rules import (BELOW_MARKET_REJECT_FACTOR, COMP_MIN_SAMPLE,
-                         GATE_PRICE_MAX, GATE_PRICE_MIN)
+                         GATE_PRICE_MAX, GATE_PRICE_MIN, Comp)
 from .scraper import repost
 
 log = structlog.get_logger(__name__)
@@ -222,25 +222,41 @@ def upsert_listing(conn: psycopg.Connection, listing: ParsedListing,
 
 # --- COMPS (scam gate, step 5) --------------------------------------------
 
-def neighborhood_comp_median(conn: psycopg.Connection, neighborhood_id: int | None,
-                             beds: int | None, min_sample: int) -> int | None:
-    """Median active rent for a neighborhood x bedroom bucket, or None when the
-    hood/beds is unknown or that bucket's active comp sample is too thin to
-    trust. Bed-adjusted (mv_neighborhood_stats is all-beds, which skews a studio
-    against larger units); a thin bucket falls back to inert, never to the
-    all-beds median. Feeds the stage-1 below-market rule (self-gating on data)."""
-    if neighborhood_id is None or beds is None:
-        return None
+def _bucket_median(conn: psycopg.Connection, beds: int, min_sample: int,
+                   neighborhood_id: int | None = None) -> int | None:
+    """Median active priced rent for a beds bucket (optionally scoped to a
+    neighborhood), or None below min_sample. Shared active/priced predicate for
+    both comp tiers so the hood and citywide medians stay on the same basis."""
+    scope = "" if neighborhood_id is None else "neighborhood_id = %s AND "
+    params = [beds] if neighborhood_id is None else [neighborhood_id, beds]
     row = conn.execute(
         "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY price), count(*) "
-        "FROM listings "
-        "WHERE neighborhood_id = %s AND beds = %s "
+        f"FROM listings WHERE {scope}beds = %s "
         "AND delisted_at IS NULL AND hidden_at IS NULL AND price IS NOT NULL",
-        (neighborhood_id, beds),
+        params,
     ).fetchone()
     if not row or row[0] is None or row[1] < min_sample:
         return None
     return round(row[0])
+
+
+def comp_median(conn: psycopg.Connection, neighborhood_id: int | None,
+                beds: int | None, hood_min: int, citywide_min: int) -> Comp | None:
+    """Bed-adjusted active comp median with provenance for the stage-1
+    below-market rule. Prefer the neighborhood x beds bucket (>= hood_min active
+    comps); when that bucket is too thin to trust, fall back to the CITYWIDE beds
+    bucket (>= citywide_min, a higher floor). Bed-adjusted so a studio isn't
+    judged against larger units. Returns None only when even the citywide bucket
+    is too thin, or beds is unknown. The provenance flag threads through to the
+    rules (fallback comps never auto-reject) and the LLM prompt."""
+    if beds is None:
+        return None
+    if neighborhood_id is not None:
+        m = _bucket_median(conn, beds, hood_min, neighborhood_id)
+        if m is not None:
+            return Comp(m, is_citywide=False)
+    m = _bucket_median(conn, beds, citywide_min)
+    return Comp(m, is_citywide=True) if m is not None else None
 
 
 def hide_listings(conn: psycopg.Connection, post_ids: list[int],
@@ -294,7 +310,7 @@ def regate_below_market(conn: psycopg.Connection) -> list[int]:
     Median is computed per-bucket over all active priced comps, self included:
     with >= COMP_MIN_SAMPLE comps a single scam-priced outlier barely moves the
     median, so it is still caught by the reject factor (matches
-    ``neighborhood_comp_median`` / the ``comps`` CTE in api/queries.py)."""
+    ``comp_median`` / the ``comps`` CTE in api/queries.py)."""
     rows = conn.execute(
         """
         WITH comps AS (

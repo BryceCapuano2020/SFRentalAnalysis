@@ -11,7 +11,7 @@ import pytest
 
 from sfrentals.models import ParsedListing
 from sfrentals.scam import backend as be
-from sfrentals.scam import llm
+from sfrentals.scam import llm, rules
 
 
 def mk(post_id=1, title="Nice 1BR", body="text me at 415-555-1212", image_count=4):
@@ -21,7 +21,7 @@ def mk(post_id=1, title="Nice 1BR", body="text me at 415-555-1212", image_count=
 
 
 REQS = [(mk(1, title="Sunny studio Mission"), None),
-        (mk(2, title="Grim SRO Tenderloin"), 3500)]
+        (mk(2, title="Grim SRO Tenderloin"), rules.Comp(3500, is_citywide=False))]
 
 
 def _proc(stdout="", returncode=0, stderr=""):
@@ -226,7 +226,8 @@ def test_live_cheap_but_clean_not_rejected_on_price():
         (mk(2, title="OPEN THU 7:10pm-7:30pm Spacious 2-1BR, Bright (797 Bush)",
             body="Open house this Thursday 7:10-7:30pm. Elevator, on-site "
                  "laundry, cats ok. Stop by the open house or reply here to "
-                 "schedule a showing.", image_count=8), 6000),
+                 "schedule a showing.", image_count=8),
+         rules.Comp(6000, is_citywide=False)),
     ]
     out = be.ClaudeCliBackend(binary="claude").classify(reqs)
     assert len(out) == 2

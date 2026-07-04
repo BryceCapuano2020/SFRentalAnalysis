@@ -31,11 +31,12 @@ import structlog
 from ..config import settings
 from ..models import ParsedListing
 from . import llm
+from . import rules
 
 log = structlog.get_logger(__name__)
 
 _PLACEHOLDER_KEY = "sk-ant-..."  # the .env.example stand-in
-Req = tuple[ParsedListing, int | None]
+Req = tuple[ParsedListing, rules.Comp | None]
 
 
 class BackendError(RuntimeError):

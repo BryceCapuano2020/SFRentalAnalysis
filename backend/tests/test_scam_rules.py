@@ -115,6 +115,14 @@ def test_shared_space_alone_is_ambiguous():
 
 # --- Comps-based below-market rule (bed-adjusted active comp median) ---
 
+def hood(median: int) -> rules.Comp:
+    return rules.Comp(median, is_citywide=False)
+
+
+def citywide(median: int) -> rules.Comp:
+    return rules.Comp(median, is_citywide=True)
+
+
 @pytest.mark.parametrize("price,decision,code", [
     (1200, "reject", "below_market_scam"),       # 24% of 5000 → auto-reject
     (1250, "reject", "below_market_scam"),        # exactly 25% (<=) → auto-reject
@@ -122,18 +130,66 @@ def test_shared_space_alone_is_ambiguous():
     (1950, "ambiguous", "below_market_review"),   # 39% → LLM decides
     (2050, "pass", "clean"),                       # 41% → above band, clean
 ])
-def test_below_market_comps_thresholds(price, decision, code):
-    r = rules.evaluate(mk(price=price), comp_median=5000)
+def test_below_market_hood_comps_thresholds(price, decision, code):
+    # Hood-provenance comps keep both tiers (unchanged behavior).
+    r = rules.evaluate(mk(price=price), comp=hood(5000))
     assert r.decision == decision and r.reason_code == code
 
 
 def test_comps_rule_inert_without_median():
-    # No hood / thin sample upstream → comp_median None → rule inert (auto-pass).
-    assert rules.evaluate(mk(price=1200), comp_median=None).decision == "pass"
+    # No hood / thin sample upstream → comp None → rule inert (auto-pass).
+    assert rules.evaluate(mk(price=1200), comp=None).decision == "pass"
 
 
 def test_studio_not_flagged_against_studio_comps():
     # Bed-adjusted comp (studio median ~$2.5k) → a $2,195 studio is normal, even
     # though an all-beds hood median would be far higher.
-    r = rules.evaluate(mk(price=2195, beds=0, title="Remodeled Studio"), comp_median=2500)
+    r = rules.evaluate(mk(price=2195, beds=0, title="Remodeled Studio"), comp=hood(2500))
     assert r.decision != "reject"
+
+
+# --- Citywide fallback comps: ONE tier, never auto-reject (calibration guard) ---
+
+def test_citywide_fallback_never_rejects_only_ambiguous():
+    # Reconstructs CL 7944858624: $1,585 "Furnished 2BR Mission" vs a ~$4.1k
+    # citywide 2BR median (~38%). Hood bucket was too thin, so the comp is a
+    # citywide fallback → ambiguous (routed to the LLM), NEVER auto-rejected.
+    r = rules.evaluate(
+        mk(price=1585, beds=2, title="Furnished 2BR in the Mission"),
+        comp=citywide(4100))
+    assert r.decision == "ambiguous" and r.reason_code == "below_market_citywide"
+
+
+def test_citywide_fallback_bayview_guardrail_not_rejected():
+    # A legitimately cheap hood at 60-70% of the citywide median must survive:
+    # never rejected, and above the 50% floor, not even ambiguous.
+    r = rules.evaluate(mk(price=2700, beds=2), comp=citywide(4100))  # ~66%
+    assert r.decision != "reject"
+    assert r.reason_code != "below_market_citywide"
+
+
+def test_citywide_fallback_deep_discount_is_ambiguous_not_reject():
+    # Even a 24%-of-citywide price (auto-reject territory for a HOOD comp) is
+    # only ambiguous on a citywide comp — cheap-hood mass-reject guardrail.
+    r = rules.evaluate(mk(price=1000, beds=2), comp=citywide(4100))
+    assert r.decision == "ambiguous" and r.reason_code == "below_market_citywide"
+
+
+# --- Price-per-sqft floor ---
+
+def test_price_per_sqft_floor_fires_as_ambiguous():
+    # $1,585 / 900 sqft ≈ $1.76/sqft < $2 floor → ambiguous, never reject.
+    r = rules.evaluate(mk(price=1585, sqft=900, beds=2))
+    assert r.decision == "ambiguous" and r.reason_code == "implausible_price_per_sqft"
+
+
+def test_price_per_sqft_floor_dodges_tiny_sqft_typo():
+    # 900 sqft fat-fingered to 90 would read $17/sqft anyway, but the guard is
+    # for the inverse: a real price on a sub-250 sqft value is not screened.
+    r = rules.evaluate(mk(price=400, sqft=200, beds=0))  # $2/sqft but sqft < 250
+    assert r.reason_code != "implausible_price_per_sqft"
+
+
+def test_price_per_sqft_plausible_unit_untouched():
+    # ~$3.1/sqft (2800/900) clears the $2 floor.
+    assert rules.evaluate(mk(price=2800, sqft=900)).reason_code != "implausible_price_per_sqft"

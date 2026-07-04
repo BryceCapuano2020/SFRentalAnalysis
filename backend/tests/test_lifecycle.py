@@ -165,25 +165,47 @@ def test_refresh_matviews(db):
 
 # --- comp median sourcing (bed-adjusted; feeds the stage-1 below-market rule) ---
 
-def test_comp_median_none_without_hood_or_beds(db):
-    assert persist.neighborhood_comp_median(db, None, 1, rules.COMP_MIN_SAMPLE) is None
+def _cm(db, hood, beds):
+    return persist.comp_median(db, hood, beds, rules.COMP_MIN_SAMPLE,
+                               rules.COMP_CITYWIDE_MIN_SAMPLE)
+
+
+def test_comp_median_none_without_beds(db):
     _persist(db, mk(pid=1, beds=1))
     hood = neighborhoods.resolve(db, 37.7749, -122.4194)
-    assert persist.neighborhood_comp_median(db, hood, None, rules.COMP_MIN_SAMPLE) is None
+    assert _cm(db, hood, None) is None
 
 
-def test_comp_median_thin_bucket_is_none(db):
-    for i in range(rules.COMP_MIN_SAMPLE - 1):  # one short of the trust threshold
+def test_comp_median_thin_bucket_falls_back_to_none(db):
+    # One short of the hood floor AND short of the citywide floor → None.
+    for i in range(rules.COMP_MIN_SAMPLE - 1):
         _persist(db, mk(pid=i + 1, price=3000, beds=1))
     hood = neighborhoods.resolve(db, 37.7749, -122.4194)
-    assert persist.neighborhood_comp_median(db, hood, 1, rules.COMP_MIN_SAMPLE) is None
+    assert _cm(db, hood, 1) is None
 
 
 def test_comp_median_returned_with_enough_comps(db):
     for i, price in enumerate([2000, 3000, 4000, 5000, 6000]):
         _persist(db, mk(pid=i + 1, price=price, beds=1))
     hood = neighborhoods.resolve(db, 37.7749, -122.4194)
-    assert persist.neighborhood_comp_median(db, hood, 1, rules.COMP_MIN_SAMPLE) == 4000
+    comp = _cm(db, hood, 1)
+    assert comp is not None and comp.median == 4000 and comp.is_citywide is False
+
+
+def test_comp_median_citywide_fallback_when_hood_thin(db):
+    # Hood bucket has < COMP_MIN_SAMPLE for 2BR, but >= COMP_CITYWIDE_MIN_SAMPLE
+    # 2BR comps exist across the city → fall back to the citywide median, flagged.
+    a, c = (37.7594, -122.5107), (37.7946, -122.3999)  # Ocean Beach vs FiDi
+    hood_a = neighborhoods.resolve(db, *a)
+    hood_c = neighborhoods.resolve(db, *c)
+    assert hood_a is not None and hood_c is not None and hood_a != hood_c
+    for i, price in enumerate([4000, 4100, 4200]):       # thin hood_a bucket
+        _persist(db, mk(pid=i + 1, price=price, beds=2, lat=a[0], lng=a[1]))
+    for i, price in enumerate([3800, 3900, 4300, 4400, 4500]):  # rest of the city
+        _persist(db, mk(pid=100 + i, price=price, beds=2, lat=c[0], lng=c[1]))
+    comp = _cm(db, hood_a, 2)                             # 3 comps → below hood floor
+    assert comp is not None and comp.is_citywide is True
+    assert 3800 <= comp.median <= 4500
 
 
 def test_comp_median_is_bed_adjusted(db):
@@ -194,11 +216,11 @@ def test_comp_median_is_bed_adjusted(db):
     for i, price in enumerate([5000, 6500, 8000, 9000]):
         _persist(db, mk(pid=100 + i, price=price, beds=2))
     hood = neighborhoods.resolve(db, 37.7749, -122.4194)
-    studio_comp = persist.neighborhood_comp_median(db, hood, 0, rules.COMP_MIN_SAMPLE)
-    assert studio_comp is not None and 2000 <= studio_comp <= 3000
+    studio_comp = _cm(db, hood, 0)
+    assert studio_comp is not None and 2000 <= studio_comp.median <= 3000
     # $2,195 "Remodeled Studio" (real prod false positive) must not be flagged.
     r = rules.evaluate(mk(pid=999, price=2195, beds=0, title="Remodeled Studio"),
-                       comp_median=studio_comp)
+                       comp=studio_comp)
     assert r.decision != "reject"
 
 

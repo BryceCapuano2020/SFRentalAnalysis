@@ -61,15 +61,40 @@ GATE_PRICE_MIN, GATE_PRICE_MAX = 1000, 50000
 PRICE_MIN, PRICE_MAX = GATE_PRICE_MIN, 30000
 
 # --- Comps-based below-market rule (DESIGN §5) ---
-# Self-gating: inert unless the listing's neighborhood x bedroom bucket has
-# >= COMP_MIN_SAMPLE active comps (thin/absent bucket → comp_median is None
-# upstream). Comps are bed-adjusted so a normal studio isn't judged against a
-# hood median skewed by larger units. Deep discounts are scam bait; a false
-# reject is unrecoverable (§6), so the milder tier defers to the LLM. The
-# threshold is per bed-bucket, so it stays low to fire on day-one data.
+# Bed-adjusted so a normal studio isn't judged against a hood median skewed by
+# larger units. Deep discounts are scam bait; a false reject is unrecoverable
+# (§6), so the milder tier defers to the LLM. Thresholds are per bed-bucket, so
+# COMP_MIN_SAMPLE stays low to fire on day-one data.
 COMP_MIN_SAMPLE = 4
-BELOW_MARKET_AMBIGUOUS_FACTOR = 0.40  # price < 40% of comp median → LLM decides
-BELOW_MARKET_REJECT_FACTOR = 0.25     # price <= 25% of comp median → auto-reject
+# Citywide fallback needs a higher floor: it pools every neighborhood, so a
+# handful of comps aren't representative — demand a fuller sample before trusting
+# it (and even then it only ever defers, never rejects — see the factor below).
+COMP_CITYWIDE_MIN_SAMPLE = 8
+BELOW_MARKET_AMBIGUOUS_FACTOR = 0.40  # price < 40% of HOOD median → LLM decides
+BELOW_MARKET_REJECT_FACTOR = 0.25     # price <= 25% of HOOD median → auto-reject
+# Citywide-fallback comps get ONE tier and NEVER auto-reject: a legitimately
+# cheap hood (Bayview) sits far under the citywide median with zero fraud, so a
+# reject would mass-delete real listings. 50% is the split: the $1,585 Mission
+# 2BR scam was ~38% of the ~$4.1k citywide 2BR median (caught → LLM), while
+# rent-controlled / genuine deals at 60-70% of citywide stay untouched.
+BELOW_MARKET_CITYWIDE_FACTOR = 0.50   # price < 50% of CITYWIDE median → ambiguous
+
+# --- Price-per-sqft floor ---
+# Comp-independent price sanity so a listing with no trustworthy comp is still
+# screened. SF runs ~$4-6/sqft, so < $2/sqft is deep-outlier territory. Never
+# auto-reject (sqft is self-reported and typo-prone); and require a real unit
+# size so a micro-unit's fat-fingered sqft (e.g. "90") can't fabricate a ratio.
+MIN_PRICE_PER_SQFT = 2.00
+MIN_SQFT_FOR_PPSF = 250
+
+
+@dataclass(frozen=True)
+class Comp:
+    """A comp median with its provenance. ``is_citywide`` marks a citywide
+    beds-bucket fallback (used when the neighborhood bucket was too thin) — a
+    much weaker per-listing signal, so the rules must never auto-reject on it."""
+    median: int
+    is_citywide: bool
 
 
 @dataclass(frozen=True)
@@ -83,7 +108,7 @@ def _has_offplatform(text: str) -> bool:
                 or _EMAIL.search(text) or _PHONE.search(text))
 
 
-def evaluate(listing: ParsedListing, comp_median: int | None = None) -> RuleResult:
+def evaluate(listing: ParsedListing, comp: Comp | None = None) -> RuleResult:
     """Classify via deterministic rules → reject / pass / ambiguous."""
     text = f"{listing.title or ''}\n{listing.body or ''}"
     has_photos = listing.image_count > 0
@@ -105,12 +130,27 @@ def evaluate(listing: ParsedListing, comp_median: int | None = None) -> RuleResu
     # plausibly-priced room with photos is still rejected).
     if _ROOM_OFFER.search(text):
         return RuleResult("reject", "room_not_apartment")
-    # Comps-based below-market signal. Inert without a trustworthy comp median.
-    if comp_median and listing.price is not None:
-        if listing.price <= BELOW_MARKET_REJECT_FACTOR * comp_median:
-            return RuleResult("reject", "below_market_scam")
-        if listing.price < BELOW_MARKET_AMBIGUOUS_FACTOR * comp_median:
-            return RuleResult("ambiguous", "below_market_review")
+    # Comps-based below-market signal. Provenance decides how hard we push: a
+    # neighborhood x beds comp is trustworthy enough to auto-reject a deep
+    # discount; a citywide fallback only ever defers to the LLM (see factors).
+    # Runs BEFORE auto-PASS so a photos+plausible-price scam can't skip the LLM.
+    if comp is not None and listing.price is not None:
+        if comp.is_citywide:
+            if listing.price < BELOW_MARKET_CITYWIDE_FACTOR * comp.median:
+                return RuleResult("ambiguous", "below_market_citywide")
+        else:
+            if listing.price <= BELOW_MARKET_REJECT_FACTOR * comp.median:
+                return RuleResult("reject", "below_market_scam")
+            if listing.price < BELOW_MARKET_AMBIGUOUS_FACTOR * comp.median:
+                return RuleResult("ambiguous", "below_market_review")
+
+    # Price-per-sqft floor: an implausibly low $/sqft defers to the LLM. Never
+    # auto-reject — sqft is self-reported. Guard on MIN_SQFT_FOR_PPSF to dodge
+    # micro-unit sqft typos. Also runs before auto-PASS.
+    if (listing.price is not None and listing.sqft is not None
+            and listing.sqft >= MIN_SQFT_FOR_PPSF
+            and listing.price / listing.sqft < MIN_PRICE_PER_SQFT):
+        return RuleResult("ambiguous", "implausible_price_per_sqft")
 
     # Weak room signal: too noisy to auto-reject, too suspect to auto-pass.
     if _SHARED_SPACE.search(text):
