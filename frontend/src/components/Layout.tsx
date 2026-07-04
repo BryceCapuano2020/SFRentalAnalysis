@@ -21,7 +21,7 @@ export function Layout() {
 
   useEffect(() => {
     const section = ROUTE_TITLES[pathname];
-    document.title = section ? `${section} · SF Rentals` : 'SF Rentals';
+    document.title = section ? `${section} · SF Rental Analytics` : 'SF Rental Analytics';
   }, [pathname]);
 
   return (
@@ -31,7 +31,7 @@ export function Layout() {
       </a>
       <header className="topbar">
         <div className="brand">
-          SF<span>Rentals</span>
+          SF Rental <span>Analytics</span>
         </div>
         <nav className="nav">
           <NavLink to="/" end>

@@ -1,6 +1,6 @@
 // Drill-through smoke test: clicking a neighborhood-affordability bar should
 // navigate to Listings pre-filtered by that neighborhood + the active budget.
-import { render } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Budget } from './Budget';
@@ -80,5 +80,31 @@ describe('Budget neighborhood-bar drill-through', () => {
     const call = ReactEChartsMock.mock.calls.find((c) => c[0].onEvents);
     call![0].onEvents!.click({ name: 'Nowhere' });
     expect(navigateMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('Budget → Listings CTA', () => {
+  beforeEach(() => {
+    useBudget.mockReturnValue({ data, isLoading: false, isError: false });
+  });
+
+  it('links to /listings pre-filtered by the current budget', () => {
+    render(
+      <MemoryRouter initialEntries={['/budget?max_price=3000']}>
+        <Budget />
+      </MemoryRouter>,
+    );
+    const cta = screen.getByRole('link', { name: /see all listings under/i });
+    expect(cta.getAttribute('href')).toBe('/listings?max=3000');
+  });
+
+  it('carries the beds filter when one is active', () => {
+    render(
+      <MemoryRouter initialEntries={['/budget?max_price=3000&beds=2']}>
+        <Budget />
+      </MemoryRouter>,
+    );
+    const cta = screen.getByRole('link', { name: /see all listings under/i });
+    expect(cta.getAttribute('href')).toBe('/listings?max=3000&beds=2');
   });
 });

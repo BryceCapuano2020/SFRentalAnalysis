@@ -22,10 +22,10 @@ const baseRun: LastRun = {
 };
 
 describe('LastUpdated', () => {
-  it('shows only the healthy status chip when not stale', () => {
+  it('shows only the live status chip when not stale', () => {
     useLastRun.mockReturnValue({ data: baseRun, isLoading: false, isError: false });
     render(<LastUpdated />);
-    expect(screen.getByText('Healthy')).toBeTruthy();
+    expect(screen.getByText('Live')).toBeTruthy();
     expect(screen.queryByText('Stale')).toBeNull();
   });
 
@@ -38,6 +38,6 @@ describe('LastUpdated', () => {
     render(<LastUpdated />);
     // Dead scraper: status may still read "ok", but stale must be called out.
     expect(screen.getByText('Stale')).toBeTruthy();
-    expect(screen.getByText('Healthy')).toBeTruthy();
+    expect(screen.getByText('Live')).toBeTruthy();
   });
 });

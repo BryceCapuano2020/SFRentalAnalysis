@@ -4,7 +4,7 @@
 // State is URL-serialized like the dashboard filters (DESIGN.md §9).
 
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import type { ECElementEvent } from 'echarts';
 import { Chart } from '../components/Chart';
 import { AsyncState, Card } from '../components/ui';
@@ -67,6 +67,13 @@ export function Budget() {
     }),
     [data, state.maxPrice, state.beds, navigate],
   );
+
+  // CTA target: same Listings pre-filter convention as the bar drill-through above.
+  const listingsHref = useMemo(() => {
+    const qs = new URLSearchParams({ max: String(state.maxPrice) });
+    if (state.beds !== undefined) qs.set('beds', String(state.beds));
+    return `/listings?${qs.toString()}`;
+  }, [state.maxPrice, state.beds]);
 
   return (
     <div>
@@ -144,6 +151,10 @@ export function Budget() {
               <span className="hero">{fmtPct(data.affordable_pct)}</span>
               <span className="muted">of the market</span>
             </div>
+
+            <Link to={listingsHref} className="budget-cta">
+              See all listings under {fmtUsd(state.maxPrice)}
+            </Link>
 
             <div className="grid">
               <Card

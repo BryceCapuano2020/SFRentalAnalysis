@@ -5,12 +5,15 @@ import { useLastRun } from '../api/queries';
 import { relativeTime } from '../utils/format';
 import type { RunStatus } from '../api/types';
 
+// Public-facing freshness wording — visitors don't need scraper-ops jargon,
+// just "is the data current". Internal RunStatus keys drive the chip color
+// (see .chip.<status> below); only the label copy changes here.
 const LABEL: Record<RunStatus, string> = {
-  ok: 'Healthy',
-  running: 'Scraping',
-  degraded: 'Degraded',
-  blocked: 'Blocked',
-  error: 'Error',
+  ok: 'Live',
+  running: 'Updating',
+  degraded: 'Partial update',
+  blocked: 'Data delayed',
+  error: 'Data delayed',
 };
 
 export function LastUpdated() {

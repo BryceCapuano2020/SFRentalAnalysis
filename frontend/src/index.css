@@ -8,7 +8,9 @@
   /* Ink */
   --ink: #1a211c;
   --dim: #5a6660;
-  --faint: #8b948e;
+  /* 4.65:1 vs --bg (#f4f5f3), 5.08:1 vs --surface (#fff) — WCAG AA (>=4.5:1),
+     still visibly lighter than --dim for the receded-text spots that use it. */
+  --faint: #667169;
 
   /* Accents */
   --pine: #17604a;
@@ -825,6 +827,29 @@ tbody tr:hover {
   font-size: 13px;
 }
 
+/* CTA to Listings, pre-filtered by the active budget — pine-filled so it reads
+   as the primary action off the headline stat. */
+.budget-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 24px;
+  padding: 8px 16px;
+  background: var(--pine);
+  color: #fff;
+  border-radius: var(--radius);
+  font-size: 13px;
+  font-weight: 600;
+}
+.budget-cta:hover {
+  background: var(--pine-strong);
+  color: #fff;
+  text-decoration: none;
+}
+.budget-cta::after {
+  content: '→';
+}
+
 .input-prefix {
   display: inline-flex;
   align-items: center;
@@ -1066,10 +1091,14 @@ tbody tr:hover {
   min-width: 0;
 }
 
-/* Tablet: trim table cell padding so all 7 columns fit ~1280px. */
+/* Tablet: trim table cell padding so all 7 columns fit ~1280px. Also applies
+   to .table-scroll (NeighborhoodTable, cut-table) so their trailing numeric
+   column — e.g. $/sqft — isn't clipped in a col-8 card at ~1360-1440px. */
 @media (max-width: 1360px) {
   .table-wrap th,
-  .table-wrap td {
+  .table-wrap td,
+  .table-scroll th,
+  .table-scroll td {
     padding-left: 10px;
     padding-right: 10px;
   }

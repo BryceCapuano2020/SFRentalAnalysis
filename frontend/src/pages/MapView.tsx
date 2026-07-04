@@ -99,9 +99,13 @@ export function MapView() {
       zoom: 11.4,
       maxZoom: 18, // CARTO raster tops out ~z18-19; beyond renders a grey void.
       renderWorldCopies: false, // no triple SF across repeated world copies at min zoom.
-      attributionControl: { compact: true },
+      // Default attributionControl always docks bottom-right, colliding with
+      // .map-legend there. Disable it and re-add at top-left (the only free
+      // corner) — OSM/CARTO attribution must stay visible per their terms.
+      attributionControl: false,
     });
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+    map.addControl(new maplibregl.AttributionControl({ compact: true }), 'top-left');
 
     // Swallow benign aborted-tile fetches (status 0 / AbortError) from rapid
     // pan-zoom; surface everything else.
