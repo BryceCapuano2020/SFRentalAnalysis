@@ -1,12 +1,13 @@
 """DB-backed pipeline logic tests. Require the compose `db` service:
 `docker compose up -d db` (auto-skipped if unreachable)."""
 import dataclasses
+import uuid
 from collections import Counter
 from types import SimpleNamespace
 
 import pytest
 
-from sfrentals import persist
+from sfrentals import comps, persist
 from sfrentals.api import queries
 from sfrentals.geo import neighborhoods
 from sfrentals.models import IndexItem, ParsedListing, Verdict
@@ -325,6 +326,13 @@ def _cm(db, hood, beds):
                                rules.COMP_CITYWIDE_MIN_SAMPLE)
 
 
+def _ungroup(db):
+    """mk()'s default body/coords are identical across 'distinct' comp rows,
+    which real repost-matching now correctly collapses into one group. Null it
+    so each synthetic comp counts as its own physical unit, as intended."""
+    db.execute("UPDATE listings SET repost_group_id = NULL")
+
+
 def test_comp_median_none_without_beds(db):
     _persist(db, mk(pid=1, beds=1))
     hood = neighborhoods.resolve(db, 37.7749, -122.4194)
@@ -342,6 +350,7 @@ def test_comp_median_thin_bucket_falls_back_to_none(db):
 def test_comp_median_returned_with_enough_comps(db):
     for i, price in enumerate([2000, 3000, 4000, 5000, 6000]):
         _persist(db, mk(pid=i + 1, price=price, beds=1))
+    _ungroup(db)
     hood = neighborhoods.resolve(db, 37.7749, -122.4194)
     comp = _cm(db, hood, 1)
     assert comp is not None and comp.median == 4000 and comp.is_citywide is False
@@ -358,6 +367,7 @@ def test_comp_median_citywide_fallback_when_hood_thin(db):
         _persist(db, mk(pid=i + 1, price=price, beds=2, lat=a[0], lng=a[1]))
     for i, price in enumerate([3800, 3900, 4300, 4400, 4500]):  # rest of the city
         _persist(db, mk(pid=100 + i, price=price, beds=2, lat=c[0], lng=c[1]))
+    _ungroup(db)
     comp = _cm(db, hood_a, 2)                             # 3 comps → below hood floor
     assert comp is not None and comp.is_citywide is True
     assert 3800 <= comp.median <= 4500
@@ -370,6 +380,7 @@ def test_comp_median_is_bed_adjusted(db):
         _persist(db, mk(pid=i + 1, price=price, beds=0))
     for i, price in enumerate([5000, 6500, 8000, 9000]):
         _persist(db, mk(pid=100 + i, price=price, beds=2))
+    _ungroup(db)
     hood = neighborhoods.resolve(db, 37.7749, -122.4194)
     studio_comp = _cm(db, hood, 0)
     assert studio_comp is not None and 2000 <= studio_comp.median <= 3000
@@ -377,6 +388,36 @@ def test_comp_median_is_bed_adjusted(db):
     r = rules.evaluate(mk(pid=999, price=2195, beds=0, title="Remodeled Studio"),
                        comp=studio_comp)
     assert r.decision != "reject"
+
+
+def test_comp_median_dedups_repost_group_to_one_effective_comp(db):
+    # Live incident shape: a farm posts the SAME unit twice ($2245 + $2755,
+    # shared repost_group_id) inside an otherwise-4-row bucket. Raw rows = 4,
+    # but the dupes must collapse to their group's own median (2500) before
+    # the bucket median is taken, so the effective comp set is 3 groups, not
+    # 4 rows: median([2500, 3000, 3400]) = 3000, n = 3.
+    _persist(db, mk(pid=1, price=2245, beds=1))
+    _persist(db, mk(pid=2, price=2755, beds=1))
+    _persist(db, mk(pid=3, price=3000, beds=1))
+    _persist(db, mk(pid=4, price=3400, beds=1))
+    _ungroup(db)  # mk()'s identical body/coords would real-match ALL 4 rows
+    # gen_random_uuid() is volatile — evaluated per row, so a shared literal is
+    # required for both rows to land in the SAME group.
+    db.execute("UPDATE listings SET repost_group_id = %s WHERE cl_post_id IN (1, 2)",
+              (uuid.uuid4(),))
+    hood = neighborhoods.resolve(db, 37.7749, -122.4194)
+    n, median = db.execute(
+        f"WITH b AS ({comps.hood_beds_median_cte('m')}) "
+        f"SELECT n, median FROM b WHERE neighborhood_id = %(hood)s AND beds = 1",
+        {"m": 1, "hood": hood},
+    ).fetchone()
+    assert (n, median) == (3, 3000)
+    # min_sample gates on the DISTINCT-group count: 3 groups clears a floor of
+    # 3 but not the real COMP_MIN_SAMPLE (4) — a farm's dupes must not
+    # manufacture a "mature" bucket from what is really 3 units.
+    comp = persist.comp_median(db, hood, 1, hood_min=3, citywide_min=999)
+    assert comp is not None and comp.median == 3000 and comp.is_citywide is False
+    assert persist.comp_median(db, hood, 1, hood_min=4, citywide_min=999) is None
 
 
 # --- touch_seen: in-place index price edits (price-cut capture) -----------
@@ -459,6 +500,7 @@ def test_regate_hides_stale_below_market_listing(db):
     # ...plus a scam listing priced <= 25% of the median, ingested when the
     # bucket was one comp short and never re-judged until now.
     _persist(db, mk(pid=99, price=700, beds=1))
+    _ungroup(db)
     assert persist.regate_below_market(db) == [99]
     # Soft-hidden, NOT delisted — retro scams must not fake an organic delisting.
     hidden_at, delisted_at = db.execute(

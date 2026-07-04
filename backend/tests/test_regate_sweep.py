@@ -43,6 +43,13 @@ def _persist(db, listing):
     return sig
 
 
+def _ungroup(db):
+    """mk()'s default body/coords are identical across 'distinct' comp rows,
+    which real repost-matching now correctly collapses into one group. Null it
+    so each synthetic comp counts as its own physical unit, as intended."""
+    db.execute("UPDATE listings SET repost_group_id = NULL")
+
+
 def _ids(db):
     return [r[0] for r in sweep._band_candidates(db)]
 
@@ -80,6 +87,7 @@ def test_hood_ambiguous_band_selected(db):
     for i, price in enumerate([3000, 3200, 2900, 3100]):
         _persist(db, mk(pid=i + 1, price=price, beds=1))
     _persist(db, mk(pid=99, price=1000, beds=1))
+    _ungroup(db)
     assert _ids(db) == [99]
     assert _bands(db)[99] == "below_market_review"
 
@@ -90,6 +98,7 @@ def test_extreme_tier_goes_to_autohide_not_llm(db):
     for i, price in enumerate([3000, 3200, 2900, 3100]):
         _persist(db, mk(pid=i + 1, price=price, beds=1))
     _persist(db, mk(pid=99, price=700, beds=1))  # <= 25% * 3000
+    _ungroup(db)
     assert 99 not in _ids(db)
     assert persist.regate_below_market(db) == [99]
 
@@ -102,6 +111,7 @@ def test_citywide_band_selected_when_hood_thin(db):
     for i, price in enumerate([3800, 3900, 4000, 4100, 4200, 4300, 4400, 4500]):
         _persist(db, mk(pid=100 + i, price=price, beds=2, lat=HOOD_B[0], lng=HOOD_B[1]))
     _persist(db, mk(pid=99, price=1585, beds=2, lat=HOOD_A[0], lng=HOOD_A[1]))
+    _ungroup(db)
     assert 99 in _ids(db)
     assert _bands(db)[99] == "below_market_citywide"
 
@@ -110,6 +120,7 @@ def test_seven_day_ttl_skips_recent_review(db):
     for i, price in enumerate([3000, 3200, 2900, 3100]):
         _persist(db, mk(pid=i + 1, price=price, beds=1))
     _persist(db, mk(pid=99, price=1000, beds=1))
+    _ungroup(db)
     db.execute("UPDATE listings SET llm_regated_at = now() WHERE cl_post_id = 99")
     assert 99 not in _ids(db)
     db.execute("UPDATE listings SET llm_regated_at = now() - interval '8 days' "
@@ -124,6 +135,7 @@ def test_cap_and_oldest_first_ordering(db, monkeypatch):
         _persist(db, mk(pid=i + 1, price=price, beds=1))
     for pid in (91, 92, 93):
         _persist(db, mk(pid=pid, price=1000, beds=1))
+    _ungroup(db)
     # Make 93 the oldest, then 92, then 91.
     db.execute("UPDATE listings SET first_seen = now() - interval '3 days' WHERE cl_post_id = 93")
     db.execute("UPDATE listings SET first_seen = now() - interval '2 days' WHERE cl_post_id = 92")
@@ -137,6 +149,7 @@ def test_hidden_and_delisted_excluded(db):
     _persist(db, mk(pid=97, price=1000, beds=1))  # hidden
     _persist(db, mk(pid=98, price=1000, beds=1))  # delisted
     _persist(db, mk(pid=99, price=1000, beds=1))  # visible active
+    _ungroup(db)
     persist.hide_listings(db, [97], "below_market_scam")
     persist.delist(db, {98: "expired"})
     assert _ids(db) == [99]
@@ -148,6 +161,7 @@ def _band_fixture(db):
     for i, price in enumerate([3000, 3200, 2900, 3100]):
         _persist(db, mk(pid=i + 1, price=price, beds=1))
     _persist(db, mk(pid=99, price=1000, beds=1))
+    _ungroup(db)
 
 
 def test_llm_scam_verdict_hides_with_reason_and_ledger(db):
@@ -262,6 +276,13 @@ def test_sweep_orders_cheap_passes_before_llm(db):
     _persist(db, mk(pid=70, price=1585, beds=1, lat=HOOD_A[0], lng=HOOD_A[1]))
     for i, price in enumerate([3000, 3100, 3200, 3300, 3400, 3500, 3600, 3700]):
         _persist(db, mk(pid=200 + i, price=price, beds=1, lat=HOOD_B[0], lng=HOOD_B[1]))
+    # Ungroup the plain comp/candidate rows (identical default body/coords per
+    # hood would otherwise real-match into one group); pid 60/61 keep their
+    # distinct _LONG_BODY-based signature — this test's actual ring evidence.
+    db.execute(
+        "UPDATE listings SET repost_group_id = NULL WHERE cl_post_id <> ALL(%s)",
+        ([60, 61],),
+    )
 
     backend = FakeBackend({70: _clean()})
     res = sweep.run_sweep(db, backend)

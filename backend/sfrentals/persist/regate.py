@@ -12,13 +12,15 @@ from .lifecycle import hide_listings
 def _bucket_median(conn: psycopg.Connection, beds: int, min_sample: int,
                    neighborhood_id: int | None = None) -> int | None:
     """Median active priced rent for a beds bucket (optionally scoped to a
-    neighborhood), or None below min_sample. Shared active/priced predicate for
-    both comp tiers so the hood and citywide medians stay on the same basis."""
+    neighborhood), or None below min_sample. Built over
+    ``comps.deduped_comps_sql`` (repost groups collapsed first) so min_sample
+    counts distinct physical units, not raw rows — shared active/priced/dedup
+    basis for both comp tiers so the hood and citywide medians agree."""
     scope = "" if neighborhood_id is None else "neighborhood_id = %s AND "
     params = [beds] if neighborhood_id is None else [neighborhood_id, beds]
     row = conn.execute(
         f"SELECT {comps.MEDIAN_PRICE_SQL}, count(*) "
-        f"FROM listings WHERE {scope}beds = %s AND {comps.ACTIVE_PRICED_SQL}",
+        f"FROM ({comps.deduped_comps_sql(f'{scope}beds = %s')}) deduped",
         params,
     ).fetchone()
     if not row or row[0] is None or row[1] < min_sample:
