@@ -1,5 +1,6 @@
 **PRIMARY REQUEST**
-ONE OPUS SUBAGENT PER COMMIT (Fable is for orchestration only!, OPUS for writing code!)
+ONE SONNET SUBAGENT PER COMMIT (Top agent is for orchestration only!, SONNET for writing code! If it's extemely complex, Opus subagent with lean context is ok)
+SCOPE: the rule above binds ONLY the top-level orchestrator. If you are a subagent, it does not apply to you — implement your task directly and NEVER spawn implementation subagents.
 Prioritize spawning out lightweight subagents (haiku, sonnet, or opus depending on task complexity) for routine work and codebase discovery whenever possible in order to keep orchestrator context lean.
 
 ## Version control (maintain it — don't let it lapse)
