@@ -32,6 +32,19 @@ describe('formatters', () => {
     expect(fmtVsMarket(0.1)).toBe('+10%');
     expect(fmtVsMarket(0)).toBe('0%');
     expect(fmtVsMarket(null)).toBe('—');
+    expect(fmtVsMarket(undefined)).toBe('—');
+  });
+
+  // Consistency guard: every non-null value must always come out as a signed
+  // whole percent (never a raw dollar/fraction), regardless of magnitude.
+  it('fmtVsMarket is always a signed percent string, never a raw number', () => {
+    const pctString = /^([+−]\d+%|0%)$/;
+    for (const v of [-1.5, -0.5, -0.05, -0.004, -0.0001, 0.0001, 0.004, 0.05, 0.5, 1.5]) {
+      expect(fmtVsMarket(v)).toMatch(pctString);
+    }
+    // A value that rounds to zero still reads as bare "0%", not "+0%"/"−0%".
+    expect(fmtVsMarket(0.0001)).toBe('0%');
+    expect(fmtVsMarket(-0.0001)).toBe('0%');
   });
 
   it('fmtPriceCut renders a signed pine value, em-dash on null', () => {

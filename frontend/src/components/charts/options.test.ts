@@ -29,6 +29,7 @@ const budget = (over: Partial<BudgetResponse> = {}): BudgetResponse => ({
   ...over,
 });
 
+// 3 points = a real (non-sparse) series: enough to draw a trend line/band.
 const trends: TrendsResponse = {
   series: [
     {
@@ -36,6 +37,7 @@ const trends: TrendsResponse = {
       points: [
         { day: '2026-06-01', p25: 3000, median: 3400, p75: 3800, n: 12 },
         { day: '2026-06-02', p25: 3050, median: 3450, p75: 3820, n: 9 },
+        { day: '2026-06-03', p25: 3060, median: 3470, p75: 3830, n: 11 },
       ],
     },
   ],
@@ -53,15 +55,22 @@ describe('trendOption', () => {
     const band = (opt.series as { name: string; data: number[] }[]).find((s) =>
       s.name.includes('band'),
     );
-    expect(band?.data).toEqual([800, 770]);
+    expect(band?.data).toEqual([800, 770, 770]);
   });
 
-  it('hides median symbols with multiple points (clean line)', () => {
+  it('hides median symbols and draws the connecting line/band with >=3 points', () => {
     const opt = trendOption(trends);
-    const median = (opt.series as { name: string; showSymbol?: boolean }[]).find(
-      (s) => s.name === '1 BR',
-    );
+    const series = opt.series as {
+      name: string;
+      showSymbol?: boolean;
+      lineStyle?: { opacity?: number };
+      areaStyle?: { opacity?: number };
+    }[];
+    const median = series.find((s) => s.name === '1 BR');
     expect(median?.showSymbol).toBe(false);
+    expect(median?.lineStyle?.opacity).toBeUndefined();
+    const band = series.find((s) => s.name.includes('band'));
+    expect(band?.areaStyle?.opacity).toBe(0.1);
   });
 
   it('shows median symbols for a single-point (first-scrape) series', () => {
@@ -75,6 +84,43 @@ describe('trendOption', () => {
       (s) => s.name === '1 BR',
     );
     expect(median?.showSymbol).toBe(true);
+  });
+
+  it('renders a 2-point series as discrete markers, not a connecting line', () => {
+    // 2 points: sparse (not single-day), can't support a trend line/band.
+    const sparse: TrendsResponse = {
+      series: [
+        {
+          beds: 1,
+          points: [
+            { day: '2026-06-01', p25: 3000, median: 3400, p75: 3800, n: 12 },
+            { day: '2026-06-02', p25: 3050, median: 3450, p75: 3820, n: 9 },
+          ],
+        },
+      ],
+    };
+    const opt = trendOption(sparse);
+    const series = opt.series as {
+      name: string;
+      showSymbol?: boolean;
+      lineStyle?: { opacity?: number };
+      areaStyle?: { opacity?: number };
+    }[];
+    const median = series.find((s) => s.name === '1 BR');
+    expect(median?.showSymbol).toBe(true);
+    expect(median?.lineStyle?.opacity).toBe(0); // no connect-the-dots line
+    const band = series.find((s) => s.name.includes('band'));
+    expect(band?.areaStyle?.opacity).toBe(0); // no shaded trapezoid either
+  });
+
+  it('drops a 0-point series entirely (no phantom line or legend entry)', () => {
+    const withEmpty: TrendsResponse = {
+      series: [{ beds: 0, points: [] }, ...trends.series],
+    };
+    const opt = trendOption(withEmpty);
+    const series = opt.series as { name: string }[];
+    expect(series.some((s) => s.name.startsWith('Studio'))).toBe(false);
+    expect((opt.legend as { data: string[] }).data).toEqual(['1 BR']);
   });
 });
 

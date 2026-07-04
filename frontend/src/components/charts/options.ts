@@ -25,8 +25,15 @@ export function trendOption(res: TrendsResponse): EChartsOption {
   // With a single day (first-scrape state) lines have no segment to draw, so
   // surface each median as a visible point instead of an invisible line.
   const single = days.length < 2;
+  // A 0-point series has nothing to plot (drop it — no phantom line/legend
+  // entry). Kept as its own list so the legend matches what actually renders.
+  const plottable = res.series.filter((s) => s.points.length > 0);
   const series: EChartsOption['series'] = [];
-  res.series.forEach((s, i) => {
+  plottable.forEach((s, i) => {
+    // Under 3 points, a connecting line/band implies a trajectory the data
+    // can't support — show discrete median markers instead, per-series (a
+    // thin bed bucket can be sparse even when the window overall isn't).
+    const sparse = s.points.length < 3;
     const color = PALETTE[i % PALETTE.length];
     const stackId = `band-${s.beds}`;
     series.push(
@@ -48,7 +55,9 @@ export function trendOption(res: TrendsResponse): EChartsOption {
         stack: stackId,
         data: s.points.map((p) => p.p75 - p.p25),
         lineStyle: { opacity: 0 },
-        areaStyle: { color, opacity: 0.1 },
+        // Sparse: no shaded connect either — a 2-point trapezoid is the same
+        // misleading trend shape as the line it replaces.
+        areaStyle: { color, opacity: sparse ? 0 : 0.1 },
         symbol: 'none',
         silent: true,
         legendHoverLink: false,
@@ -59,15 +68,15 @@ export function trendOption(res: TrendsResponse): EChartsOption {
         type: 'line',
         data: s.points.map((p) => p.median),
         smooth: true,
-        showSymbol: single,
+        showSymbol: single || sparse,
         symbolSize: 8,
-        lineStyle: { color, width: 2 },
+        lineStyle: sparse ? { opacity: 0 } : { color, width: 2 },
         itemStyle: { color },
       },
     );
   });
   return {
-    legend: { data: res.series.map((s) => bedsLabel(s.beds)) },
+    legend: { data: plottable.map((s) => bedsLabel(s.beds)) },
     tooltip: {
       trigger: 'axis',
       valueFormatter: (v) => fmtUsd(v as number),
