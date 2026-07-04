@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 
 import psycopg
 
-from .. import leverage
+from .. import comps, leverage
 from ..scam.rules import COMP_MIN_SAMPLE
 from ..scraper.amenities import PARKING_HAS
 
@@ -607,17 +607,8 @@ def negotiation(conn: psycopg.Connection, hood: int | None,
 #           market start (group_start = min(posted_at, first_seen) across members
 #           = true time on market). Counts ALL members incl. delisted ones —
 #           renters care about total repost churn.
-_CTES = """
-    WITH comps AS (
-      SELECT neighborhood_id, beds,
-             percentile_cont(0.5) WITHIN GROUP (ORDER BY price) AS median,
-             count(*) AS n
-      FROM listings
-      WHERE delisted_at IS NULL AND hidden_at IS NULL AND price IS NOT NULL
-        AND neighborhood_id IS NOT NULL AND beds IS NOT NULL
-      GROUP BY neighborhood_id, beds
-      HAVING count(*) >= %(comp_min)s
-    ),
+_CTES = f"""
+    WITH comps AS ({comps.hood_beds_median_cte('comp_min')}),
     groups AS (
       SELECT repost_group_id, count(*) AS repost_count,
              min(LEAST(posted_at, first_seen)) AS group_start
@@ -986,15 +977,15 @@ def _listing_comps(conn: psycopg.Connection, hood: int | None, beds: int | None,
         return {"n": 0, "median": None, "p25": None, "p75": None,
                 "percentile": None}
     n, median, p25, p75, pct = conn.execute(
-        """
+        f"""
         SELECT count(*),
-               percentile_cont(0.5)  WITHIN GROUP (ORDER BY price),
+               {comps.MEDIAN_PRICE_SQL},
                percentile_cont(0.25) WITHIN GROUP (ORDER BY price),
                percentile_cont(0.75) WITHIN GROUP (ORDER BY price),
                count(*) FILTER (WHERE price <= %(price)s)::float
                  / NULLIF(count(*), 0)
         FROM listings
-        WHERE delisted_at IS NULL AND hidden_at IS NULL AND price IS NOT NULL
+        WHERE {comps.ACTIVE_PRICED_SQL}
           AND neighborhood_id = %(hood)s AND beds = %(beds)s
         """,
         {"hood": hood, "beds": beds, "price": price},

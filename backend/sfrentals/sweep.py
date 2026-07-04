@@ -25,7 +25,7 @@ from datetime import timedelta
 import psycopg
 import structlog
 
-from . import persist
+from . import comps, persist
 from .models import ParsedListing
 from .scam import fingerprint, gate, rules
 from .scam.rules import (BELOW_MARKET_AMBIGUOUS_FACTOR,
@@ -116,7 +116,8 @@ def condemn_scam_rings(conn: psycopg.Connection) -> list[tuple[int, int]]:
 def _band_candidates(conn: psycopg.Connection) -> list[tuple]:
     """Select ACTIVE visible listings whose CURRENT price now sits in an
     ambiguous below-market band, computed set-wise against the SAME mature-bucket
-    medians ``regate_below_market`` uses (the two must stay consistent):
+    medians ``regate_below_market`` uses (the two must stay consistent — both
+    built from ``comps.hood_beds_median_cte``):
 
       * hood band  — the listing's neighborhood x beds bucket is mature and price
         is in (REJECT, AMBIGUOUS) x hood median: below REJECT is already the
@@ -128,24 +129,8 @@ def _band_candidates(conn: psycopg.Connection) -> list[tuple]:
     oldest-first by first_seen so the backlog drains deterministically."""
     return conn.execute(
         f"""
-        WITH hood AS (
-          SELECT neighborhood_id, beds,
-                 percentile_cont(0.5) WITHIN GROUP (ORDER BY price) AS median
-          FROM listings
-          WHERE delisted_at IS NULL AND hidden_at IS NULL AND price IS NOT NULL
-            AND neighborhood_id IS NOT NULL AND beds IS NOT NULL
-          GROUP BY neighborhood_id, beds
-          HAVING count(*) >= %(comp_min)s
-        ),
-        city AS (
-          SELECT beds,
-                 percentile_cont(0.5) WITHIN GROUP (ORDER BY price) AS median
-          FROM listings
-          WHERE delisted_at IS NULL AND hidden_at IS NULL AND price IS NOT NULL
-            AND beds IS NOT NULL
-          GROUP BY beds
-          HAVING count(*) >= %(city_min)s
-        )
+        WITH hood AS ({comps.hood_beds_median_cte('comp_min')}),
+        city AS ({comps.citywide_beds_median_cte('city_min')})
         SELECT {_CANDIDATE_COLS},
                CASE WHEN h.neighborhood_id IS NOT NULL
                     THEN 'below_market_review' ELSE 'below_market_citywide' END,

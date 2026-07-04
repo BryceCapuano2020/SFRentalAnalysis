@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 import psycopg
 import structlog
 
+from . import comps
 from .config import settings
 from .models import ParsedListing, Verdict
 from .scam import fingerprint, rules
@@ -330,9 +331,8 @@ def _bucket_median(conn: psycopg.Connection, beds: int, min_sample: int,
     scope = "" if neighborhood_id is None else "neighborhood_id = %s AND "
     params = [beds] if neighborhood_id is None else [neighborhood_id, beds]
     row = conn.execute(
-        "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY price), count(*) "
-        f"FROM listings WHERE {scope}beds = %s "
-        "AND delisted_at IS NULL AND hidden_at IS NULL AND price IS NOT NULL",
+        f"SELECT {comps.MEDIAN_PRICE_SQL}, count(*) "
+        f"FROM listings WHERE {scope}beds = %s AND {comps.ACTIVE_PRICED_SQL}",
         params,
     ).fetchone()
     if not row or row[0] is None or row[1] < min_sample:
@@ -409,20 +409,12 @@ def regate_below_market(conn: psycopg.Connection) -> list[int]:
     Hidden (not delisted) so retro scams never masquerade as organic delistings.
     Median is computed per-bucket over all active priced comps, self included:
     with >= COMP_MIN_SAMPLE comps a single scam-priced outlier barely moves the
-    median, so it is still caught by the reject factor (matches
-    ``comp_median`` / the ``comps`` CTE in api/queries.py)."""
+    median, so it is still caught by the reject factor (matches ``comp_median``
+    / the ``comps`` CTE in api/queries.py — all three share the ``comps`` module's
+    active/priced predicate and median expression, or its grouped CTE)."""
     rows = conn.execute(
-        """
-        WITH comps AS (
-          SELECT neighborhood_id, beds,
-                 percentile_cont(0.5) WITHIN GROUP (ORDER BY price) AS median,
-                 count(*) AS n
-          FROM listings
-          WHERE delisted_at IS NULL AND hidden_at IS NULL AND price IS NOT NULL
-            AND neighborhood_id IS NOT NULL AND beds IS NOT NULL
-          GROUP BY neighborhood_id, beds
-          HAVING count(*) >= %(comp_min)s
-        )
+        f"""
+        WITH comps AS ({comps.hood_beds_median_cte('comp_min')})
         SELECT l.cl_post_id
         FROM listings l JOIN comps c
           ON l.neighborhood_id = c.neighborhood_id AND l.beds = c.beds
