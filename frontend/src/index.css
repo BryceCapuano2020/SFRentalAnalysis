@@ -1204,6 +1204,69 @@ a.filter-chip.rss-link:hover {
   text-decoration: none;
 }
 
+/* InfoTip — inline "?" affordance, bubble shown via :hover/:focus-within so
+   it works with mouse, keyboard, and screen readers alike (no JS state). */
+.infotip {
+  position: relative;
+  display: inline-flex;
+  vertical-align: middle;
+  margin-left: 5px;
+}
+.infotip-trigger {
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--dim);
+  font: italic 700 10px/1 Georgia, serif;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: help;
+}
+.infotip-trigger:hover,
+.infotip-trigger:focus-visible {
+  border-color: var(--pine);
+  color: var(--pine);
+}
+.infotip-bubble {
+  position: absolute;
+  bottom: calc(100% + 7px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 240px;
+  padding: 8px 10px;
+  background: var(--ink);
+  color: var(--bg);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+  z-index: 30;
+}
+.infotip:hover .infotip-bubble,
+.infotip:focus-within .infotip-bubble {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+.infotip-link,
+.infotip-bubble a {
+  display: inline-block;
+  margin-top: 2px;
+  color: var(--bg);
+  text-decoration: underline;
+  white-space: nowrap;
+}
+
 /* Keyboard focus rings — pine, consistent across all interactive chrome.
    :focus-visible only, so mouse clicks stay ring-free. */
 .nav a:focus-visible,
@@ -1781,6 +1844,7 @@ select:focus-visible {
 }
 .meth-head {
   margin-bottom: 36px;
+  scroll-margin-top: 72px; /* clears the sticky topbar for #leverage deep links */
 }
 .meth-title {
   font-size: 30px;
@@ -1916,6 +1980,7 @@ select:focus-visible {
 }
 .meth-note {
   margin-bottom: 20px;
+  scroll-margin-top: 72px; /* clears the sticky topbar for #scam deep links */
 }
 .meth-note-title {
   font-size: 14px;

@@ -7,6 +7,7 @@
 import { Link } from 'react-router-dom';
 import type { EChartsOption } from 'echarts';
 import { Chart } from './Chart';
+import { InfoTip } from './InfoTip';
 import { AsyncState, Card } from './ui';
 import { useNegotiation } from '../api/queries';
 import { useFilters } from '../state/filters';
@@ -49,7 +50,13 @@ export function NegotiationClimate() {
     <section className="pulse neg">
       <div className="pulse-head">
         <div className="eyebrow">Negotiation Climate</div>
-        <h2 className="pulse-title">Where renters have leverage</h2>
+        <h2 className="pulse-title">
+          Where renters have leverage
+          <InfoTip label="What's leverage?" to="/methodology#leverage">
+            A tier — strong, moderate, or limited — scored from time-on-market,
+            price cuts, and reposts, not a black-box guess.
+          </InfoTip>
+        </h2>
       </div>
 
       {mix && total > 0 && <NegTiles neg={d!} total={total} />}

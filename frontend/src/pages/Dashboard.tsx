@@ -115,9 +115,12 @@ export function Dashboard() {
               label="Scam rate"
               value={scamPct}
               sub={
-                lastRun.data
-                  ? `${lastRun.data.rejected_rule + lastRun.data.rejected_llm} rejected last run · SF-wide`
-                  : 'gated at ingest · SF-wide'
+                <>
+                  {lastRun.data
+                    ? `${lastRun.data.rejected_rule + lastRun.data.rejected_llm} rejected last run · SF-wide`
+                    : 'gated at ingest · SF-wide'}{' '}
+                  · <Link to="/methodology#scam">methodology</Link>
+                </>
               }
             />
           </>

@@ -33,6 +33,9 @@ import type { HousingType, Listing } from '../api/types';
 const LEVERAGE_TITLE =
   'Negotiation leverage: strong / moderate / limited — from time-on-market, ' +
   'cuts, reposts, and price position; see any listing page for the breakdown';
+const DOM_TITLE = 'DOM = Days on market — days since first tracked, to delisting or now';
+const VS_MKT_TITLE =
+  'VS MKT = price vs. the market median for the same neighborhood & bed count';
 
 // Leverage sits right after Price so it stays inside the visible pane on narrow
 // screens (it was the last of 11 columns, unreachable at ≤768px).
@@ -45,8 +48,8 @@ const HEADERS: { label: string; key?: SortKey; num?: boolean; title?: string }[]
   { label: 'Sqft', key: 'sqft', num: true },
   { label: 'Neighborhood' },
   { label: 'Posted', key: 'posted' },
-  { label: 'DOM', key: 'dom', num: true },
-  { label: 'VS MKT', key: 'vs_market', num: true },
+  { label: 'DOM', key: 'dom', num: true, title: DOM_TITLE },
+  { label: 'VS MKT', key: 'vs_market', num: true, title: VS_MKT_TITLE },
   { label: 'Δ PRICE', key: 'price_cut', num: true },
 ];
 

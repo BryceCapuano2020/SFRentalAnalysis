@@ -4,15 +4,26 @@
 // derived number the site shows. House rule throughout: components not black-box
 // scores, thresholds are named constants mirrored from code, data limits stated.
 
+import { useEffect } from 'react';
+import { useLocation } from 'react-router-dom';
 import { useMethodology } from '../api/queries';
 import type { MethodologyComponent } from '../api/types';
 
 export function Methodology() {
   const { data, isLoading, isError } = useMethodology();
+  const { hash } = useLocation();
+
+  // Deep links (e.g. /methodology#leverage) land via client-side routing, which
+  // doesn't trigger the browser's native scroll-to-fragment — do it ourselves.
+  // Targets below are unconditionally rendered, so no need to wait on `data`.
+  useEffect(() => {
+    if (!hash) return;
+    document.getElementById(hash.slice(1))?.scrollIntoView({ block: 'start' });
+  }, [hash]);
 
   return (
     <div className="meth">
-      <header className="meth-head">
+      <header className="meth-head" id="leverage">
         <div className="eyebrow">Methodology</div>
         <h1 className="meth-title">How leverage is scored</h1>
         <p className="meth-intro">
@@ -196,7 +207,7 @@ function StaticNotes() {
         churn across relistings, not just the current post’s age.
       </Note>
 
-      <Note title="Scam gate">
+      <Note title="Scam gate" id="scam">
         Listings pass a <b>two-stage gate</b> before storage: high-precision
         rules first, then an LLM adjudicates the ambiguous middle. Rejected
         listings are <b>never stored or shown</b> — only a{' '}
@@ -217,9 +228,17 @@ function StaticNotes() {
   );
 }
 
-function Note({ title, children }: { title: string; children: React.ReactNode }) {
+function Note({
+  title,
+  id,
+  children,
+}: {
+  title: string;
+  id?: string;
+  children: React.ReactNode;
+}) {
   return (
-    <div className="meth-note">
+    <div className="meth-note" id={id}>
       <h3 className="meth-note-title">{title}</h3>
       <p className="meth-note-body">{children}</p>
     </div>

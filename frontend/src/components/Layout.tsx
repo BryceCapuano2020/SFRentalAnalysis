@@ -41,6 +41,7 @@ export function Layout() {
           <NavLink to="/listings">Listings</NavLink>
           <NavLink to="/gone">Gone</NavLink>
           <NavLink to="/map">Map</NavLink>
+          <NavLink to="/methodology">Methodology</NavLink>
         </nav>
         <div className="topbar-right">
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
