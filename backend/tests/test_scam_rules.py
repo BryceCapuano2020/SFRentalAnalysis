@@ -195,3 +195,55 @@ def test_price_per_sqft_floor_dodges_tiny_sqft_typo():
 def test_price_per_sqft_plausible_unit_untouched():
     # ~$3.1/sqft (2800/900) clears the $2 floor.
     assert rules.evaluate(mk(price=2800, sqft=900)).reason_code != "implausible_price_per_sqft"
+
+
+# --- Farm-shape demotion predicate (persist.build_scam_context) ---
+
+NONE_DUP = {"n_matches": 0, "n_distinct_hoods": 0, "price_spread": 0}
+NONE_IMG = {"n_matches": 0, "n_distinct_hoods": 0}
+
+
+def test_no_signals_is_not_farm_shaped():
+    assert not rules.is_farm_shaped(NONE_DUP, NONE_IMG, NONE_DUP)
+
+
+def test_body_dup_multi_hood_is_farm_shaped():
+    body = {"n_matches": 2, "n_distinct_hoods": 2, "price_spread": 0}
+    assert rules.is_farm_shaped(body, NONE_IMG, NONE_DUP)
+
+
+def test_body_dup_same_hood_material_price_spread_is_farm_shaped():
+    body = {"n_matches": 1, "n_distinct_hoods": 1,
+           "price_spread": rules.FARM_PRICE_SPREAD + 1}
+    assert rules.is_farm_shaped(body, NONE_IMG, NONE_DUP)
+
+
+def test_body_dup_single_hood_same_price_is_legit_relist():
+    body = {"n_matches": 3, "n_distinct_hoods": 1, "price_spread": 0}
+    assert not rules.is_farm_shaped(body, NONE_IMG, NONE_DUP)
+
+
+def test_image_dup_multi_hood_is_farm_shaped():
+    img = {"n_matches": 2, "n_distinct_hoods": 2}
+    assert rules.is_farm_shaped(NONE_DUP, img, NONE_DUP)
+
+
+def test_image_dup_single_hood_is_legit_relist():
+    img = {"n_matches": 2, "n_distinct_hoods": 1}
+    assert not rules.is_farm_shaped(NONE_DUP, img, NONE_DUP)
+
+
+def test_repost_group_multi_hood_is_farm_shaped():
+    group = {"n_matches": 1, "n_distinct_hoods": 2, "price_spread": 0}
+    assert rules.is_farm_shaped(NONE_DUP, NONE_IMG, group)
+
+
+def test_repost_group_price_spread_is_farm_shaped():
+    group = {"n_matches": 1, "n_distinct_hoods": 1,
+            "price_spread": rules.FARM_PRICE_SPREAD + 1}
+    assert rules.is_farm_shaped(NONE_DUP, NONE_IMG, group)
+
+
+def test_repost_group_same_hood_same_price_is_legit_relist():
+    group = {"n_matches": 1, "n_distinct_hoods": 1, "price_spread": 0}
+    assert not rules.is_farm_shaped(NONE_DUP, NONE_IMG, group)

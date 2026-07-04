@@ -176,12 +176,13 @@ def test_capture_cycle_wide_cap():
 
 # --- dup-signal queries (DB) ----------------------------------------------
 
-def _ins(conn, pid, *, simhash=None, hashes=(), hood=None, price=3000, delisted=False):
+def _ins(conn, pid, *, simhash=None, hashes=(), hood=None, price=3000,
+        delisted=False, signature=None):
     conn.execute(
         "INSERT INTO listings (cl_post_id, subarea, title, url, price, "
-        "neighborhood_id, body_simhash, image_hashes, delisted_at) VALUES "
-        "(%s,'sfc','t',%s,%s,%s,%s,%s, CASE WHEN %s THEN now() END)",
-        (pid, f"u/{pid}", price, hood, simhash, list(hashes), delisted),
+        "neighborhood_id, body_simhash, image_hashes, signature, delisted_at) VALUES "
+        "(%s,'sfc','t',%s,%s,%s,%s,%s,%s, CASE WHEN %s THEN now() END)",
+        (pid, f"u/{pid}", price, hood, simhash, list(hashes), signature, delisted),
     )
 
 
@@ -233,3 +234,20 @@ def test_image_dup_signal(db):
     assert sig == {"n_matches": 2, "n_distinct_hoods": 2}
     assert persist.image_dup_signal(db, [], exclude_post_id=99) == {
         "n_matches": 0, "n_distinct_hoods": 0}
+
+
+@pytest.mark.db
+def test_repost_group_signal(db):
+    from sfrentals.scraper import repost
+    hoods = [r[0] for r in db.execute("SELECT id FROM neighborhoods LIMIT 2")]
+    sig = repost.signature(37.75, -122.45, "Nice 1BR", "hardwood floors laundry")
+    same_sig = repost.signature(37.75, -122.45, "Nice 1BR", "hardwood floors laundry!")
+    far_sig = repost.signature(10.0, 10.0, "Unrelated", "totally different unit")
+    _ins(db, 1, hood=hoods[0], price=2000, signature=same_sig)
+    _ins(db, 2, hood=hoods[1], price=2500, signature=same_sig)
+    _ins(db, 3, hood=hoods[0], price=9999, signature=far_sig)  # different geohash cell
+    got = persist.repost_group_signal(db, sig)
+    assert got == {"n_matches": 2, "n_distinct_hoods": 2, "price_spread": 500}
+    assert persist.repost_group_size(db, sig) == 2
+    assert persist.repost_group_signal(db, None) == {
+        "n_matches": 0, "n_distinct_hoods": 0, "price_spread": 0}

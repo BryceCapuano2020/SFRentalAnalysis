@@ -288,9 +288,10 @@ def _gather(client: PoliteClient, backend, dsn: str | None,
                 for p in parsed_list}
 
         # Capture image dhashes up front for every non-rule-rejected listing:
-        # ambiguous rows need them for the image-dup signal, persisted rows
-        # reuse them (no re-download). Rule-rejected rows never persist and
-        # aren't gated, so they don't spend the budget.
+        # build_scam_context's image-dup signal now runs for pass AND ambiguous
+        # rows (a farm-shaped PASS demotes to ambiguous), and persisted rows
+        # reuse the hashes (no re-download). Rule-rejected rows never persist
+        # and aren't gated, so they don't spend the budget.
         img_budget = settings.image_fetch_budget  # per-cycle image-download allowance
         img_hashes: dict[int, list[int]] = {}
         for p in parsed_list:

@@ -149,21 +149,39 @@ def image_dup_signal(conn: psycopg.Connection, hashes: list[int],
             "n_distinct_hoods": len({h for (h,) in rows if h is not None})}
 
 
-def repost_group_size(conn: psycopg.Connection, signature: str | None) -> int:
-    """Read-only count of active/recent listings whose signature repost-matches
-    this one (same physical unit relisted or concurrently duplicated). Never
+def repost_group_signal(conn: psycopg.Connection, signature: str | None) -> dict:
+    """Read-only repost/duplicate-group signal: how many active/recent listings
+    repost-match this one (same physical unit relisted or concurrently
+    duplicated), across how many neighborhoods, and their asking-price spread
+    (a legit relist keeps one hood/price; a farm duplicates across both). Never
     mints a group id — match_repost_group owns that at write time. Excludes the
     listing itself (a NEW post isn't in ``listings`` yet)."""
+    empty = {"n_matches": 0, "n_distinct_hoods": 0, "price_spread": 0}
     if not signature:
-        return 0
+        return empty
     geohash = signature.split(":")[0]
     since = datetime.now(timezone.utc) - REPOST_LOOKBACK
     rows = conn.execute(
-        "SELECT signature FROM listings "
+        "SELECT signature, neighborhood_id, price FROM listings "
         "WHERE (delisted_at IS NULL OR delisted_at >= %s) AND signature LIKE %s",
         (since, f"{geohash}:%"),
     ).fetchall()
-    return sum(1 for (sig,) in rows if repost.matches(signature, sig))
+    matched, hoods, prices = 0, set(), []
+    for sig, hood, price in rows:
+        if repost.matches(signature, sig):
+            matched += 1
+            if hood is not None:
+                hoods.add(hood)
+            if price is not None:
+                prices.append(price)
+    return {"n_matches": matched, "n_distinct_hoods": len(hoods),
+            "price_spread": (max(prices) - min(prices)) if prices else 0}
+
+
+def repost_group_size(conn: psycopg.Connection, signature: str | None) -> int:
+    """Scalar view of repost_group_signal's match count — the plain int
+    ScamContext/the LLM prompt render."""
+    return repost_group_signal(conn, signature)["n_matches"]
 
 
 # --- SCAM CONTEXT ASSEMBLY (scam gate, step 5) ----------------------------
@@ -173,16 +191,26 @@ def build_scam_context(conn: psycopg.Connection, listing: ParsedListing,
                        signature: str | None = None,
                        image_hashes: list[int] | None = None) -> ScamContext:
     """Bundle a listing's stage-2 evidence. The corpus dup/repost queries fire
-    ONLY for rule-ambiguous rows — auto-pass/reject rows carry just the cheap
-    fields (comp, rule, price/sqft) and never touch the DB here."""
+    for every non-rejected row (indexed, near-free at current volume) — a
+    rule-reject never persists and is skipped to keep that path cheap.
+
+    A rule-PASS whose own dup evidence is farm-shaped (rules.is_farm_shaped —
+    same body/photos spread across neighborhoods or recycled at a materially
+    different price) demotes to ambiguous with reason 'dup_corroborated' so it
+    joins the LLM batch instead of rule-passing unread. A legit relist (one
+    hood, one price) stays pass."""
     ppsf = (listing.price / listing.sqft
             if listing.price and listing.sqft else None)
-    if rule.decision != "ambiguous":
+    if rule.decision == "reject":
         return ScamContext(listing, comp, rule, price_per_sqft=ppsf)
     body_simhash = fingerprint.simhash64(listing.body or "")
+    body_dup = body_dup_signal(conn, body_simhash, listing.cl_post_id)
+    image_dup = image_dup_signal(conn, image_hashes or [], listing.cl_post_id)
+    repost_sig = repost_group_signal(conn, signature)
+    if rule.decision == "pass" and rules.is_farm_shaped(body_dup, image_dup, repost_sig):
+        rule = rules.RuleResult("ambiguous", "dup_corroborated")
     return ScamContext(
         listing, comp, rule, price_per_sqft=ppsf,
-        repost_group_size=repost_group_size(conn, signature),
-        body_dup=body_dup_signal(conn, body_simhash, listing.cl_post_id),
-        image_dup=image_dup_signal(conn, image_hashes or [], listing.cl_post_id),
+        repost_group_size=repost_sig["n_matches"],
+        body_dup=body_dup, image_dup=image_dup,
     )

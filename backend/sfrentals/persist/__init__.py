@@ -18,7 +18,7 @@ from .runs import (finish_run, previous_null_rates, reconcile_orphaned_runs,
 from .scam_corpus import (REPOST_LOOKBACK, backfill_repost_groups,
                           body_dup_signal, build_scam_context,
                           image_dup_signal, match_repost_group,
-                          repost_group_size)
+                          repost_group_signal, repost_group_size)
 
 __all__ = [
     "settings",
@@ -29,8 +29,8 @@ __all__ = [
     "hidden_needing_recheck", "record_hidden_recheck",
     # scam_corpus
     "REPOST_LOOKBACK", "match_repost_group", "backfill_repost_groups",
-    "body_dup_signal", "image_dup_signal", "repost_group_size",
-    "build_scam_context",
+    "body_dup_signal", "image_dup_signal", "repost_group_signal",
+    "repost_group_size", "build_scam_context",
     # regate
     "comp_median", "regate_below_market",
     # runs

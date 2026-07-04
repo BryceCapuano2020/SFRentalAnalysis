@@ -23,12 +23,14 @@ PRICE_RELATED_REASONS = frozenset(
 
 @dataclass
 class ScamContext:
-    """Evidence for one listing the rules could not decide.
+    """Evidence for one listing.
 
-    Built for EVERY parsed listing so the gate can read ``rule`` uniformly, but
-    the expensive corpus signals (``body_dup``/``image_dup``/``repost_group_size``)
-    are populated only for rule-ambiguous rows — auto-pass/reject rows never pay
-    the dup-signal queries.
+    Built for EVERY parsed listing so the gate can read ``rule`` uniformly. The
+    corpus signals (``body_dup``/``image_dup``/``repost_group_size``) are
+    populated for every non-rejected row — persist.build_scam_context also
+    demotes a rule-PASS to ambiguous when its own dup evidence is farm-shaped
+    (see rules.is_farm_shaped) so a template farm can't rule-pass unread.
+    Rule-reject rows never persist and skip the corpus queries entirely.
     """
 
     listing: ParsedListing

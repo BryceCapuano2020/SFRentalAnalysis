@@ -89,6 +89,14 @@ BELOW_MARKET_CITYWIDE_FACTOR = 0.50   # price < 50% of CITYWIDE median → ambig
 MIN_PRICE_PER_SQFT = 2.00
 MIN_SQFT_FOR_PPSF = 250
 
+# --- Farm-shape demotion (persist.build_scam_context) ---
+# A rule-PASS demotes to ambiguous when its own dup/repost evidence is
+# farm-shaped: same body/photos spread across neighborhoods, or recycled at a
+# materially different price. A legit relist -- same body/photos, ONE hood,
+# ONE price (a unit reposted over time, or PM boilerplate across same-priced
+# units in a building) -- must stay pass (a false reject is unrecoverable, §6).
+FARM_PRICE_SPREAD = 300  # $ spread among dup matches beyond which it's not a mere relist
+
 
 @dataclass(frozen=True)
 class Comp:
@@ -168,3 +176,26 @@ def evaluate(listing: ParsedListing, comp: Comp | None = None) -> RuleResult:
 
     # --- Everything else is ambiguous → stage 2 ---
     return RuleResult("ambiguous")
+
+
+def is_farm_shaped(body_dup: dict, image_dup: dict, repost_group: dict) -> bool:
+    """Pure predicate over dup-signal dicts (persist.scam_corpus's
+    body_dup_signal/image_dup_signal/repost_group_signal shapes): True when the
+    duplication looks like a template farm rather than a legit relist. Any of:
+      - body-dup matches spanning >=2 neighborhoods, or a >FARM_PRICE_SPREAD ask;
+      - image-dup matches spanning >=2 neighborhoods;
+      - a repost group with other members spanning >=2 neighborhoods, or a
+        >FARM_PRICE_SPREAD ask.
+    A same-hood, same-price match (a relisted unit, or PM boilerplate across
+    same-priced units in one building) never trips this."""
+    if body_dup.get("n_matches") and (
+            body_dup.get("n_distinct_hoods", 0) >= 2
+            or body_dup.get("price_spread", 0) > FARM_PRICE_SPREAD):
+        return True
+    if image_dup.get("n_matches") and image_dup.get("n_distinct_hoods", 0) >= 2:
+        return True
+    if repost_group.get("n_matches") and (
+            repost_group.get("n_distinct_hoods", 0) >= 2
+            or repost_group.get("price_spread", 0) > FARM_PRICE_SPREAD):
+        return True
+    return False

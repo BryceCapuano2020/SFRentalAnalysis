@@ -1,5 +1,6 @@
-"""ScamContext assembly (persist.build_scam_context): the expensive corpus
-dup/repost queries must fire ONLY for rule-ambiguous rows."""
+"""ScamContext assembly (persist.build_scam_context): the corpus dup/repost
+queries fire for pass AND ambiguous rows (rule-reject never persists and stays
+cheap), and a farm-shaped PASS demotes to ambiguous ('dup_corroborated')."""
 from types import SimpleNamespace
 
 from sfrentals import persist
@@ -18,14 +19,17 @@ def mk(post_id=1, price=1600, beds=2, sqft=None, body=_BODY):
 
 
 class FakeConn:
-    """Records every execute() and returns an empty result set."""
+    """Records every execute() and returns a canned result per call (in order),
+    falling back to empty once exhausted."""
 
-    def __init__(self):
+    def __init__(self, results=None):
         self.queries = []
+        self._results = list(results or [])
 
     def execute(self, sql, params=None):
         self.queries.append(sql)
-        return SimpleNamespace(fetchall=lambda: [], fetchone=lambda: None)
+        rows = self._results.pop(0) if self._results else []
+        return SimpleNamespace(fetchall=lambda: rows, fetchone=lambda: None)
 
 
 def test_ambiguous_row_runs_dup_and_repost_queries():
@@ -39,17 +43,54 @@ def test_ambiguous_row_runs_dup_and_repost_queries():
     assert ctx.body_dup == {"n_matches": 0, "n_distinct_hoods": 0, "price_spread": 0}
     assert ctx.image_dup == {"n_matches": 0, "n_distinct_hoods": 0}
     assert ctx.repost_group_size == 0
-    # Three corpus lookups ran: body-dup, image-dup, repost-size.
+    # Three corpus lookups ran: body-dup, image-dup, repost-group.
     assert len(conn.queries) == 3
 
 
-def test_pass_and_reject_rows_skip_all_corpus_queries():
-    for decision, reason in (("pass", "clean"), ("reject", "room_not_apartment")):
-        conn = FakeConn()
-        ctx = persist.build_scam_context(
-            conn, mk(), None, rules.RuleResult(decision, reason),
-            signature="9q8yy:123", image_hashes=[11, 22])
-        assert ctx.rule.decision == decision
-        assert conn.queries == []          # no dup-signal cost for decided rows
-        assert ctx.body_dup == {} and ctx.image_dup == {}
-        assert ctx.repost_group_size == 0
+def test_reject_row_skips_all_corpus_queries():
+    conn = FakeConn()
+    ctx = persist.build_scam_context(
+        conn, mk(), None, rules.RuleResult("reject", "room_not_apartment"),
+        signature="9q8yy:123", image_hashes=[11, 22])
+    assert ctx.rule.decision == "reject"
+    assert conn.queries == []          # rule-reject never persists — stays cheap
+    assert ctx.body_dup == {} and ctx.image_dup == {}
+    assert ctx.repost_group_size == 0
+
+
+def test_pass_row_without_dup_evidence_runs_queries_but_stays_pass():
+    conn = FakeConn()
+    ctx = persist.build_scam_context(
+        conn, mk(), None, rules.RuleResult("pass", "clean"),
+        signature="9q8yy:123", image_hashes=[11, 22])
+    assert ctx.rule.decision == "pass" and ctx.reason_code == "clean"
+    assert len(conn.queries) == 3       # PASS now pays the same corpus cost
+    assert ctx.body_dup == {"n_matches": 0, "n_distinct_hoods": 0, "price_spread": 0}
+    assert ctx.image_dup == {"n_matches": 0, "n_distinct_hoods": 0}
+    assert ctx.repost_group_size == 0
+
+
+def test_farm_shaped_pass_demotes_to_ambiguous_dup_corroborated():
+    # body-dup matches span 2 neighborhoods -> farm-shaped -> demoted.
+    # body_dup_signal hamming-filters in Python against the real simhash, so
+    # the fake candidate rows must carry the listing's own simhash to match.
+    from sfrentals.scam import fingerprint
+    sh = fingerprint.simhash64(_BODY)
+    conn = FakeConn(results=[[(sh, 100, 1600), (sh, 200, 1600)]])
+    ctx = persist.build_scam_context(
+        conn, mk(), None, rules.RuleResult("pass", "clean"),
+        signature=None, image_hashes=[])
+    assert ctx.rule.decision == "ambiguous"
+    assert ctx.reason_code == "dup_corroborated"
+    assert ctx.body_dup["n_distinct_hoods"] == 2
+
+
+def test_legit_relist_pass_stays_pass():
+    # Same body, ONE hood, ONE price -- a relisted unit, not a farm.
+    from sfrentals.scam import fingerprint
+    sh = fingerprint.simhash64(_BODY)
+    conn = FakeConn(results=[[(sh, 100, 1600)]])
+    ctx = persist.build_scam_context(
+        conn, mk(), None, rules.RuleResult("pass", "clean"),
+        signature=None, image_hashes=[])
+    assert ctx.rule.decision == "pass" and ctx.reason_code == "clean"
