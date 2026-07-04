@@ -5,12 +5,16 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 
 import psycopg
-from fastapi import FastAPI
+import structlog
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from psycopg_pool import ConnectionPool
 
 from ..config import settings
 from .routes import listings, meta, stats
+
+log = structlog.get_logger(__name__)
 
 
 def _configure(conn: psycopg.Connection) -> None:
@@ -61,6 +65,23 @@ app.add_middleware(
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.exception_handler(psycopg.errors.DataError)
+def data_error_handler(request: Request, exc: psycopg.errors.DataError) -> JSONResponse:
+    """Query-param bounds (Query ge/le) reject most bad input as a 422 before it
+    reaches SQL; this is defense-in-depth for whatever still slips through a
+    numeric/text cast (e.g. NumericValueOutOfRange) — a client error, not a 500."""
+    log.warning("invalid_query_param", err=str(exc), path=request.url.path)
+    return JSONResponse(status_code=400, content={"detail": "invalid query parameter"})
+
+
+@app.exception_handler(Exception)
+def unhandled_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    """Last-resort catch-all: log the real error server-side, leak nothing to
+    the client."""
+    log.error("unhandled_exception", err=str(exc), path=request.url.path)
+    return JSONResponse(status_code=500, content={"detail": "internal server error"})
 
 
 app.include_router(stats.router, prefix="/api/stats", tags=["stats"])

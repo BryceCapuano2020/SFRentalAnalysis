@@ -10,8 +10,9 @@ from datetime import datetime, timedelta, timezone
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
+from starlette.requests import Request
 
-from sfrentals.api.app import app
+from sfrentals.api.app import app, data_error_handler, unhandled_error_handler
 from sfrentals.config import settings
 
 pytestmark = pytest.mark.db
@@ -997,3 +998,50 @@ def test_listings_status_delisted_filters_apply(db):
 
 def test_health():
     assert client.get("/health").json() == {"status": "ok"}
+
+
+# --- numeric query-param bounds --------------------------------------------
+# int4 range is +/-2,147,483,647; unbounded params let a wild value reach a
+# `%(x)s::int` cast in SQL and raise psycopg.errors.NumericValueOutOfRange (an
+# unhandled 500). Bounds reject that as an ordinary 422 well before the DB.
+
+def test_listings_numeric_bounds_rejected(db):
+    bad = {"hood": 99_999_999_999}, {"beds": 101}, {"beds": -1}, \
+        {"min_price": -1}, {"max_price": 100_000_001}, \
+        {"min_sqft": -1}, {"min_sqft": 1_000_001}, {"page": 100_001}
+    for params in bad:
+        assert client.get("/api/listings", params=params).status_code == 422, params
+
+
+def test_listings_geo_numeric_bounds_rejected(db):
+    bad = {"beds": -1}, {"min_price": -1}, {"max_price": 100_000_001}
+    for params in bad:
+        assert client.get("/api/listings/geo", params=params).status_code == 422, params
+
+
+def test_stats_numeric_bounds_rejected(db):
+    assert client.get("/api/stats/trends",
+                      params={"hood": 99_999_999_999}).status_code == 422
+    assert client.get("/api/stats/velocity",
+                      params={"beds": 101}).status_code == 422
+    assert client.get("/api/stats/budget",
+                      params={"max_price": 100_000_001}).status_code == 422
+
+
+# --- global exception handlers ---------------------------------------------
+
+def _fake_request(path: str = "/api/listings") -> Request:
+    return Request({"type": "http", "path": path, "headers": []})
+
+
+def test_data_error_handler_maps_to_400():
+    resp = data_error_handler(
+        _fake_request(), psycopg.errors.NumericValueOutOfRange("value out of range"))
+    assert resp.status_code == 400
+    assert json.loads(resp.body) == {"detail": "invalid query parameter"}
+
+
+def test_unhandled_error_handler_maps_to_500():
+    resp = unhandled_error_handler(_fake_request(), RuntimeError("boom"))
+    assert resp.status_code == 500
+    assert json.loads(resp.body) == {"detail": "internal server error"}
