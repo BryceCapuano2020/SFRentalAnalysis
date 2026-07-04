@@ -1889,3 +1889,87 @@ select:focus-visible {
     font-size: 25px;
   }
 }
+
+/* ========================================================================
+   Listing cards — mobile-only (≤640px) alternative to the wide table.
+   Both structures rendered; media query toggles visibility.
+   ======================================================================== */
+
+/* Desktop: show table, hide cards. */
+.listing-cards,
+.gone-cards {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  /* Hide the wide table; show the card list. */
+  .listings-fade,
+  .gone-fade {
+    display: none;
+  }
+  .listing-cards,
+  .gone-cards {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .listing-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    padding: 12px 14px 10px;
+  }
+
+  .lc-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 4px;
+  }
+
+  /* Title: 2-line clamp; reset .link-title's nowrap/max-width single-line cap. */
+  .lc-title {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    white-space: normal;
+    max-width: none;
+    font-weight: 600;
+    line-height: 1.35;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .lc-price {
+    font-size: 22px;
+    font-weight: 600;
+    color: var(--ink);
+    line-height: 1.2;
+    margin: 6px 0 4px;
+  }
+
+  .lc-meta {
+    font-size: 12px;
+    color: var(--dim);
+    line-height: 1.4;
+  }
+
+  .lc-badges {
+    margin-top: 6px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .lc-badges .badge-concession,
+  .lc-badges .badge-repost {
+    margin-left: 0;
+  }
+
+  .lc-delisted {
+    color: var(--faint);
+  }
+}

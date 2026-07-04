@@ -309,7 +309,7 @@ export function Listings() {
         >
           {data && (
             <>
-              <div className="table-fade">
+              <div className="table-fade listings-fade">
                 <div className="table-wrap">
                   <table>
                     <thead>
@@ -408,6 +408,61 @@ export function Listings() {
                     </tbody>
                   </table>
                 </div>
+              </div>
+              <div className="listing-cards">
+                {data.data.map((l) => (
+                  <div key={l.cl_post_id} className="listing-card">
+                    <div className="lc-top">
+                      <Link
+                        className="lc-title link-title"
+                        to={`/listing/${l.cl_post_id}`}
+                        title={l.title}
+                      >
+                        {l.title}
+                      </Link>
+                      {leverageCell(l)}
+                    </div>
+                    <div className="lc-price mono">{fmtUsd(l.price)}</div>
+                    <div className="lc-meta">
+                      <span>
+                        {bedsLabel(l.beds)}
+                        {l.baths != null ? ` / ${l.baths}ba` : ''}
+                      </span>
+                      {l.neighborhood && (
+                        <>
+                          {' · '}
+                          <span>{l.neighborhood}</span>
+                        </>
+                      )}
+                      {l.days_on_market != null && (
+                        <>
+                          {' · '}
+                          <span
+                            className={
+                              l.days_on_market >= STALE_DOM ? 'dom-stale' : ''
+                            }
+                          >
+                            {l.days_on_market}d
+                          </span>
+                        </>
+                      )}
+                    </div>
+                    {(l.concessions.length > 0 || l.repost_count >= 2) && (
+                      <div className="lc-badges">
+                        {l.concessions.map((c) => (
+                          <span key={c} className="badge-concession">
+                            {concessionLabel(c)}
+                          </span>
+                        ))}
+                        {l.repost_count >= 2 && (
+                          <span className="badge-repost" title={repostTitle(l)}>
+                            REPOSTED x{l.repost_count}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ))}
               </div>
               <div className="pagination">
                 <button

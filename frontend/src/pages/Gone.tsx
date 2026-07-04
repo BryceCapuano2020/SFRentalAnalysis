@@ -180,7 +180,7 @@ export function Gone() {
       >
         {data && (
           <>
-            <div className="table-fade">
+            <div className="table-fade gone-fade">
               <div className="table-wrap">
                 <table className="g-table">
                   <thead>
@@ -235,6 +235,41 @@ export function Gone() {
                   </tbody>
                 </table>
               </div>
+            </div>
+            <div className="gone-cards">
+              {rows.map((l: DelistedListing) => (
+                <div key={l.cl_post_id} className="listing-card">
+                  <a
+                    className="lc-title link-title"
+                    href={`/listing/${l.cl_post_id}`}
+                    title={l.title}
+                  >
+                    {l.title}
+                  </a>
+                  <div className="lc-price mono">{fmtUsd(l.final_price)}</div>
+                  <div className="lc-meta">
+                    {l.days_on_market == null ? (
+                      '—'
+                    ) : isSameCycle(l.days_on_market) ? (
+                      <span className="dom-samecycle">&lt; 1 cycle</span>
+                    ) : (
+                      <span>{l.days_on_market}d</span>
+                    )}
+                    {l.neighborhood && (
+                      <>
+                        {' · '}
+                        <span>{l.neighborhood}</span>
+                      </>
+                    )}
+                    {' · '}
+                    <span>{bedsLabel(l.beds)}</span>
+                    {' · '}
+                    <span className="lc-delisted">
+                      gone {fmtDate(l.delisted_at)}
+                    </span>
+                  </div>
+                </div>
+              ))}
             </div>
             <div className="pagination">
               <button disabled={page <= 1} onClick={() => update({ page: page - 1 })}>
