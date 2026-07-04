@@ -2,7 +2,8 @@
 scam gate → persist → lifecycle → refresh → record."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import dataclass, field
 
 import structlog
 
@@ -22,6 +23,11 @@ log = structlog.get_logger(__name__)
 # image downloads across the whole cycle.
 IMAGES_PER_LISTING = 2
 IMAGE_FETCH_BUDGET = 60
+
+# Politeness cap: at most this many delisted-listing URL rechecks per cycle.
+# Delists beyond the cap (and any whose recheck fetch fails) keep delist_reason
+# NULL and are retried next cycle via persist.delists_needing_reason (7-day bound).
+MAX_DELIST_RECHECKS = 20
 
 
 def _capture_images(client: PoliteClient, urls: list[str], post_id: int,
@@ -46,6 +52,30 @@ def _capture_images(client: PoliteClient, urls: list[str], post_id: int,
     return hashes, budget - n_take
 
 
+def _recheck_delist_reasons(client: PoliteClient, conn) -> Counter:
+    """Re-fetch recently sweep-delisted listings still missing a removal reason
+    (capped at MAX_DELIST_RECHECKS) and record Craigslist's verdict. A 'flagged'
+    verdict is CL's own moderation confirming a scam we accepted — the ground-truth
+    label — so retro-hide it. Fetch failures leave the reason NULL for a natural
+    retry next cycle. Returns a tally of the reasons recorded."""
+    pending = persist.delists_needing_reason(conn, MAX_DELIST_RECHECKS)
+    reasons: dict[int, str] = {}
+    for post_id, url in pending:
+        try:
+            resp = client.get(url)
+        except BlockedError:
+            raise
+        except Exception as exc:  # noqa: BLE001 — best-effort; retry next cycle
+            log.warning("delist_recheck_failed", post_id=post_id, err=str(exc))
+            continue
+        reasons[post_id] = detail.classify_removal(resp.status_code, resp.text)
+    persist.set_delist_reason(conn, reasons)
+    flagged = [pid for pid, r in reasons.items() if r == detail.FLAGGED]
+    for pid in persist.hide_listings(conn, flagged, "cl_flagged"):
+        log.info("cl_flagged_scam", post_id=pid)  # ground-truth scam label
+    return Counter(reasons.values())
+
+
 @dataclass
 class CycleResult:
     run_id: int
@@ -57,6 +87,7 @@ class CycleResult:
     rejected_llm: int = 0
     rejected_regate: int = 0
     parse_errors: int = 0
+    delist_reasons: dict[str, int] = field(default_factory=dict)
 
 
 def run_cycle(client: PoliteClient | None = None, backend=None,
@@ -96,15 +127,18 @@ def _run(client: PoliteClient, backend, dsn: str | None) -> CycleResult:
                      known=len(present_known))
 
             persisted_ids: list[int] = []
-            expired_ids: list[int] = []
+            # Removal verdicts for NEW listings already gone at fetch time
+            # ({cl_post_id: reason}); the HTML is in hand, so classify it now.
+            removed: dict[int, str] = {}
             # Fetch + parse all detail pages, then gate them in one batch so the
             # stage-2 LLM resolves every ambiguous listing in a single call.
             parsed_list: list = []
             for it in new_items:
                 resp = client.get(it.url)
                 res.pages += 1
-                if resp.status_code == 404 or detail.is_expired(resp.text):
-                    expired_ids.append(it.cl_post_id)
+                reason = detail.classify_removal(resp.status_code, resp.text)
+                if reason != detail.UNKNOWN:
+                    removed[it.cl_post_id] = reason
                     continue
                 try:
                     parsed_list.append(detail.parse(resp.text, it))
@@ -148,10 +182,15 @@ def _run(client: PoliteClient, backend, dsn: str | None) -> CycleResult:
                 persisted_ids.append(parsed.cl_post_id)
                 res.new += 1
 
-            # Lifecycle: delist expired outright; sweep absent actives.
-            res.delisted += persist.delist(conn, expired_ids)
+            # Lifecycle: delist removed listings outright (reason in hand); sweep
+            # absent actives, then recheck their URLs to recover the reason CL
+            # threw away — 'flagged' rechecks feed the scam ground-truth labels.
+            res.delisted += persist.delist(conn, removed)
             present_for_lifecycle = present_known + persisted_ids
             res.delisted += persist.sweep_absent(conn, present_for_lifecycle)
+            reason_counts = Counter(removed.values())
+            reason_counts += _recheck_delist_reasons(client, conn)
+            res.delist_reasons = dict(reason_counts)
 
             # Re-gate: a comp bucket that was one short of COMP_MIN_SAMPLE at
             # ingest may now be trustworthy (often because this very cycle's

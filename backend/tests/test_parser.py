@@ -100,6 +100,19 @@ def test_parse_extracts_imglist_urls():
     assert all(u.endswith("_600x450.jpg") for u in p.image_urls)  # full-size, not thumbs
 
 
+@pytest.mark.parametrize("status, html, expected", [
+    (200, "<h2>This posting has been flagged for removal</h2>", "flagged"),
+    (200, "<h2>This posting has expired</h2>", "expired"),
+    (200, "<h2>This posting has been deleted by its author</h2>", "deleted"),
+    (404, "<html>Not Found</html>", "gone_404"),
+    (200, "<title>Bright 1BR</title>", "unknown"),   # live page → parseable
+    # 404 wins even if the body still carries a removal banner.
+    (404, "This posting has expired", "gone_404"),
+])
+def test_classify_removal(status, html, expected):
+    assert detail.classify_removal(status, html) == expected
+
+
 def test_parse_strips_bold_markup_from_title():
     # Craigslist **bold** must not render literal asterisks in our UI.
     html = '<html><body><h1 id="titletextonly">**VIEWS**..VIEWS**</h1></body></html>'
@@ -111,6 +124,6 @@ def test_missing_title_raises():
         detail.parse("<html><body>nope</body></html>", _item())
 
 
-def test_is_expired_detects_removed_post():
-    assert detail.is_expired("... This posting has been deleted by its author. ...")
-    assert not detail.is_expired(load("detail_full.html"))
+def test_classify_removal_on_live_page():
+    # A real listing page carries no removal marker → treated as parseable.
+    assert detail.classify_removal(200, load("detail_full.html")) == detail.UNKNOWN

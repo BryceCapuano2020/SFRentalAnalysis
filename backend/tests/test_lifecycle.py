@@ -1,5 +1,8 @@
 """DB-backed pipeline logic tests. Require the compose `db` service:
 `docker compose up -d db` (auto-skipped if unreachable)."""
+from collections import Counter
+from types import SimpleNamespace
+
 import pytest
 
 from sfrentals import persist
@@ -7,7 +10,7 @@ from sfrentals.api import queries
 from sfrentals.geo import neighborhoods
 from sfrentals.models import ParsedListing, Verdict
 from sfrentals.scam import rules
-from sfrentals.scraper import repost
+from sfrentals.scraper import pipeline, repost
 
 pytestmark = pytest.mark.db
 
@@ -58,13 +61,15 @@ def test_sweep_absent_delists_after_miss_limit(db):
 
 def test_delist_expired(db):
     _persist(db, mk(pid=9))
-    assert persist.delist(db, [9]) == 1
-    assert persist.delist(db, [9]) == 0  # already delisted
+    assert persist.delist(db, {9: "expired"}) == 1
+    assert persist.delist(db, {9: "expired"}) == 0  # already delisted
+    assert db.execute(
+        "SELECT delist_reason FROM listings WHERE cl_post_id=9").fetchone()[0] == "expired"
 
 
 def test_reappearance_undelists(db):
     _persist(db, mk(pid=5))
-    persist.delist(db, [5])
+    persist.delist(db, {5: "expired"})
     persist.touch_seen(db, [(5, None)])
     row = db.execute("SELECT delisted_at, miss_count FROM listings WHERE cl_post_id=5").fetchone()
     assert row[0] is None and row[1] == 0
@@ -80,7 +85,7 @@ def test_repost_chaining_links_relisted_unit(db):
     original = mk(pid=100, price=3200, title="Charming 1BR near Dolores Park",
                   body=_UNIT_BODY)
     _persist(db, original)
-    persist.delist(db, [100])
+    persist.delist(db, {100: "expired"})
     # Same unit relisted cheaper: same coords, lightly edited copy.
     relist = mk(pid=200, price=2950, title="Charming 1BR near Dolores Park",
                 body=_UNIT_BODY + " Price reduced this week, schedule a tour today.")
@@ -127,7 +132,7 @@ def test_backfill_leaves_distinct_units_ungrouped(db):
 
 def test_repost_does_not_link_different_unit(db):
     _persist(db, mk(pid=101, title="Charming 1BR near Dolores Park", body=_UNIT_BODY))
-    persist.delist(db, [101])
+    persist.delist(db, {101: "expired"})
     # Different unit at the same geohash → no chaining.
     other = mk(pid=201, title="Spacious 3BR house",
                body="Large backyard, garage parking, updated bathrooms, dishwasher, "
@@ -333,3 +338,102 @@ def test_regate_inert_on_thin_bucket(db):
     active = {r[0] for r in db.execute(
         "SELECT cl_post_id FROM listings WHERE delisted_at IS NULL")}
     assert active == {1, 2, 99}
+
+
+# --- delist reason: harvest Craigslist's removal verdict on delist -----------
+
+_FLAGGED_HTML = "<h2>This posting has been flagged for removal</h2>"
+_EXPIRED_HTML = "<h2>This posting has expired</h2>"
+
+
+class _FakeClient:
+    """Stand-in PoliteClient: returns canned responses per url, raises for
+    ``fail_urls`` (simulating a fetch failure), and records the urls it fetched."""
+
+    def __init__(self, responses, fail_urls=()):
+        self._responses = responses
+        self._fail = set(fail_urls)
+        self.calls = []
+
+    def get(self, url):
+        self.calls.append(url)
+        if url in self._fail:
+            raise RuntimeError("boom")
+        status, html = self._responses[url]
+        return SimpleNamespace(status_code=status, text=html)
+
+
+def _sweep_delist(db, pid):
+    """Delist as the sweep does — no reason recorded (URL not re-fetched)."""
+    db.execute("UPDATE listings SET delisted_at = now() WHERE cl_post_id = %s", (pid,))
+
+
+def test_set_delist_reason_only_fills_null(db):
+    _persist(db, mk(pid=1)); _sweep_delist(db, 1)
+    _persist(db, mk(pid=2))
+    db.execute("UPDATE listings SET delisted_at = now(), delist_reason = 'flagged' "
+               "WHERE cl_post_id = 2")
+    persist.set_delist_reason(db, {1: "expired", 2: "deleted"})
+    assert db.execute("SELECT delist_reason FROM listings WHERE cl_post_id=1").fetchone()[0] == "expired"
+    # Existing verdict is never clobbered by a stale recheck.
+    assert db.execute("SELECT delist_reason FROM listings WHERE cl_post_id=2").fetchone()[0] == "flagged"
+
+
+def test_delists_needing_reason_bounds(db):
+    _persist(db, mk(pid=1)); _sweep_delist(db, 1)                    # recent, NULL → in
+    _persist(db, mk(pid=2))
+    db.execute("UPDATE listings SET delisted_at = now(), delist_reason = 'expired' "
+               "WHERE cl_post_id = 2")                               # has reason → out
+    _persist(db, mk(pid=3))
+    db.execute("UPDATE listings SET delisted_at = now() - interval '8 days' "
+               "WHERE cl_post_id = 3")                               # too old → out
+    ids = [pid for pid, _ in persist.delists_needing_reason(db, 20)]
+    assert ids == [1]
+
+
+def test_recheck_records_reason_and_hides_flagged(db):
+    _persist(db, mk(pid=1)); _sweep_delist(db, 1)   # community-flagged scam
+    _persist(db, mk(pid=2)); _sweep_delist(db, 2)   # innocent expiry
+    client = _FakeClient({"u/1": (200, _FLAGGED_HTML), "u/2": (200, _EXPIRED_HTML)})
+    assert pipeline._recheck_delist_reasons(client, db) == Counter(flagged=1, expired=1)
+    # flagged → reason recorded, soft-hidden, and a 'retro' ledger row for the stat.
+    reason, hidden_at, hidden_reason = db.execute(
+        "SELECT delist_reason, hidden_at, hidden_reason FROM listings WHERE cl_post_id=1"
+    ).fetchone()
+    assert reason == "flagged" and hidden_at is not None and hidden_reason == "cl_flagged"
+    assert db.execute(
+        "SELECT stage, reason_code FROM rejected_listings WHERE cl_post_id=1"
+    ).fetchone() == ("retro", "cl_flagged")
+    # expired → reason only; liveness/visibility untouched (innocent outcome).
+    reason, hidden_at = db.execute(
+        "SELECT delist_reason, hidden_at FROM listings WHERE cl_post_id=2").fetchone()
+    assert reason == "expired" and hidden_at is None
+
+
+def test_recheck_fetch_failure_leaves_reason_null(db):
+    _persist(db, mk(pid=1)); _sweep_delist(db, 1)
+    client = _FakeClient({}, fail_urls=["u/1"])
+    assert pipeline._recheck_delist_reasons(client, db) == Counter()
+    assert db.execute("SELECT delist_reason FROM listings WHERE cl_post_id=1").fetchone()[0] is None
+
+
+def test_recheck_honors_cap(db, monkeypatch):
+    monkeypatch.setattr(pipeline, "MAX_DELIST_RECHECKS", 2)
+    for pid in (1, 2, 3):
+        _persist(db, mk(pid=pid)); _sweep_delist(db, pid)
+    client = _FakeClient({f"u/{pid}": (200, _EXPIRED_HTML) for pid in (1, 2, 3)})
+    pipeline._recheck_delist_reasons(client, db)
+    assert len(client.calls) == 2  # cap honored; the third stays reason-less
+    assert db.execute(
+        "SELECT count(*) FROM listings WHERE delist_reason IS NOT NULL").fetchone()[0] == 2
+
+
+def test_followup_recheck_picks_up_deferred_delist(db):
+    # A recent delist left reason-less last cycle (cap exhausted)...
+    _persist(db, mk(pid=1)); _sweep_delist(db, 1)
+    assert persist.delists_needing_reason(db, 0) == []  # nothing rechecked under a 0 cap
+    assert db.execute("SELECT delist_reason FROM listings WHERE cl_post_id=1").fetchone()[0] is None
+    # ...the next cycle's follow-up surfaces and backfills it.
+    client = _FakeClient({"u/1": (200, _EXPIRED_HTML)})
+    pipeline._recheck_delist_reasons(client, db)
+    assert db.execute("SELECT delist_reason FROM listings WHERE cl_post_id=1").fetchone()[0] == "expired"

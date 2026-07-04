@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from datetime import datetime
+from typing import Literal
 
 import structlog
 from selectolax.parser import HTMLParser
@@ -21,13 +22,33 @@ _SQFT_RE = re.compile(r"([\d,]+)\s*ft", re.I)
 _IMGLIST_RE = re.compile(r"var imgList = (\[.*?\]);", re.S)
 _INT_RE = re.compile(r"[^\d]")
 
-# Craigslist expiry / removed markers.
-EXPIRED_MARKERS = ("This posting has been deleted", "This posting has expired",
-                   "no longer available")
+# Craigslist removal verdicts. 'flagged' = community-flagged (our scam ground
+# truth); the rest are innocent lifecycle outcomes. 'unknown' = a live/unremoved
+# page (no marker, non-404).
+RemovalReason = Literal["flagged", "expired", "deleted", "gone_404", "unknown"]
+FLAGGED: RemovalReason = "flagged"
+EXPIRED: RemovalReason = "expired"
+DELETED: RemovalReason = "deleted"
+GONE_404: RemovalReason = "gone_404"
+UNKNOWN: RemovalReason = "unknown"
+
+# Ordered so the most specific verdict wins if pages ever overlap.
+_REMOVAL_MARKERS: tuple[tuple[str, RemovalReason], ...] = (
+    ("This posting has been flagged for removal", FLAGGED),
+    ("This posting has expired", EXPIRED),
+    ("This posting has been deleted", DELETED),
+)
 
 
-def is_expired(html: str) -> bool:
-    return any(m in html for m in EXPIRED_MARKERS)
+def classify_removal(status_code: int, html: str) -> RemovalReason:
+    """Map a detail response to Craigslist's removal verdict. UNKNOWN means the
+    page is live (or an unrecognized removal) — treat it as a parseable listing."""
+    if status_code == 404:
+        return GONE_404
+    for marker, reason in _REMOVAL_MARKERS:
+        if marker in html:
+            return reason
+    return UNKNOWN
 
 
 def _clean_int(text: str | None) -> int | None:

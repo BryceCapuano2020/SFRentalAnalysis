@@ -396,14 +396,16 @@ def regate_below_market(conn: psycopg.Connection) -> list[int]:
 
 # --- LIFECYCLE (step 8) ----------------------------------------------------
 
-def delist(conn: psycopg.Connection, post_ids: list[int]) -> int:
-    """Immediately delist ids whose detail page 404'd / expired."""
-    if not post_ids:
+def delist(conn: psycopg.Connection, reasons: dict[int, str]) -> int:
+    """Immediately delist ids whose detail page just returned a removal verdict,
+    recording Craigslist's reason (``{cl_post_id: delist_reason}``)."""
+    if not reasons:
         return 0
     cur = conn.execute(
-        "UPDATE listings SET delisted_at = now() "
-        "WHERE cl_post_id = ANY(%s) AND delisted_at IS NULL",
-        (post_ids,),
+        "UPDATE listings l SET delisted_at = now(), delist_reason = r.reason "
+        "FROM unnest(%s::bigint[], %s::text[]) AS r(cl_post_id, reason) "
+        "WHERE l.cl_post_id = r.cl_post_id AND l.delisted_at IS NULL",
+        (list(reasons), list(reasons.values())),
     )
     return cur.rowcount
 
@@ -411,7 +413,9 @@ def delist(conn: psycopg.Connection, post_ids: list[int]) -> int:
 def sweep_absent(conn: psycopg.Connection, present_ids: list[int],
                  miss_limit: int = settings.miss_limit) -> int:
     """Increment miss_count for active listings absent this cycle, delisting
-    those that reach miss_limit. Returns the number newly delisted."""
+    those that reach miss_limit. Returns the number newly delisted. The removal
+    reason is unknown at sweep time (the URL isn't re-fetched here) — a follow-up
+    recheck backfills delist_reason via ``delists_needing_reason``."""
     conn.execute(
         "UPDATE listings SET miss_count = miss_count + 1 "
         "WHERE delisted_at IS NULL AND NOT (cl_post_id = ANY(%s))",
@@ -423,6 +427,35 @@ def sweep_absent(conn: psycopg.Connection, present_ids: list[int],
         (miss_limit,),
     )
     return cur.rowcount
+
+
+def delists_needing_reason(conn: psycopg.Connection, limit: int) -> list[tuple[int, str]]:
+    """Recently sweep-delisted listings still missing a removal reason, newest
+    first, up to ``limit`` (the per-cycle recheck cap). Bounded to the trailing
+    7 days so this stays a small, self-healing backlog: delists deferred past the
+    cap (or whose recheck fetch failed) are retried here next cycle, and anything
+    older than the window is abandoned rather than re-fetched forever."""
+    rows = conn.execute(
+        "SELECT cl_post_id, url FROM listings "
+        "WHERE delisted_at IS NOT NULL AND delist_reason IS NULL "
+        "AND delisted_at >= now() - interval '7 days' "
+        "ORDER BY delisted_at DESC LIMIT %s",
+        (limit,),
+    ).fetchall()
+    return [(r[0], r[1]) for r in rows]
+
+
+def set_delist_reason(conn: psycopg.Connection, reasons: dict[int, str]) -> None:
+    """Backfill delist_reason on already-delisted ids (sweep recheck). Only touches
+    rows still missing a reason, so a stale recheck can't clobber a fresh verdict."""
+    if not reasons:
+        return
+    conn.execute(
+        "UPDATE listings l SET delist_reason = r.reason "
+        "FROM unnest(%s::bigint[], %s::text[]) AS r(cl_post_id, reason) "
+        "WHERE l.cl_post_id = r.cl_post_id AND l.delist_reason IS NULL",
+        (list(reasons), list(reasons.values())),
+    )
 
 
 # --- REFRESH (step 9) ------------------------------------------------------
