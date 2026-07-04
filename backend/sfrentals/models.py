@@ -36,6 +36,7 @@ class ParsedListing:
     lat: float | None = None
     lng: float | None = None
     image_count: int = 0
+    image_urls: list[str] = field(default_factory=list)
     attrs: dict = field(default_factory=dict)
     posted_at: datetime | None = None
     concessions: list[str] = field(default_factory=list)

@@ -88,7 +88,16 @@ def test_parse_scam_fixture_fields():
     assert p.beds == 2 and p.baths == 1.0 and p.sqft == 1100
     assert p.hood_raw == "soma / south beach"
     assert p.image_count == 0
+    assert p.image_urls == []
     assert "western union" in (p.body or "").lower()
+
+
+def test_parse_extracts_imglist_urls():
+    # imgList URLs are exposed for perceptual hashing; count derives from them.
+    p = detail.parse(load("detail_full.html"), _item())
+    assert p.image_count == len(p.image_urls) > 0
+    assert all(u.startswith("https://images.craigslist.org/") for u in p.image_urls)
+    assert all(u.endswith("_600x450.jpg") for u in p.image_urls)  # full-size, not thumbs
 
 
 def test_parse_strips_bold_markup_from_title():

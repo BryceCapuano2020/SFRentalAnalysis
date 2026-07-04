@@ -11,6 +11,7 @@ import structlog
 
 from .config import settings
 from .models import ParsedListing, Verdict
+from .scam import fingerprint
 from .scam.rules import (BELOW_MARKET_REJECT_FACTOR, COMP_MIN_SAMPLE,
                          GATE_PRICE_MAX, GATE_PRICE_MIN, Comp)
 from .scraper import repost
@@ -174,8 +175,13 @@ def backfill_repost_groups(conn: psycopg.Connection) -> int:
 
 def upsert_listing(conn: psycopg.Connection, listing: ParsedListing,
                    neighborhood_id: int | None, signature: str | None,
-                   repost_group_id: uuid.UUID | None) -> None:
-    """Insert/update a clean listing; append price_history on price change."""
+                   repost_group_id: uuid.UUID | None,
+                   body_simhash: int | None = None,
+                   image_hashes: list[int] | None = None) -> None:
+    """Insert/update a clean listing; append price_history on price change.
+
+    ``body_simhash``/``image_hashes`` are stored content fingerprints (signed
+    bigints); captured for NEW listings and left as their defaults otherwise."""
     prior = conn.execute(
         "SELECT price FROM listings WHERE cl_post_id = %s", (listing.cl_post_id,)
     ).fetchone()
@@ -184,12 +190,14 @@ def upsert_listing(conn: psycopg.Connection, listing: ParsedListing,
         INSERT INTO listings (
             cl_post_id, subarea, title, body, price, beds, baths, sqft,
             hood_raw, neighborhood_id, lat, lng, image_count, attrs, url,
-            posted_at, signature, repost_group_id, concessions, last_seen, miss_count
+            posted_at, signature, repost_group_id, concessions, body_simhash,
+            image_hashes, last_seen, miss_count
         ) VALUES (
             %(cl_post_id)s, %(subarea)s, %(title)s, %(body)s, %(price)s, %(beds)s,
             %(baths)s, %(sqft)s, %(hood_raw)s, %(neighborhood_id)s, %(lat)s, %(lng)s,
             %(image_count)s, %(attrs)s, %(url)s, %(posted_at)s, %(signature)s,
-            %(repost_group_id)s, %(concessions)s, now(), 0
+            %(repost_group_id)s, %(concessions)s, %(body_simhash)s,
+            %(image_hashes)s, now(), 0
         )
         ON CONFLICT (cl_post_id) DO UPDATE SET
             title = EXCLUDED.title, body = EXCLUDED.body, price = EXCLUDED.price,
@@ -197,7 +205,8 @@ def upsert_listing(conn: psycopg.Connection, listing: ParsedListing,
             hood_raw = EXCLUDED.hood_raw, neighborhood_id = EXCLUDED.neighborhood_id,
             lat = EXCLUDED.lat, lng = EXCLUDED.lng, image_count = EXCLUDED.image_count,
             attrs = EXCLUDED.attrs, signature = EXCLUDED.signature,
-            concessions = EXCLUDED.concessions,
+            concessions = EXCLUDED.concessions, body_simhash = EXCLUDED.body_simhash,
+            image_hashes = EXCLUDED.image_hashes,
             repost_group_id = COALESCE(listings.repost_group_id, EXCLUDED.repost_group_id),
             last_seen = now(), miss_count = 0, delisted_at = NULL
         """,
@@ -210,6 +219,7 @@ def upsert_listing(conn: psycopg.Connection, listing: ParsedListing,
             "attrs": json.dumps(listing.attrs), "url": listing.url,
             "posted_at": listing.posted_at, "signature": signature,
             "repost_group_id": repost_group_id, "concessions": listing.concessions,
+            "body_simhash": body_simhash, "image_hashes": image_hashes or [],
         },
     )
     prior_price = prior[0] if prior else None
@@ -218,6 +228,56 @@ def upsert_listing(conn: psycopg.Connection, listing: ParsedListing,
             "INSERT INTO price_history (cl_post_id, price) VALUES (%s, %s)",
             (listing.cl_post_id, listing.price),
         )
+
+
+# --- DUP FINGERPRINT SIGNALS (read-only; consumed by the later gate) -------
+
+def body_dup_signal(conn: psycopg.Connection, simhash: int | None,
+                    exclude_post_id: int) -> dict:
+    """Near-dup body signal over ACTIVE listings: how many share ~this body
+    (Hamming <= BODY_HAMMING_THRESHOLD), across how many neighborhoods, and the
+    asking-price spread among them (ring templates recycled at varied prices).
+
+    4-band blocking (indexed sh_band* equality) narrows to candidates without a
+    full-table hamming scan; exact hamming is then applied in Python over that
+    small candidate set."""
+    empty = {"n_matches": 0, "n_distinct_hoods": 0, "price_spread": 0}
+    if simhash is None:
+        return empty
+    b0, b1, b2, b3 = fingerprint.simhash_bands(simhash)
+    rows = conn.execute(
+        "SELECT body_simhash, neighborhood_id, price FROM listings "
+        "WHERE cl_post_id <> %s AND delisted_at IS NULL AND body_simhash IS NOT NULL "
+        "AND (sh_band0 = %s OR sh_band1 = %s OR sh_band2 = %s OR sh_band3 = %s)",
+        (exclude_post_id, b0, b1, b2, b3),
+    ).fetchall()
+    matched, hoods, prices = 0, set(), []
+    for sh, hood, price in rows:
+        if fingerprint.hamming(sh, simhash) <= fingerprint.BODY_HAMMING_THRESHOLD:
+            matched += 1
+            if hood is not None:
+                hoods.add(hood)
+            if price is not None:
+                prices.append(price)
+    return {"n_matches": matched, "n_distinct_hoods": len(hoods),
+            "price_spread": (max(prices) - min(prices)) if prices else 0}
+
+
+def image_dup_signal(conn: psycopg.Connection, hashes: list[int],
+                     exclude_post_id: int) -> dict:
+    """Photo-reuse signal over ACTIVE listings: how many share >=1 identical
+    dhash, across how many neighborhoods. Exact array overlap (&&) is enough for
+    v1 — dhash collisions across genuinely different photos are rare, so per-hash
+    hamming isn't warranted yet."""
+    if not hashes:
+        return {"n_matches": 0, "n_distinct_hoods": 0}
+    rows = conn.execute(
+        "SELECT neighborhood_id FROM listings "
+        "WHERE cl_post_id <> %s AND delisted_at IS NULL AND image_hashes && %s::bigint[]",
+        (exclude_post_id, hashes),
+    ).fetchall()
+    return {"n_matches": len(rows),
+            "n_distinct_hoods": len({h for (h,) in rows if h is not None})}
 
 
 # --- COMPS (scam gate, step 5) --------------------------------------------

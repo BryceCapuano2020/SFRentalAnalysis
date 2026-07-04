@@ -1,0 +1,235 @@
+"""Content-fingerprint signals: simhash, dhash, dup-signal queries, capture cap.
+
+Unit tests are pure; the dup-signal tests are DB-marked (need compose `db`)."""
+import io
+
+import pytest
+from PIL import Image
+
+from sfrentals import persist
+from sfrentals.scam import fingerprint
+from sfrentals.scraper import pipeline
+
+
+# --- simhash ---------------------------------------------------------------
+
+# A realistic template-length body: a one-word edit over a long token set moves
+# only a couple of simhash bits (the intended near-dup behavior).
+_BODY = (
+    "bright and sunny top floor apartment featuring beautiful hardwood floors "
+    "throughout a fully updated kitchen with brand new stainless steel appliances "
+    "including dishwasher and microwave the spacious living room gets wonderful "
+    "afternoon light and opens onto a private balcony with neighborhood views the "
+    "bedroom easily fits a king bed and has a large closet the bathroom was "
+    "recently remodeled with modern fixtures and tile in unit laundry is included "
+    "along with one dedicated off street parking space the building is well "
+    "maintained secure and located on a quiet tree lined street just minutes from "
+    "transit shops restaurants cafes and parks available for immediate move in "
+    "sorry no pets and no smoking please contact us today to schedule a showing")
+
+
+def test_simhash_stable_and_signed():
+    sh = fingerprint.simhash64(_BODY)
+    assert sh == fingerprint.simhash64(_BODY)          # deterministic
+    assert -(2 ** 63) <= sh < 2 ** 63                  # fits signed bigint
+
+
+def test_simhash_near_dup_small_edit():
+    a = fingerprint.simhash64(_BODY)
+    b = fingerprint.simhash64(_BODY.replace("quiet tree", "leafy tree"))
+    assert fingerprint.hamming(a, b) <= fingerprint.BODY_HAMMING_THRESHOLD
+
+
+def test_simhash_far_for_different_text():
+    a = fingerprint.simhash64(_BODY)
+    b = fingerprint.simhash64(
+        "spacious garden level studio with tile floors shared laundry no parking "
+        "on a busy corridor close to freeway entrance pets welcome move in today")
+    assert fingerprint.hamming(a, b) > 10
+
+
+def test_simhash_none_when_too_short():
+    assert fingerprint.simhash64("only a handful of words here") is None
+    assert fingerprint.simhash64("") is None
+    assert fingerprint.simhash64(None) is None
+
+
+# --- signed round-trip + bands --------------------------------------------
+
+@pytest.mark.parametrize("u", [0, 1, 2 ** 63 - 1, 2 ** 63, 2 ** 64 - 1, 0xDEADBEEFCAFEBABE])
+def test_signed_bigint_round_trip(u):
+    s = fingerprint._to_signed(u)
+    assert -(2 ** 63) <= s < 2 ** 63
+    assert fingerprint._to_unsigned(s) == u
+
+
+def test_simhash_bands_reconstruct_value():
+    s = fingerprint._to_signed(0x0123456789ABCDEF)
+    bands = fingerprint.simhash_bands(s)
+    assert bands == (0xCDEF, 0x89AB, 0x4567, 0x0123)
+    assert sum(b << (16 * k) for k, b in enumerate(bands)) == fingerprint._to_unsigned(s)
+
+
+# --- dhash -----------------------------------------------------------------
+
+def _png(img: Image.Image) -> bytes:
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _hill(base=0) -> Image.Image:
+    # Rises then falls across x → non-trivial horizontal (dhash) structure.
+    img = Image.new("L", (16, 16))
+    px = img.load()
+    for y in range(16):
+        for x in range(16):
+            px[x, y] = min(255, base + (x if x < 8 else 15 - x) * 12)
+    return img
+
+
+def _stripes() -> Image.Image:
+    img = Image.new("L", (16, 16))
+    px = img.load()
+    for y in range(16):
+        for x in range(16):
+            px[x, y] = 255 if (x // 2) % 2 else 0
+    return img
+
+
+def test_dhash_identical_images_equal():
+    b = _png(_hill())
+    assert fingerprint.dhash64(b) == fingerprint.dhash64(b)
+
+
+def test_dhash_brightened_is_near():
+    # A uniform brightness shift preserves adjacent-pixel ordering → equal/near.
+    a = fingerprint.dhash64(_png(_hill(base=0)))
+    b = fingerprint.dhash64(_png(_hill(base=40)))
+    assert fingerprint.hamming(a, b) <= 3
+
+
+def test_dhash_different_images_far():
+    a = fingerprint.dhash64(_png(_hill()))
+    b = fingerprint.dhash64(_png(_stripes()))
+    assert fingerprint.hamming(a, b) > 10
+
+
+def test_dhash_none_on_decode_failure():
+    assert fingerprint.dhash64(b"not an image") is None
+
+
+# --- capture budget (mock client, NO live HTTP) ---------------------------
+
+class _Resp:
+    def __init__(self, content): self.content = content
+
+
+class _FakeClient:
+    def __init__(self, content=None, raise_exc=False):
+        self._content = content
+        self._raise = raise_exc
+        self.calls = 0
+
+    def get(self, url):
+        self.calls += 1
+        if self._raise:
+            raise RuntimeError("boom")
+        return _Resp(self._content)
+
+
+def test_capture_caps_at_images_per_listing():
+    client = _FakeClient(_png(_hill()))
+    urls = [f"u{i}" for i in range(5)]
+    hashes, remaining = pipeline._capture_images(client, urls, 1, budget=60)
+    assert client.calls == pipeline.IMAGES_PER_LISTING
+    assert len(hashes) == pipeline.IMAGES_PER_LISTING
+    assert remaining == 60 - pipeline.IMAGES_PER_LISTING
+
+
+def test_capture_truncated_by_budget():
+    client = _FakeClient(_png(_hill()))
+    hashes, remaining = pipeline._capture_images(client, ["a", "b"], 1, budget=1)
+    assert client.calls == 1 and remaining == 0  # budget, not IMAGES_PER_LISTING
+
+
+def test_capture_exhausted_budget_skips_download():
+    client = _FakeClient(_png(_hill()))
+    hashes, remaining = pipeline._capture_images(client, ["a", "b"], 1, budget=0)
+    assert client.calls == 0 and hashes == [] and remaining == 0
+
+
+def test_capture_fetch_failure_non_fatal_but_counts_attempt():
+    client = _FakeClient(raise_exc=True)
+    hashes, remaining = pipeline._capture_images(client, ["a", "b"], 1, budget=60)
+    assert hashes == [] and remaining == 58  # attempts still consume budget
+
+
+def test_capture_cycle_wide_cap():
+    # Threading budget across many listings caps total downloads per cycle.
+    client = _FakeClient(_png(_hill()))
+    budget = pipeline.IMAGE_FETCH_BUDGET
+    for i in range(40):  # 40 listings x 2 imgs = 80 wanted > 60 cap
+        _, budget = pipeline._capture_images(client, ["a", "b"], i, budget)
+    assert client.calls == pipeline.IMAGE_FETCH_BUDGET and budget == 0
+
+
+# --- dup-signal queries (DB) ----------------------------------------------
+
+def _ins(conn, pid, *, simhash=None, hashes=(), hood=None, price=3000, delisted=False):
+    conn.execute(
+        "INSERT INTO listings (cl_post_id, subarea, title, url, price, "
+        "neighborhood_id, body_simhash, image_hashes, delisted_at) VALUES "
+        "(%s,'sfc','t',%s,%s,%s,%s,%s, CASE WHEN %s THEN now() END)",
+        (pid, f"u/{pid}", price, hood, simhash, list(hashes), delisted),
+    )
+
+
+@pytest.mark.db
+def test_sql_bands_match_python_for_negative_hash(db):
+    # Validates sign-safety: sh_band* generated columns == simhash_bands() even
+    # for a negative (high-bit-set) simhash.
+    sh = fingerprint._to_signed(0xF0E1D2C3B4A59687)
+    _ins(db, 1, simhash=sh)
+    row = db.execute(
+        "SELECT sh_band0, sh_band1, sh_band2, sh_band3 FROM listings WHERE cl_post_id=1"
+    ).fetchone()
+    assert tuple(row) == fingerprint.simhash_bands(sh)
+
+
+@pytest.mark.db
+def test_body_dup_signal(db):
+    hoods = [r[0] for r in db.execute("SELECT id FROM neighborhoods LIMIT 2")]
+    base = fingerprint._to_signed(0x0123456789ABCDEF)
+    near1 = fingerprint._to_signed(0x0123456789ABCDEF ^ 0b1)      # hamming 1
+    near2 = fingerprint._to_signed(0x0123456789ABCDEF ^ 0b110)    # hamming 2
+    far = fingerprint._to_signed(0x0123456789ABCDEF ^ 0xFFFF)     # hamming 16
+    _ins(db, 1, simhash=near1, hood=hoods[0], price=3000)
+    _ins(db, 2, simhash=near2, hood=hoods[1], price=5000)
+    _ins(db, 3, simhash=far, hood=hoods[0], price=9999)
+    _ins(db, 4, simhash=near1, hood=hoods[0], price=4000, delisted=True)  # inactive
+    sig = persist.body_dup_signal(db, base, exclude_post_id=99)
+    assert sig == {"n_matches": 2, "n_distinct_hoods": 2, "price_spread": 2000}
+
+
+@pytest.mark.db
+def test_body_dup_signal_excludes_self_and_handles_none(db):
+    sh = fingerprint._to_signed(0x0123456789ABCDEF)
+    _ins(db, 1, simhash=sh, hood=None, price=3000)
+    assert persist.body_dup_signal(db, sh, exclude_post_id=1)["n_matches"] == 0
+    assert persist.body_dup_signal(db, None, exclude_post_id=1) == {
+        "n_matches": 0, "n_distinct_hoods": 0, "price_spread": 0}
+
+
+@pytest.mark.db
+def test_image_dup_signal(db):
+    hoods = [r[0] for r in db.execute("SELECT id FROM neighborhoods LIMIT 2")]
+    h1, h2, h3, h9 = 111, 222, 333, 999
+    _ins(db, 1, hashes=[h1], hood=hoods[0])
+    _ins(db, 2, hashes=[h2, h3], hood=hoods[1])
+    _ins(db, 3, hashes=[h9], hood=hoods[0])
+    _ins(db, 4, hashes=[h1], hood=hoods[0], delisted=True)  # inactive
+    sig = persist.image_dup_signal(db, [h1, h2], exclude_post_id=99)
+    assert sig == {"n_matches": 2, "n_distinct_hoods": 2}
+    assert persist.image_dup_signal(db, [], exclude_post_id=99) == {
+        "n_matches": 0, "n_distinct_hoods": 0}

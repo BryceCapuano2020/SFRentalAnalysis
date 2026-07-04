@@ -11,11 +11,39 @@ from ..config import settings
 from ..db import connect
 from ..geo import neighborhoods
 from ..scam import backend as scam_backend
-from ..scam import gate, rules
+from ..scam import fingerprint, gate, rules
 from . import detail, index, repost
 from .client import BlockedError, PoliteClient
 
 log = structlog.get_logger(__name__)
+
+# Content-fingerprint capture budget (politeness): dhash at most the first
+# IMAGES_PER_LISTING photos of each NEW listing, capped at IMAGE_FETCH_BUDGET
+# image downloads across the whole cycle.
+IMAGES_PER_LISTING = 2
+IMAGE_FETCH_BUDGET = 60
+
+
+def _capture_images(client: PoliteClient, urls: list[str], post_id: int,
+                    budget: int) -> tuple[list[int], int]:
+    """dhash the first IMAGES_PER_LISTING photos within the cycle-wide download
+    ``budget``; return (hashes, remaining budget). Budget counts attempts
+    (requests made), not successes. Fetch/decode failures are non-fatal."""
+    n_take = min(len(urls), IMAGES_PER_LISTING)
+    if n_take > budget:
+        log.info("image_budget_truncated", post_id=post_id,
+                 cap=IMAGE_FETCH_BUDGET, dropped=n_take - budget)
+        n_take = budget
+    hashes: list[int] = []
+    for url in urls[:n_take]:
+        try:
+            content = client.get(url).content
+        except Exception as exc:  # noqa: BLE001 — image fetch is best-effort
+            log.warning("image_fetch_failed", url=url, err=str(exc))
+            continue
+        if (h := fingerprint.dhash64(content)) is not None:
+            hashes.append(h)
+    return hashes, budget - n_take
 
 
 @dataclass
@@ -96,6 +124,7 @@ def _run(client: PoliteClient, backend, dsn: str | None) -> CycleResult:
                         rules.COMP_MIN_SAMPLE, rules.COMP_CITYWIDE_MIN_SAMPLE))
                     for p in parsed_list]
             verdicts = gate.classify_batch(reqs, backend)
+            img_budget = IMAGE_FETCH_BUDGET  # per-cycle image-download allowance
             for parsed, verdict in zip(parsed_list, verdicts):
                 if verdict.decision == "reject":
                     persist.record_rejected(conn, parsed.cl_post_id, verdict)
@@ -105,10 +134,17 @@ def _run(client: PoliteClient, backend, dsn: str | None) -> CycleResult:
                         res.rejected_llm += 1
                     continue
 
+                # Content fingerprints (SIGNALS only): simhash the body and dhash
+                # the first images, within the cycle-wide download budget.
+                image_hashes, img_budget = _capture_images(
+                    client, parsed.image_urls, parsed.cl_post_id, img_budget)
+                body_simhash = fingerprint.simhash64(parsed.body or "")
+
                 hood_id = hoods[parsed.cl_post_id]
                 sig = repost.signature(parsed.lat, parsed.lng, parsed.title, parsed.body)
                 group_id = persist.match_repost_group(conn, sig)
-                persist.upsert_listing(conn, parsed, hood_id, sig, group_id)
+                persist.upsert_listing(conn, parsed, hood_id, sig, group_id,
+                                       body_simhash, image_hashes)
                 persisted_ids.append(parsed.cl_post_id)
                 res.new += 1
 

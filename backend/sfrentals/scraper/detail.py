@@ -102,13 +102,16 @@ def _parse_posted_at(tree: HTMLParser) -> datetime | None:
         return None
 
 
-def _image_count(html: str) -> int:
+def _image_urls(html: str) -> list[str]:
+    """Full-size image URLs from the imgList JSON array (empty on absence/parse
+    error). image_count derives from this — one parse, not two regexes."""
     if (m := _IMGLIST_RE.search(html)):
         try:
-            return len(json.loads(m.group(1)))
+            return [o["url"] for o in json.loads(m.group(1))
+                    if isinstance(o, dict) and o.get("url")]
         except json.JSONDecodeError:
             pass
-    return 0
+    return []
 
 
 def parse(html: str, item: IndexItem) -> ParsedListing:
@@ -145,6 +148,8 @@ def parse(html: str, item: IndexItem) -> ParsedListing:
             junk.decompose()
         body = body_node.text(strip=True) or None
 
+    image_urls = _image_urls(html)
+
     return ParsedListing(
         cl_post_id=item.cl_post_id,
         subarea=item.subarea,
@@ -158,7 +163,8 @@ def parse(html: str, item: IndexItem) -> ParsedListing:
         hood_raw=hood_raw,
         lat=lat,
         lng=lng,
-        image_count=_image_count(html),
+        image_count=len(image_urls),
+        image_urls=image_urls,
         attrs=_parse_attrs(tree),
         posted_at=_parse_posted_at(tree),
         concessions=concessions.detect(title, body),
