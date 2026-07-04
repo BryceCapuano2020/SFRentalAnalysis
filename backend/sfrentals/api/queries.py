@@ -678,16 +678,28 @@ _CTES = f"""
       -- truth with the comps block. Convention: an active subject is in its own
       -- bucket (counts itself, == cume_dist); a delisted subject naturally isn't.
       -- Null-hood/beds/price rows are excluded.
-      SELECT l.cl_post_id,
-             count(*) FILTER (WHERE a.price <= l.price)::float
-               / NULLIF(count(*), 0) AS pctile
-      FROM listings l
-      JOIN listings a
-        ON a.neighborhood_id = l.neighborhood_id AND a.beds = l.beds
-       AND a.delisted_at IS NULL AND a.hidden_at IS NULL AND a.price IS NOT NULL
-      WHERE l.price IS NOT NULL AND l.hidden_at IS NULL
-        AND l.neighborhood_id IS NOT NULL AND l.beds IS NOT NULL
-      GROUP BY l.cl_post_id
+      --
+      -- O(n log n): one sorted pass instead of the listings x listings self-join
+      -- this used to be. `is_comp` (comps.ACTIVE_PRICED_SQL) tags the active-comp
+      -- rows; a RANGE frame ordered by price groups price ties into one peer
+      -- group (so a tie counts exactly like the old `a.price <= l.price`), and
+      -- FILTER restricts the running count to comp rows. This yields every row's
+      -- (comp or not) fraction — including a delisted subject's rank against the
+      -- active comps in its bucket — in a single windowed scan.
+      SELECT cl_post_id,
+             count(*) FILTER (WHERE is_comp) OVER (
+               PARTITION BY neighborhood_id, beds ORDER BY price
+               RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+             )::float
+             / NULLIF(count(*) FILTER (WHERE is_comp)
+                        OVER (PARTITION BY neighborhood_id, beds), 0) AS pctile
+      FROM (
+        SELECT cl_post_id, neighborhood_id, beds, price,
+               ({comps.ACTIVE_PRICED_SQL}) AS is_comp
+        FROM listings
+        WHERE hidden_at IS NULL AND price IS NOT NULL
+          AND neighborhood_id IS NOT NULL AND beds IS NOT NULL
+      ) u
     ),
     cutcnt AS (
       -- Count of downward price changes over each listing's history (leverage.cuts).
