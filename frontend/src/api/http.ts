@@ -2,6 +2,19 @@
 
 const BASE = '/api';
 
+// Typed HTTP failure — carries `status` so callers can branch on it (e.g. 404
+// → null) instead of pattern-matching the message string.
+export class ApiError extends Error {
+  constructor(
+    public readonly status: number,
+    public readonly statusText: string,
+    public readonly path: string,
+  ) {
+    super(`GET ${path} failed: ${status} ${statusText}`);
+    this.name = 'ApiError';
+  }
+}
+
 function toQuery(params: object): string {
   const q = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) {
@@ -17,7 +30,7 @@ export async function get<T>(path: string, params: object = {}): Promise<T> {
     headers: { Accept: 'application/json' },
   });
   if (!res.ok) {
-    throw new Error(`GET ${path} failed: ${res.status} ${res.statusText}`);
+    throw new ApiError(res.status, res.statusText, path);
   }
   return (await res.json()) as T;
 }

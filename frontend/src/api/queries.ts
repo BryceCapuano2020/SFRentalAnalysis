@@ -208,7 +208,7 @@ export function useListingDetail(
       try {
         return await api.listingDetail(id as number);
       } catch (err) {
-        if (err instanceof Error && / 404\b/.test(err.message)) return null;
+        if (err instanceof ApiError && err.status === 404) return null;
         throw err;
       }
     },
@@ -239,7 +239,7 @@ export function useDelistedListings(
 // Standalone endpoint kept off the ApiClient interface; dispatches on USE_MOCK
 // so the mock path (mockNegotiation) and the live GET share one hook. hood/beds
 // flow through the global filters; run-invalidation applies (key not static).
-import { get } from './http';
+import { ApiError, get } from './http';
 import { USE_MOCK } from './index';
 import type {
   MethodologyResponse,
