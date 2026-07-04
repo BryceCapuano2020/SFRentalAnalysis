@@ -120,6 +120,12 @@ def trends(conn: psycopg.Connection, hood: int | None, beds: int | None,
     return {"series": [{"beds": b, "points": pts} for b, pts in sorted(series.items())]}
 
 
+# A median (and its WoW delta) from fewer than this many active listings is
+# noise, not a neighborhood statistic — mirrors the comps sample-honesty
+# discipline (COMP_MIN_SAMPLE) applied here to the neighborhood snapshot.
+NEIGHBORHOOD_MIN_SAMPLE = 3
+
+
 def neighborhood_stats(conn: psycopg.Connection) -> list[dict]:
     rows = conn.execute(
         """
@@ -149,8 +155,11 @@ def neighborhood_stats(conn: psycopg.Connection) -> list[dict]:
         """
     ).fetchall()
     return [
-        {"neighborhood_id": nid, "name": name, "median_rent": mr,
-         "median_ppsf": pp, "inventory": inv, "wow_change": wow}
+        {"neighborhood_id": nid, "name": name,
+         "median_rent": mr if inv >= NEIGHBORHOOD_MIN_SAMPLE else None,
+         "median_ppsf": pp if inv >= NEIGHBORHOOD_MIN_SAMPLE else None,
+         "inventory": inv,
+         "wow_change": wow if inv >= NEIGHBORHOOD_MIN_SAMPLE else None}
         for nid, name, mr, pp, inv, wow in rows
     ]
 

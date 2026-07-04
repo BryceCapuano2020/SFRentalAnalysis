@@ -91,18 +91,40 @@ def test_trends_all_beds_gives_series_per_bed(db):
 # --- neighborhoods (matview snapshot + WoW) -------------------------------
 
 def test_neighborhood_stats_snapshot_and_wow(db):
+    # n=3, at NEIGHBORHOOD_MIN_SAMPLE — medians/wow render. A third listing is
+    # added (vs the old n=2 fixture, now suppressed at floor=3) outside both wow
+    # windows (>14d) so it only bumps inventory, leaving median_rent/wow_change
+    # over the original two-listing windows unchanged.
     h = hoods(db)[1]
     ins(db, 1, h, price=2000, beds=1, sqft=1000, seen=10)  # last week
     ins(db, 2, h, price=3000, beds=1, sqft=1000, seen=3)   # this week
+    ins(db, 3, h, price=5000, beds=1, sqft=1000, seen=30)  # outside wow windows
     db.commit()
     refresh_matviews()
 
     rows = client.get("/api/stats/neighborhoods").json()
     row = next(r for r in rows if r["neighborhood_id"] == h)
-    assert row["inventory"] == 2
-    assert row["median_rent"] == 2500          # median of {2000, 3000}
+    assert row["inventory"] == 3
+    assert row["median_rent"] == 3000          # median of {2000, 3000, 5000}
     assert row["median_ppsf"] is not None
-    assert row["wow_change"] == 0.5            # (3000-2000)/2000
+    assert row["wow_change"] == 0.5            # (3000-2000)/2000, unaffected by 3rd listing
+
+
+def test_neighborhood_stats_suppressed_below_min_sample(db):
+    # n=1, below NEIGHBORHOOD_MIN_SAMPLE (3) — medians/wow are noise at this
+    # sample size and must be null, but the row still appears with true inventory
+    # so the neighborhood isn't dropped from the map/table.
+    h = hoods(db)[2]
+    ins(db, 4, h, price=2500, beds=1, sqft=1000, seen=3)
+    db.commit()
+    refresh_matviews()
+
+    rows = client.get("/api/stats/neighborhoods").json()
+    row = next(r for r in rows if r["neighborhood_id"] == h)
+    assert row["inventory"] == 1
+    assert row["median_rent"] is None
+    assert row["median_ppsf"] is None
+    assert row["wow_change"] is None
 
 
 # --- velocity -------------------------------------------------------------
