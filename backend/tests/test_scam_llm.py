@@ -111,6 +111,18 @@ def test_prompt_renders_body_and_image_dup_and_repost_when_present():
     assert "reposted/duplicated 3x" in p
 
 
+def test_prompt_renders_batch_dup_when_present():
+    p = llm._prompt(ctx(
+        batch_dup={"n_matches": 2, "n_distinct_hoods": 2, "price_spread": 400}))
+    assert "2 near-identical listing(s) arrived in this same scrape batch" in p
+    assert "across 2 neighborhoods" in p and "spread $400" in p
+
+
+def test_prompt_omits_batch_dup_line_when_absent():
+    p = llm._prompt(ctx())
+    assert "same scrape batch" not in p.lower()
+
+
 def test_prompt_truncates_body_at_4000():
     p = llm._prompt(ctx(mk(body="x" * 5000)))
     assert "x" * 4000 in p

@@ -31,6 +31,11 @@ class ScamContext:
     demotes a rule-PASS to ambiguous when its own dup evidence is farm-shaped
     (see rules.is_farm_shaped) so a template farm can't rule-pass unread.
     Rule-reject rows never persist and skip the corpus queries entirely.
+
+    ``batch_dup`` is the same-cycle counterpart: fingerprint.
+    demote_batch_duplicates fills it (and re-demotes the rule) when a
+    listing's farm-shaped twin arrived in this SAME scrape batch, so there's
+    no persisted row yet for the DB-side corpus queries above to find.
     """
 
     listing: ParsedListing
@@ -40,6 +45,7 @@ class ScamContext:
     repost_group_size: int = 0  # other active/recent listings that repost-match
     body_dup: dict = field(default_factory=dict)   # n_matches/n_distinct_hoods/price_spread
     image_dup: dict = field(default_factory=dict)  # n_matches/n_distinct_hoods
+    batch_dup: dict = field(default_factory=dict)  # n_matches/n_distinct_hoods/price_spread (same-cycle)
 
     @property
     def reason_code(self) -> str:

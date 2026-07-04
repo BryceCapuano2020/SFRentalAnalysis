@@ -7,8 +7,10 @@ import pytest
 from PIL import Image
 
 from sfrentals import persist
-from sfrentals.scam import fingerprint
-from sfrentals.scraper import pipeline
+from sfrentals.models import ParsedListing
+from sfrentals.scam import fingerprint, rules
+from sfrentals.scam.context import ScamContext
+from sfrentals.scraper import pipeline, repost
 
 
 # --- simhash ---------------------------------------------------------------
@@ -251,3 +253,110 @@ def test_repost_group_signal(db):
     assert persist.repost_group_size(db, sig) == 2
     assert persist.repost_group_signal(db, None) == {
         "n_matches": 0, "n_distinct_hoods": 0, "price_spread": 0}
+
+
+# --- batch-local clustering (pure, no DB) -----------------------------------
+# Same-cycle template-farm twins: neither is persisted yet when the DB-side
+# corpus queries run, so cluster_batch/demote_batch_duplicates are the only
+# thing that sees them together.
+
+_BODY_EDIT = _BODY.replace("quiet tree", "leafy tree")  # hamming <= 3 (see near-dup test above)
+_BODY_FAR = ("spacious garden level studio with tile floors shared laundry no "
+            "parking on a busy corridor close to freeway entrance pets welcome "
+            "move in today")
+
+
+def test_cluster_batch_groups_near_dup_bodies():
+    sh_a = fingerprint.simhash64(_BODY)
+    sh_b = fingerprint.simhash64(_BODY_EDIT)
+    sh_c = fingerprint.simhash64(_BODY_FAR)
+    entries = [(1, sh_a, [], None), (2, sh_b, [], None), (3, sh_c, [], None)]
+    clusters = fingerprint.cluster_batch(entries)
+    assert len(clusters) == 1
+    assert set(clusters[0]) == {1, 2}
+
+
+def test_cluster_batch_groups_shared_image_dhash():
+    # Bodies too short to simhash (None) -- only the shared dhash should link them.
+    entries = [(1, None, [111, 222], None), (2, None, [222, 333], None), (3, None, [999], None)]
+    clusters = fingerprint.cluster_batch(entries)
+    assert len(clusters) == 1
+    assert set(clusters[0]) == {1, 2}
+
+
+def test_cluster_batch_groups_matching_repost_signature():
+    sig_a = repost.signature(37.75, -122.45, "Nice 1BR", "hardwood floors laundry")
+    sig_b = repost.signature(37.75, -122.45, "Nice 1BR", "hardwood floors laundry!")
+    sig_far = repost.signature(10.0, 10.0, "Unrelated", "totally different unit")
+    entries = [(1, None, [], sig_a), (2, None, [], sig_b), (3, None, [], sig_far)]
+    clusters = fingerprint.cluster_batch(entries)
+    assert len(clusters) == 1
+    assert set(clusters[0]) == {1, 2}
+
+
+def test_cluster_batch_no_signal_overlap_yields_no_clusters():
+    sh_a = fingerprint.simhash64(_BODY)
+    sh_c = fingerprint.simhash64(_BODY_FAR)
+    entries = [(1, sh_a, [], None), (2, sh_c, [], None)]
+    assert fingerprint.cluster_batch(entries) == []
+
+
+# --- demote_batch_duplicates: farm-shape composes with DB-side demotion ----
+
+def _listing(pid, price=2000, body=_BODY):
+    return ParsedListing(cl_post_id=pid, subarea="sfc", url=f"u{pid}", title="t",
+                         body=body, price=price, beds=1, image_count=1)
+
+
+def _pass_ctx(listing):
+    return ScamContext(listing, None, rules.RuleResult("pass", "clean"))
+
+
+def test_demote_batch_duplicates_spans_two_hoods_demotes_pass_rows():
+    p1, p2 = _listing(1), _listing(2, body=_BODY_EDIT)
+    ctx1, ctx2 = _pass_ctx(p1), _pass_ctx(p2)
+    fingerprint.demote_batch_duplicates(
+        [p1, p2], [ctx1, ctx2], hoods={1: 10, 2: 20}, sigs={1: None, 2: None},
+        img_hashes={1: [], 2: []})
+    for ctx in (ctx1, ctx2):
+        assert ctx.rule.decision == "ambiguous"
+        assert ctx.rule.reason_code == "batch_dup"
+        assert ctx.batch_dup == {"n_matches": 1, "n_distinct_hoods": 2, "price_spread": 0}
+
+
+def test_demote_batch_duplicates_same_hood_same_price_stays_pass():
+    p1, p2 = _listing(1), _listing(2, body=_BODY_EDIT)
+    ctx1, ctx2 = _pass_ctx(p1), _pass_ctx(p2)
+    fingerprint.demote_batch_duplicates(
+        [p1, p2], [ctx1, ctx2], hoods={1: 10, 2: 10}, sigs={1: None, 2: None},
+        img_hashes={1: [], 2: []})
+    for ctx in (ctx1, ctx2):
+        assert ctx.rule.decision == "pass"
+        assert ctx.batch_dup == {}
+
+
+def test_demote_batch_duplicates_price_spread_over_threshold_demotes():
+    p1 = _listing(1, price=2000)
+    p2 = _listing(2, price=2000 + rules.FARM_PRICE_SPREAD + 1, body=_BODY_EDIT)
+    ctx1, ctx2 = _pass_ctx(p1), _pass_ctx(p2)
+    fingerprint.demote_batch_duplicates(
+        [p1, p2], [ctx1, ctx2], hoods={1: 10, 2: 10}, sigs={1: None, 2: None},
+        img_hashes={1: [], 2: []})
+    assert ctx1.rule.reason_code == "batch_dup" and ctx2.rule.reason_code == "batch_dup"
+
+
+def test_demote_batch_duplicates_skips_rows_not_still_pass():
+    # A rule-reject row and an already DB-demoted ambiguous row must not be
+    # touched -- batch demotion only ever acts on rows still 'pass'.
+    p1, p2, p3 = _listing(1), _listing(2, body=_BODY_EDIT), _listing(3, body=_BODY_EDIT)
+    ctx1 = ScamContext(p1, None, rules.RuleResult("reject", "implausible_price"))
+    ctx2 = ScamContext(p2, None, rules.RuleResult("ambiguous", "dup_corroborated"))
+    ctx3 = _pass_ctx(p3)
+    fingerprint.demote_batch_duplicates(
+        [p1, p2, p3], [ctx1, ctx2, ctx3],
+        hoods={1: 10, 2: 20, 3: 30}, sigs={1: None, 2: None, 3: None},
+        img_hashes={1: [], 2: [], 3: []})
+    assert ctx1.rule.decision == "reject" and ctx1.batch_dup == {}
+    assert ctx2.rule.decision == "ambiguous" and ctx2.rule.reason_code == "dup_corroborated"
+    assert ctx2.batch_dup == {}  # left untouched, not clobbered
+    assert ctx3.rule.decision == "ambiguous" and ctx3.rule.reason_code == "batch_dup"

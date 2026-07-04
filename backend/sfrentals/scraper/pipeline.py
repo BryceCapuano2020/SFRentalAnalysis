@@ -307,6 +307,12 @@ def _gather(client: PoliteClient, backend, dsn: str | None,
                 image_hashes=img_hashes.get(p.cl_post_id))
             for p in parsed_list
         ]
+        # Same-cycle template-farm twins: neither has persisted yet when the
+        # DB-side corpus queries above ran, so they can't see each other there.
+        # This pure in-memory pass reuses this cycle's own fingerprints to
+        # catch that gap (demotes still-PASS rows only -- composes with the
+        # DB-side demotion above rather than double-demoting).
+        fingerprint.demote_batch_duplicates(parsed_list, contexts, hoods, sigs, img_hashes)
         verdicts = gate.classify_batch(contexts, backend)
 
         # Recently sweep-delisted listings still missing a reason: gather CL's

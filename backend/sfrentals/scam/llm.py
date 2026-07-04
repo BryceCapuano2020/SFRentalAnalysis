@@ -168,6 +168,15 @@ def _prompt(ctx: ScamContext) -> str:
     if ctx.repost_group_size > 0:
         lines.append(f"reposted/duplicated {ctx.repost_group_size}x at this "
                      "location (repost tell)")
+    bad = ctx.batch_dup or {}
+    if bad.get("n_matches"):
+        extra = ""
+        if bad.get("n_distinct_hoods", 0) > 1:
+            extra += f" across {bad['n_distinct_hoods']} neighborhoods"
+        if bad.get("price_spread"):
+            extra += f", asking-price spread ${bad['price_spread']}"
+        lines.append(f"{bad['n_matches']} near-identical listing(s) arrived in "
+                     f"this same scrape batch{extra} (template-farm tell)")
 
     body = _redact_contact((li.body or "")[:4000])
     title = _redact_contact(li.title or "")
