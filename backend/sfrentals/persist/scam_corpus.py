@@ -198,7 +198,15 @@ def build_scam_context(conn: psycopg.Connection, listing: ParsedListing,
     same body/photos spread across neighborhoods or recycled at a materially
     different price) demotes to ambiguous with reason 'dup_corroborated' so it
     joins the LLM batch instead of rule-passing unread. A legit relist (one
-    hood, one price) stays pass."""
+    hood, one price) stays pass.
+
+    A rule-PASS that claims photos (image_count > 0) but captured zero image
+    hashes demotes to ambiguous 'image_hash_missing' instead: the image-dup
+    signal above is blind for this row (nothing to hash against), so "has
+    photos" can't be trusted to have corroborated anything -- checked before
+    the farm-shape test since that test's own image_dup component is equally
+    blind here. image_count == 0 is a different, already-handled path (no
+    photos claimed at all) and never trips this."""
     ppsf = (listing.price / listing.sqft
             if listing.price and listing.sqft else None)
     if rule.decision == "reject":
@@ -207,8 +215,11 @@ def build_scam_context(conn: psycopg.Connection, listing: ParsedListing,
     body_dup = body_dup_signal(conn, body_simhash, listing.cl_post_id)
     image_dup = image_dup_signal(conn, image_hashes or [], listing.cl_post_id)
     repost_sig = repost_group_signal(conn, signature)
-    if rule.decision == "pass" and rules.is_farm_shaped(body_dup, image_dup, repost_sig):
-        rule = rules.RuleResult("ambiguous", "dup_corroborated")
+    if rule.decision == "pass":
+        if listing.image_count > 0 and not (image_hashes or []):
+            rule = rules.RuleResult("ambiguous", "image_hash_missing")
+        elif rules.is_farm_shaped(body_dup, image_dup, repost_sig):
+            rule = rules.RuleResult("ambiguous", "dup_corroborated")
     return ScamContext(
         listing, comp, rule, price_per_sqft=ppsf,
         repost_group_size=repost_sig["n_matches"],

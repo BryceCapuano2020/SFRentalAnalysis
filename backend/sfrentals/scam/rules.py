@@ -99,6 +99,38 @@ _OFFPLATFORM_EVASIVE = re.compile(
 # --- Advance-fee keyword (ambiguous "advance_fee_review") ---
 _ADVANCE_FEE = re.compile(r"\b(holding|reservation|processing)\s+(fee|deposit)\b", re.I)
 
+# --- Beds/baths text-vs-field mismatch (ambiguous "beds_baths_text_mismatch") ---
+# A template body reused across differently-configured units: the canonical scam
+# opener ("N bedroom, M bathroom apartment...") states a count that contradicts
+# the structured field. Scanning ONLY the first sentence is deliberate -- later
+# prose routinely floats a number that isn't a claim about the unit ("office
+# could be a 3rd bedroom" flex-space pitch), and scanning the whole body would
+# misfire on that. No mention in the first sentence, or no structured field to
+# check against, means no signal.
+_FIRST_SENT_BEDS = re.compile(r"\b(\d+)\s*bed(?:room)?s?\b", re.I)
+_FIRST_SENT_BATHS = re.compile(r"\b(\d+(?:\.\d)?)\s*bath(?:room)?s?\b", re.I)
+# Sentence end = a period followed by whitespace/end-of-string, NOT a bare "."
+# -- a plain split(".") would cut "1.5 bathroom" in half at the decimal point.
+_SENTENCE_END = re.compile(r"\.(?=\s|$)")
+
+
+def _first_sentence(body: str) -> str:
+    m = _SENTENCE_END.search(body)
+    return body[:m.start()] if m else body
+
+
+def _beds_baths_text_mismatch(listing: ParsedListing) -> bool:
+    first_sentence = _first_sentence(listing.body or "")
+    if listing.beds is not None:
+        m = _FIRST_SENT_BEDS.search(first_sentence)
+        if m and int(m.group(1)) != listing.beds:
+            return True
+    if listing.baths is not None:
+        m = _FIRST_SENT_BATHS.search(first_sentence)
+        if m and float(m.group(1)) != listing.baths:
+            return True
+    return False
+
 # --- Room / SRO offers miscategorized as apartments ---
 # Strong offer phrasing, but real SF in-law/ADU/legal-room stock exists, so this
 # defers to the LLM rather than auto-rejecting. Word boundaries keep it off
@@ -209,6 +241,11 @@ def evaluate(listing: ParsedListing, comp: Comp | None = None) -> RuleResult:
     # a plausibly-priced room with photos still gets LLM scrutiny.
     if _ROOM_OFFER.search(text):
         return RuleResult("ambiguous", "room_not_apartment")
+    # Beds/baths text-vs-field mismatch: the opening sentence's claimed count
+    # contradicts the structured field -- a reused template body. Checked before
+    # attrs_noise so a clear structural contradiction isn't masked by it.
+    if _beds_baths_text_mismatch(listing):
+        return RuleResult("ambiguous", "beds_baths_text_mismatch")
     # Template-noise score: forged-broker near-miss vocab or generator junk
     # punctuation in the free-text attrs (or body). Never auto-reject -- it's a
     # narrow noise signal, not proof, and false rejects are unrecoverable (§6).

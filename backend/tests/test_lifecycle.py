@@ -220,6 +220,30 @@ def test_run_cycle_failopen_marks_run_degraded(db, monkeypatch):
     ).fetchone() == ("degraded", 1)
 
 
+def test_run_cycle_image_hash_missing_marks_run_degraded(db, monkeypatch):
+    # A rule-PASS-shaped NEW listing (photos, plausible price, clean text)
+    # whose image capture silently failed (every fetch failed -- pipeline's
+    # _capture_images is best-effort) demotes to ambiguous 'image_hash_missing'
+    # in persist.build_scam_context. The cycle must tally it and record the run
+    # 'degraded' rather than 'ok', mirroring the llm_failopen accounting above.
+    item = IndexItem(cl_post_id=1, subarea="sfc", url="u/1", price=2200)
+    parsed = ParsedListing(cl_post_id=1, subarea="sfc", url="u/1", title="Cozy studio",
+                           body="Clean quiet unit, hardwood floors, laundry on site.",
+                           price=2200, beds=0, lat=37.7749, lng=-122.4194, image_count=5)
+    monkeypatch.setattr(index, "fetch", lambda client: [item])
+    monkeypatch.setattr(detail, "classify_removal", lambda code, html: detail.UNKNOWN)
+    monkeypatch.setattr(detail, "parse", lambda html, it: parsed)
+    monkeypatch.setattr(pipeline, "_capture_images", lambda *a, **k: ([], 0))
+
+    client = _FakeClient({"u/1": (200, "<html></html>")})
+    res = pipeline.run_cycle(client=client, backend=_CleanBackend())
+
+    assert res.new == 1 and res.image_hash_missing_count == 1 and res.status == "degraded"
+    assert db.execute(
+        "SELECT status, image_hash_missing_count FROM scrape_runs WHERE id=%s", (res.run_id,)
+    ).fetchone() == ("degraded", 1)
+
+
 def test_null_rates_recorded_on_normal_run(db, monkeypatch):
     # review #26: a cleanly parsed listing (every drift-tracked field present)
     # must record an all-zero null_rates row -- the baseline later cycles are

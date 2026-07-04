@@ -314,7 +314,8 @@ CREATE TABLE scrape_runs (
   status        text NOT NULL DEFAULT 'running',
     -- running|ok|degraded|blocked|error|interrupted (free text, no CHECK, so
     -- adding a value never needs a migration). degraded = otherwise-ok run
-    -- with an LLM fail-open or suspected parser drift (0010/0013).
+    -- with an LLM fail-open, suspected parser drift, or a blind image-dup
+    -- signal (photos claimed, zero hashes captured) (0010/0013/0017).
     -- interrupted = orphaned 'running' row from a crashed process, flipped by
     -- reconcile_orphaned_runs() at the next cycle's start.
   pages_fetched integer NOT NULL DEFAULT 0,
@@ -324,6 +325,9 @@ CREATE TABLE scrape_runs (
   rejected_llm  integer NOT NULL DEFAULT 0,
   parse_errors  integer NOT NULL DEFAULT 0,
   llm_failopen  integer NOT NULL DEFAULT 0,  -- ambiguous rows admitted unjudged (0010)
+  image_hash_missing_count integer NOT NULL DEFAULT 0,
+    -- rule-PASS rows demoted 'image_hash_missing': photos claimed, zero image
+    -- hashes captured -- the image-dup signal was blind for them (0017)
   null_rates    jsonb,                       -- per-field NULL rate this cycle (0013, §4)
   error         text
 );

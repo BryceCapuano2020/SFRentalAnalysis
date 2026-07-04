@@ -166,6 +166,7 @@ class CycleResult:
     regate_llm_reviewed: int = 0
     regate_llm_hidden: int = 0
     llm_failopen: int = 0     # ambiguous rows admitted unjudged (gate was blind)
+    image_hash_missing_count: int = 0  # rule-PASS rows demoted: photos claimed, no hashes captured
     parse_errors: int = 0
     delist_reasons: dict[str, int] = field(default_factory=dict)
     cl_flagged_count: int = 0       # gate-accuracy M1: retro-hidden as cl_flagged this cycle
@@ -188,6 +189,7 @@ class _Gathered:
     delist_reasons: dict[int, str]     # gathered, not yet persisted
     null_rates: dict[str, float]       # per-field NULL fraction (parser drift)
     hidden_recheck_outcomes: dict[int, str]  # gate-accuracy: gathered, not yet persisted
+    image_hash_missing_count: int      # rows demoted by build_scam_context (blind image-dup signal)
 
 
 def run_cycle(client: PoliteClient | None = None, backend=None,
@@ -307,6 +309,13 @@ def _gather(client: PoliteClient, backend, dsn: str | None,
                 image_hashes=img_hashes.get(p.cl_post_id))
             for p in parsed_list
         ]
+        # A rule-PASS demoted to 'image_hash_missing' means every image fetch
+        # for that listing failed (photos claimed, nothing hashed) -- tallied
+        # here (before demote_batch_duplicates, which only ever touches rows
+        # still 'pass', so it can't affect this count either way).
+        image_hash_missing_count = sum(
+            1 for c in contexts if c.rule.reason_code == "image_hash_missing")
+
         # Same-cycle template-farm twins: neither has persisted yet when the
         # DB-side corpus queries above ran, so they can't see each other there.
         # This pure in-memory pass reuses this cycle's own fingerprints to
@@ -332,6 +341,7 @@ def _gather(client: PoliteClient, backend, dsn: str | None,
         removed=removed, parsed_list=parsed_list, hoods=hoods, sigs=sigs,
         verdicts=verdicts, img_hashes=img_hashes, delist_reasons=delist_reasons,
         null_rates=null_rates, hidden_recheck_outcomes=hidden_recheck_outcomes,
+        image_hash_missing_count=image_hash_missing_count,
     )
 
 
@@ -401,10 +411,15 @@ def _persist_cycle(dsn: str | None, run_id: int, res: CycleResult, backend,
         res.rejected_regate = sr.auto_hidden + sr.ring_hidden + sr.llm_hidden
         res.llm_failopen += sr.llm_failopen
 
-        # A blind gate admitted ambiguous listings unjudged this cycle — the
-        # run "succeeded" but its scam verdicts are untrustworthy, so degrade
-        # (blocked/error keep precedence, set in the except handlers in _run).
-        res.status = "degraded" if res.llm_failopen else "ok"
+        res.image_hash_missing_count = g.image_hash_missing_count
+
+        # A blind gate admitted ambiguous listings unjudged this cycle, or the
+        # image-dup signal went blind for one or more rows (every image fetch
+        # failed) — either way the run "succeeded" but its scam verdicts are
+        # untrustworthy, so degrade (blocked/error keep precedence, set in the
+        # except handlers in _run).
+        res.status = "degraded" if (res.llm_failopen
+                                    or res.image_hash_missing_count) else "ok"
 
         # Parser-drift check (review #26): a renamed selector can NULL a field
         # on every parsed listing while the cycle otherwise looks healthy.
@@ -423,6 +438,7 @@ def _persist_cycle(dsn: str | None, run_id: int, res: CycleResult, backend,
             llm_failopen=res.llm_failopen, null_rates=g.null_rates,
             cl_flagged_count=res.cl_flagged_count,
             hidden_rechecked_count=res.hidden_rechecked_count,
+            image_hash_missing_count=res.image_hash_missing_count,
         )
 
 
@@ -447,5 +463,7 @@ def _fail(dsn, run_id, res: CycleResult, error: str) -> None:
             delisted=res.delisted,
             rejected_rule=res.rejected_rule + res.rejected_regate,
             rejected_llm=res.rejected_llm, parse_errors=res.parse_errors,
-            llm_failopen=res.llm_failopen, error=error[:2000],
+            llm_failopen=res.llm_failopen,
+            image_hash_missing_count=res.image_hash_missing_count,
+            error=error[:2000],
         )

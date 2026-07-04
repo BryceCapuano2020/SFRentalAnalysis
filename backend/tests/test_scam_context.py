@@ -13,9 +13,10 @@ _BODY = ("furnished flat near the park with hardwood floors laundry and parking 
          "great natural light throughout the whole apartment")
 
 
-def mk(post_id=1, price=1600, beds=2, sqft=None, body=_BODY):
+def mk(post_id=1, price=1600, beds=2, sqft=None, body=_BODY, image_count=0):
     return ParsedListing(cl_post_id=post_id, subarea="sfc", url="u", title="t",
-                         body=body, price=price, beds=beds, sqft=sqft)
+                         body=body, price=price, beds=beds, sqft=sqft,
+                         image_count=image_count)
 
 
 class FakeConn:
@@ -83,6 +84,36 @@ def test_farm_shaped_pass_demotes_to_ambiguous_dup_corroborated():
     assert ctx.rule.decision == "ambiguous"
     assert ctx.reason_code == "dup_corroborated"
     assert ctx.body_dup["n_distinct_hoods"] == 2
+
+
+def test_pass_row_photos_with_missing_hashes_demotes_to_image_hash_missing():
+    # scam_farm_b's live shape: image_count=5, but every image fetch silently
+    # failed -- the image-dup signal was blind for this row (nothing to hash
+    # against), so a rule-PASS can't trust "has photos" as corroboration.
+    conn = FakeConn()
+    ctx = persist.build_scam_context(
+        conn, mk(image_count=5), None, rules.RuleResult("pass", "clean"),
+        signature=None, image_hashes=[])
+    assert ctx.rule.decision == "ambiguous"
+    assert ctx.reason_code == "image_hash_missing"
+
+
+def test_pass_row_zero_image_count_is_not_demoted():
+    # image_count == 0 is a different, already-handled path (no photos
+    # claimed at all) -- must never trip the missing-hash demotion.
+    conn = FakeConn()
+    ctx = persist.build_scam_context(
+        conn, mk(image_count=0), None, rules.RuleResult("pass", "clean"),
+        signature=None, image_hashes=[])
+    assert ctx.rule.decision == "pass" and ctx.reason_code == "clean"
+
+
+def test_pass_row_with_captured_hashes_is_not_demoted():
+    conn = FakeConn()
+    ctx = persist.build_scam_context(
+        conn, mk(image_count=5), None, rules.RuleResult("pass", "clean"),
+        signature=None, image_hashes=[11, 22])
+    assert ctx.rule.decision == "pass" and ctx.reason_code == "clean"
 
 
 def test_legit_relist_pass_stays_pass():

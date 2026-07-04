@@ -115,6 +115,64 @@ def test_shared_space_alone_is_ambiguous():
     assert r.decision == "ambiguous" and r.reason_code == "shared_space_review"
 
 
+# --- Beds/baths text-vs-field mismatch (ambiguous "beds_baths_text_mismatch") ---
+
+def test_beds_baths_text_mismatch_fires_on_live_scam_body():
+    # Live incident: body opens "2 bedroom, 2 bathroom apartment" but the
+    # structured baths field is 1.0 -- a template reused across a
+    # differently-configured unit.
+    r = rules.evaluate(mk(
+        body="Charming 2 bedroom, 2 bathroom apartment in a great location. "
+             "Hardwood floors and in-unit laundry.",
+        beds=2, baths=1.0))
+    assert r.decision == "ambiguous" and r.reason_code == "beds_baths_text_mismatch"
+
+
+def test_beds_baths_matching_text_does_not_fire():
+    # Same opener, but baths now agrees with the structured field -- no signal.
+    r = rules.evaluate(mk(
+        body="Charming 2 bedroom, 2 bathroom apartment in a great location. "
+             "Hardwood floors and in-unit laundry.",
+        beds=2, baths=2.0))
+    assert r.reason_code != "beds_baths_text_mismatch"
+
+
+def test_beds_baths_mismatch_ignores_later_body_mentions():
+    # "3rd bedroom" is flex-space prose well after the first sentence, not a
+    # claim about the unit's actual bed count -- only the canonical opener
+    # (first sentence) is scanned, so this must not fire.
+    r = rules.evaluate(mk(
+        body="Cozy 2 bedroom apartment near the park. The office could be a "
+             "3rd bedroom for a home office or flex space.",
+        beds=2))
+    assert r.reason_code != "beds_baths_text_mismatch"
+
+
+def test_beds_baths_mismatch_inert_without_structured_baths():
+    # Body claims "2 bathroom" but the structured baths field is missing --
+    # nothing to compare against, so no signal.
+    r = rules.evaluate(mk(
+        body="Charming 2 bedroom, 2 bathroom apartment in a great location. "
+             "Hardwood floors and in-unit laundry.",
+        beds=2, baths=None))
+    assert r.reason_code != "beds_baths_text_mismatch"
+
+
+def test_beds_baths_half_bath_text_matches_float_field():
+    # ".5" convention: "1.5 bathroom" text must equal a baths=1.5 field.
+    r = rules.evaluate(mk(
+        body="Bright 2 bedroom, 1.5 bathroom home near downtown. Great light.",
+        beds=2, baths=1.5))
+    assert r.reason_code != "beds_baths_text_mismatch"
+
+
+def test_beds_baths_half_bath_text_mismatch_fires():
+    r = rules.evaluate(mk(
+        body="Bright 2 bedroom, 1.5 bathroom home near downtown. Great light.",
+        beds=2, baths=2.0))
+    assert r.decision == "ambiguous" and r.reason_code == "beds_baths_text_mismatch"
+
+
 # --- Attrs free-text scan surface + template-noise score (attrs_noise) ---
 
 def test_attrs_noise_fires_on_live_scam_broker_and_fee_attrs():

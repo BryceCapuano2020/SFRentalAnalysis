@@ -28,5 +28,5 @@
   },
   "label": "scam",
   "expected_rule": {"decision": "ambiguous", "reason_code": "attrs_noise"},
-  "notes": "Sibling of scam_farm_a: same verbatim body, same forged broker name (attrs_noise fires on the 'Wuthorized' near-miss and the '//' junk punctuation in the fee field, same as scam_farm_a -- see that fixture's note on the C2 attrs-scan-widening). In prod this listing's image hashes silently failed to compute (image_dup signal never populated for it) -- recorded here so a future fix to image-hash failure handling has a fixture that reproduces the gap. Never allowed to be 'pass'."
+  "notes": "Sibling of scam_farm_a: same verbatim body, same forged broker name (attrs_noise fires on the 'Wuthorized' near-miss and the '//' junk punctuation in the fee field, same as scam_farm_a -- see that fixture's note on the C2 attrs-scan-widening). In prod this listing's image hashes silently failed to compute (image_dup signal never populated for it) -- persist.build_scam_context now demotes a rule-PASS with image_count > 0 and zero captured hashes to ambiguous 'image_hash_missing' (and the cycle records 'degraded'), so this shape can no longer pass with a blind image-dup signal; see test_scam_context.py. Never allowed to be 'pass'."
 }
