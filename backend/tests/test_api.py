@@ -476,6 +476,22 @@ def test_listings_vs_market_exact_math(db):
     assert rows[99]["vs_market"] == -0.2
     assert rows[99]["comp_count"] == 6          # 5 seeded + the 2400 subject
     assert rows[10]["vs_market"] == round(2000 / 3000 - 1, 4)
+    # healthy spread (2000..4000) → not degenerate.
+    assert rows[99]["comps_degenerate"] is False
+
+
+def test_listings_comps_degenerate_zero_spread(db):
+    # 5 comps, all priced 3000: n=5 clears COMP_MIN_SAMPLE (4) so vs_market/
+    # comp_count still compute, but min==max means the rank is meaningless —
+    # flagged rather than suppressed.
+    a = hoods(db)[0]
+    for i in range(5):
+        ins(db, 10 + i, a, price=3000, beds=1, seen=1)
+    db.commit()
+    rows = {r["cl_post_id"]: r
+            for r in client.get("/api/listings").json()["data"]}
+    assert rows[10]["comp_count"] == 5 and rows[10]["vs_market"] == 0.0
+    assert all(r["comps_degenerate"] for r in rows.values())
 
 
 def test_listings_vs_market_null_when_thin_or_absent(db):
@@ -488,6 +504,7 @@ def test_listings_vs_market_null_when_thin_or_absent(db):
     rows = {r["cl_post_id"]: r
             for r in client.get("/api/listings").json()["data"]}
     assert all(rows[i]["vs_market"] is None and rows[i]["comp_count"] is None
+               and rows[i]["comps_degenerate"] is True
                for i in (10, 11, 12, 50))
 
 
@@ -894,6 +911,8 @@ def test_detail_active_full_blocks(db):
     c = r["comps"]
     assert c["n"] == 5 and c["median"] == 3000 and c["p25"] == 3000 and c["p75"] == 3000
     assert c["percentile"] == round(1 / 5, 4)        # only the 2700 subject <= 2700
+    assert c["degenerate"] is False                  # 2700..4000 spread
+    assert r["listing"]["comps_degenerate"] is False
     rg = r["repost_group"]
     assert rg["total_listings"] == 2
     assert [m["cl_post_id"] for m in rg["members"]] == [1, 2]  # by first_seen
@@ -930,6 +949,23 @@ def test_detail_minimal_active_no_comps_no_history(db):
     assert r["repost_group"] is None and r["post_mortem"] is None
     c = r["comps"]
     assert c["n"] == 1 and c["median"] is None and c["percentile"] is None
+    assert c["degenerate"] is True                   # thin (n < COMP_MIN_SAMPLE)
+    assert r["listing"]["comps_degenerate"] is True
+
+
+def test_detail_comps_degenerate_zero_spread(db):
+    # 4 comps + subject, all priced 3000: n=5 clears COMP_MIN_SAMPLE so median/
+    # percentile compute, but zero spread makes the rank meaningless — flagged.
+    a = hoods(db)[0]
+    ins(db, 1, a, price=3000, beds=1, seen=1)
+    for i in range(4):
+        ins(db, 10 + i, a, price=3000, beds=1, seen=1)
+    db.commit()
+    r = client.get("/api/listings/1").json()
+    c = r["comps"]
+    assert c["n"] == 5 and c["median"] == 3000 and c["percentile"] is not None
+    assert c["degenerate"] is True
+    assert r["listing"]["comps_degenerate"] is True
 
 
 def test_detail_delisted_post_mortem(db):

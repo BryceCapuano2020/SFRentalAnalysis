@@ -146,6 +146,10 @@ class Listing(BaseModel):
     concessions: list[str]
     vs_market: float | None  # price vs neighborhood x beds comp median; null if thin
     comp_count: int | None   # size of that comp bucket (for the tooltip)
+    # True when the comp bucket is thin (< COMP_MIN_SAMPLE) or has zero price
+    # spread (all comps at one price) — vs_market/leverage_tier still compute
+    # but the UI should caveat them as low-confidence.
+    comps_degenerate: bool = False
     price_cut: PriceCut | None  # latest decrease; null when last change was a raise
     repost_count: int        # total listings in this row's repost group (1 = ungrouped)
     group_first_seen: datetime  # earliest first_seen in the group = true time on market
@@ -273,6 +277,9 @@ class ListingComps(BaseModel):
     p25: int | None
     p75: int | None
     percentile: float | None  # this listing's price rank in the bucket [0,1]; null if thin
+    # True when thin (n < COMP_MIN_SAMPLE) or zero price spread (min == max
+    # comp price) — median/percentile are low-confidence in either case.
+    degenerate: bool = False
 
 
 class RepostMember(BaseModel):

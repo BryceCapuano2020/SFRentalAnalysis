@@ -17,13 +17,16 @@ MEDIAN_PRICE_SQL = "percentile_cont(0.5) WITHIN GROUP (ORDER BY price)"
 
 
 def hood_beds_median_cte(min_sample_param: str) -> str:
-    """CTE body: comp set grouped by (neighborhood_id, beds), with median + n,
-    thinned to buckets with >= %(min_sample_param)s comps. Used by the gate's
-    regate pass, the sweep's hood band, and the display layer's vs_market/
-    value=good — the one grouped-median query all three must share."""
+    """CTE body: comp set grouped by (neighborhood_id, beds), with median, n, and
+    min/max price (so a caller can flag a zero-spread bucket — all comps at one
+    price — without a second scan), thinned to buckets with
+    >= %(min_sample_param)s comps. Used by the gate's regate pass, the sweep's
+    hood band, and the display layer's vs_market/value=good/comps_degenerate —
+    the one grouped-median query all three must share."""
     return f"""SELECT neighborhood_id, beds,
                  {MEDIAN_PRICE_SQL} AS median,
-                 count(*) AS n
+                 count(*) AS n,
+                 min(price) AS min_price, max(price) AS max_price
           FROM listings
           WHERE {ACTIVE_PRICED_SQL}
             AND neighborhood_id IS NOT NULL AND beds IS NOT NULL

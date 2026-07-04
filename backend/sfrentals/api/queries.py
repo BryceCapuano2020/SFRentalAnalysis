@@ -760,7 +760,8 @@ _TOTAL_CUT_PCT = ("CASE WHEN ph.n >= 2 THEN round((ph.last_price - ph.first_pric
 
 # Shared row projection (list + detail): the Listing columns (r[0..21]) followed
 # by the raw leverage inputs (r[22..27]) that _leverage() feeds to
-# leverage.assess() for the tier + detail block. Requires _ROW_JOINS.
+# leverage.assess() for the tier + detail block, then r[28] the comps_degenerate
+# sample-honesty flag. Requires _ROW_JOINS.
 _ROW_SELECT = f"""
     SELECT l.cl_post_id, l.title, l.price, l.beds, l.baths::float, l.sqft,
            n.name AS neighborhood, l.posted_at, l.first_seen,
@@ -777,7 +778,8 @@ _ROW_SELECT = f"""
            pos.pctile AS lev_pctile,
            COALESCE(cc.n_cuts, 0)::int AS lev_cut_count,
            dnh.median_days AS lev_hood_median, dnh.n::int AS lev_hood_n,
-           dnc.median_days AS lev_city_median, dnc.n::int AS lev_city_n
+           dnc.median_days AS lev_city_median, dnc.n::int AS lev_city_n,
+           (c.n IS NULL OR c.min_price = c.max_price) AS comps_degenerate
     {_ROW_JOINS}
 """
 
@@ -855,6 +857,10 @@ def _row(r: tuple) -> dict:
         "first_seen": r[8], "days_on_market": r[9], "url": r[10],
         "concessions": r[11], "vs_market": r[12],
         "comp_count": r[13] if r[12] is not None else None,
+        # Low-confidence caveat for vs_market/leverage: thin (< COMP_MIN_SAMPLE,
+        # comp_count None) OR zero price spread (a percentile/vs-market rank over
+        # one price point is meaningless even though the number still computes).
+        "comps_degenerate": r[28],
         "price_cut": ({"amount": r[14], "pct": r[15], "since": r[16]}
                       if r[14] is not None else None),
         "repost_count": r[17], "group_first_seen": r[18],
@@ -1036,18 +1042,22 @@ def _listing_comps(conn: psycopg.Connection, hood: int | None, beds: int | None,
                    price: int | None) -> dict:
     """Market context over ACTIVE hood x beds comps. Stats null below
     COMP_MIN_SAMPLE (sample honesty) but n is always returned. percentile =
-    share of the active bucket priced at/below this listing (its price rank)."""
+    share of the active bucket priced at/below this listing (its price rank).
+    degenerate flags a thin bucket OR one with zero price spread (min == max
+    comp price) — a percentile/median over a single price point is technically
+    computable but not a meaningful rank, so the UI should caveat it."""
     if hood is None or beds is None:
         return {"n": 0, "median": None, "p25": None, "p75": None,
-                "percentile": None}
-    n, median, p25, p75, pct = conn.execute(
+                "percentile": None, "degenerate": True}
+    n, median, p25, p75, pct, lo, hi = conn.execute(
         f"""
         SELECT count(*),
                {comps.MEDIAN_PRICE_SQL},
                percentile_cont(0.25) WITHIN GROUP (ORDER BY price),
                percentile_cont(0.75) WITHIN GROUP (ORDER BY price),
                count(*) FILTER (WHERE price <= %(price)s)::float
-                 / NULLIF(count(*), 0)
+                 / NULLIF(count(*), 0),
+               min(price), max(price)
         FROM listings
         WHERE {comps.ACTIVE_PRICED_SQL}
           AND neighborhood_id = %(hood)s AND beds = %(beds)s
@@ -1056,11 +1066,12 @@ def _listing_comps(conn: psycopg.Connection, hood: int | None, beds: int | None,
     ).fetchone()
     if n < COMP_MIN_SAMPLE:
         return {"n": n, "median": None, "p25": None, "p75": None,
-                "percentile": None}
+                "percentile": None, "degenerate": True}
     return {
         "n": n, "median": round(median), "p25": round(p25), "p75": round(p75),
         "percentile": round(pct, 4) if pct is not None and price is not None
         else None,
+        "degenerate": lo == hi,
     }
 
 
