@@ -1,0 +1,271 @@
+"""Second-look sweep tests (DESIGN §5): band candidate selection, LLM band
+re-review, scam-ring condemnation, and pipeline ordering. DB-marked + a fake
+Backend (no live LLM). Require the compose `db` service."""
+from __future__ import annotations
+
+import pytest
+
+from sfrentals import persist, sweep
+from sfrentals.geo import neighborhoods
+from sfrentals.models import ParsedListing
+from sfrentals.scam import fingerprint, llm, rules
+from sfrentals.scraper import repost
+
+pytestmark = pytest.mark.db
+
+# Distinct SF neighborhoods used across tests (Mission vs FiDi).
+HOOD_A = (37.7749, -122.4194)
+HOOD_B = (37.7946, -122.3999)
+
+_LONG_BODY = (
+    "Charming 1BR near Dolores Park. Renovated kitchen with stainless steel "
+    "appliances, sunny south-facing windows, refinished hardwood floors, in-unit "
+    "laundry, walk-in closet, close to BART and the J-Church line. No pets.")
+
+
+def mk(pid=1, price=3000, beds=1, lat=HOOD_A[0], lng=HOOD_A[1],
+       title="Sunny 1BR", body="hardwood floors quiet street") -> ParsedListing:
+    return ParsedListing(cl_post_id=pid, subarea="sfc", url=f"u/{pid}", title=title,
+                         body=body, price=price, beds=beds, baths=1.0, sqft=650,
+                         lat=lat, lng=lng, image_count=4)
+
+
+def _persist(db, listing):
+    """Persist as the pipeline does, INCLUDING the body simhash (the ring pass
+    needs it)."""
+    hood = neighborhoods.resolve(db, listing.lat, listing.lng)
+    sig = repost.signature(listing.lat, listing.lng, listing.title, listing.body)
+    group = persist.match_repost_group(db, sig)
+    bsh = fingerprint.simhash64(listing.body or "")
+    persist.upsert_listing(db, listing, hood, sig, group, bsh, [])
+    return sig
+
+
+def _ids(db):
+    return [r[0] for r in sweep._band_candidates(db)]
+
+
+def _bands(db):
+    return {r[0]: r[-2] for r in sweep._band_candidates(db)}  # id -> band code
+
+
+class FakeBackend:
+    """Stand-in stage-2 Backend: returns a preset LLMVerdict per cl_post_id and
+    records the batch it was handed (to assert who reached the LLM)."""
+
+    def __init__(self, verdicts: dict[int, llm.LLMVerdict]):
+        self._v = verdicts
+        self.seen: list[int] = []
+
+    def classify(self, ctxs):
+        self.seen = [c.listing.cl_post_id for c in ctxs]
+        return [self._v[c.listing.cl_post_id] for c in ctxs]
+
+
+def _scam(reason="below_market_generic"):
+    return llm.LLMVerdict("scam", 0.85, reason)
+
+
+def _clean():
+    return llm.LLMVerdict("clean", 0.9, "looks_fine")
+
+
+# --- band candidate selection ----------------------------------------------
+
+def test_hood_ambiguous_band_selected(db):
+    # Mature hood bucket (median 3000); candidate at ~33% of median lands in the
+    # (25%, 40%) ambiguous band → LLM, tagged 'below_market_review'.
+    for i, price in enumerate([3000, 3200, 2900, 3100]):
+        _persist(db, mk(pid=i + 1, price=price, beds=1))
+    _persist(db, mk(pid=99, price=1000, beds=1))
+    assert _ids(db) == [99]
+    assert _bands(db)[99] == "below_market_review"
+
+
+def test_extreme_tier_goes_to_autohide_not_llm(db):
+    # <= 25% of the hood median is the deterministic auto-hide's job, never the
+    # LLM band.
+    for i, price in enumerate([3000, 3200, 2900, 3100]):
+        _persist(db, mk(pid=i + 1, price=price, beds=1))
+    _persist(db, mk(pid=99, price=700, beds=1))  # <= 25% * 3000
+    assert 99 not in _ids(db)
+    assert persist.regate_below_market(db) == [99]
+
+
+def test_citywide_band_selected_when_hood_thin(db):
+    # Thin hood_a 2BR bucket (< COMP_MIN_SAMPLE) but a mature citywide 2BR bucket
+    # → the citywide band catches a < 50%-of-citywide ask (the incident case).
+    for i, price in enumerate([4000, 4100]):  # 2 comps → hood_a stays thin
+        _persist(db, mk(pid=i + 1, price=price, beds=2, lat=HOOD_A[0], lng=HOOD_A[1]))
+    for i, price in enumerate([3800, 3900, 4000, 4100, 4200, 4300, 4400, 4500]):
+        _persist(db, mk(pid=100 + i, price=price, beds=2, lat=HOOD_B[0], lng=HOOD_B[1]))
+    _persist(db, mk(pid=99, price=1585, beds=2, lat=HOOD_A[0], lng=HOOD_A[1]))
+    assert 99 in _ids(db)
+    assert _bands(db)[99] == "below_market_citywide"
+
+
+def test_seven_day_ttl_skips_recent_review(db):
+    for i, price in enumerate([3000, 3200, 2900, 3100]):
+        _persist(db, mk(pid=i + 1, price=price, beds=1))
+    _persist(db, mk(pid=99, price=1000, beds=1))
+    db.execute("UPDATE listings SET llm_regated_at = now() WHERE cl_post_id = 99")
+    assert 99 not in _ids(db)
+    db.execute("UPDATE listings SET llm_regated_at = now() - interval '8 days' "
+               "WHERE cl_post_id = 99")
+    assert 99 in _ids(db)  # TTL lapsed → eligible again
+
+
+def test_cap_and_oldest_first_ordering(db, monkeypatch):
+    monkeypatch.setattr(sweep, "REGATE_BATCH_CAP", 2)
+    for i, price in enumerate([3000, 3200, 2900, 3100]):
+        _persist(db, mk(pid=i + 1, price=price, beds=1))
+    for pid in (91, 92, 93):
+        _persist(db, mk(pid=pid, price=1000, beds=1))
+    # Make 93 the oldest, then 92, then 91.
+    db.execute("UPDATE listings SET first_seen = now() - interval '3 days' WHERE cl_post_id = 93")
+    db.execute("UPDATE listings SET first_seen = now() - interval '2 days' WHERE cl_post_id = 92")
+    db.execute("UPDATE listings SET first_seen = now() - interval '1 days' WHERE cl_post_id = 91")
+    assert _ids(db) == [93, 92]  # cap honored, oldest first
+
+
+def test_hidden_and_delisted_excluded(db):
+    for i, price in enumerate([3000, 3200, 2900, 3100]):
+        _persist(db, mk(pid=i + 1, price=price, beds=1))
+    _persist(db, mk(pid=97, price=1000, beds=1))  # hidden
+    _persist(db, mk(pid=98, price=1000, beds=1))  # delisted
+    _persist(db, mk(pid=99, price=1000, beds=1))  # visible active
+    persist.hide_listings(db, [97], "below_market_scam")
+    persist.delist(db, {98: "expired"})
+    assert _ids(db) == [99]
+
+
+# --- LLM band review --------------------------------------------------------
+
+def _band_fixture(db):
+    for i, price in enumerate([3000, 3200, 2900, 3100]):
+        _persist(db, mk(pid=i + 1, price=price, beds=1))
+    _persist(db, mk(pid=99, price=1000, beds=1))
+
+
+def test_llm_scam_verdict_hides_with_reason_and_ledger(db):
+    _band_fixture(db)
+    backend = FakeBackend({99: _scam("below_market_generic")})
+    assert sweep.llm_band_review(db, backend) == (1, 1)
+    hidden_at, hidden_reason, regated = db.execute(
+        "SELECT hidden_at, hidden_reason, llm_regated_at FROM listings WHERE cl_post_id=99"
+    ).fetchone()
+    assert hidden_at is not None and hidden_reason == "below_market_generic"
+    assert regated is not None  # reviewed → stamped
+    assert db.execute(
+        "SELECT stage, reason_code FROM rejected_listings WHERE cl_post_id=99"
+    ).fetchone() == ("retro", "below_market_generic")
+
+
+def test_llm_clean_verdict_stays_visible_and_stamped(db):
+    _band_fixture(db)
+    backend = FakeBackend({99: _clean()})
+    assert sweep.llm_band_review(db, backend) == (1, 0)
+    hidden_at, regated = db.execute(
+        "SELECT hidden_at, llm_regated_at FROM listings WHERE cl_post_id=99").fetchone()
+    assert hidden_at is None and regated is not None  # visible, but won't re-queue for 7d
+
+
+def test_llm_failopen_stays_visible_and_stamped(db):
+    # An LLM outage (fail-open needs_review) must still stamp, so the same row
+    # isn't re-queued every cycle during the outage.
+    _band_fixture(db)
+    backend = FakeBackend({99: llm.FAILOPEN})
+    assert sweep.llm_band_review(db, backend) == (1, 0)
+    hidden_at, regated = db.execute(
+        "SELECT hidden_at, llm_regated_at FROM listings WHERE cl_post_id=99").fetchone()
+    assert hidden_at is None and regated is not None
+    assert _ids(db) == []  # stamped → no requeue loop
+
+
+# --- scam-ring condemnation -------------------------------------------------
+
+def _flag(db, pid):
+    persist.hide_listings(db, [pid], "cl_flagged")
+
+
+def test_ring_condemns_different_hood_sibling(db):
+    _persist(db, mk(pid=1, price=4000, beds=2, body=_LONG_BODY))
+    _flag(db, 1)  # CL ground-truth scam
+    # Same body, different hood + price → template-farm sibling.
+    _persist(db, mk(pid=2, price=1585, beds=2, lat=HOOD_B[0], lng=HOOD_B[1],
+                    body=_LONG_BODY))
+    assert sweep.condemn_scam_rings(db) == [(1, 2)]
+    assert db.execute(
+        "SELECT hidden_reason FROM listings WHERE cl_post_id=2").fetchone()[0] == "scam_ring_cl"
+
+
+def test_ring_skips_same_repost_group_sibling(db):
+    # Same coords + body → same repost_group (same unit relisted): guardrail (a).
+    _persist(db, mk(pid=1, price=4000, beds=2, body=_LONG_BODY))
+    _persist(db, mk(pid=2, price=3500, beds=2, body=_LONG_BODY))  # links to group
+    _flag(db, 1)
+    assert sweep.condemn_scam_rings(db) == []
+    assert db.execute(
+        "SELECT hidden_at FROM listings WHERE cl_post_id=2").fetchone()[0] is None
+
+
+def test_ring_skips_same_hood_same_price_sibling(db):
+    # Different repost identity but same hood AND price → repost-chain, not a
+    # ring: guardrail (b). Give it a distinct geohash-independent title so it
+    # does not join the repost group, isolating the price/hood guard.
+    _persist(db, mk(pid=1, price=4000, beds=2, lat=HOOD_A[0], lng=HOOD_A[1],
+                    body=_LONG_BODY))
+    _flag(db, 1)
+    _persist(db, mk(pid=2, price=4000, beds=2, lat=HOOD_A[0], lng=HOOD_A[1],
+                    body=_LONG_BODY))
+    # Force distinct repost groups so only the hood/price guard can fire.
+    db.execute("UPDATE listings SET repost_group_id = gen_random_uuid() WHERE cl_post_id=2")
+    assert sweep.condemn_scam_rings(db) == []
+    assert db.execute(
+        "SELECT hidden_at FROM listings WHERE cl_post_id=2").fetchone()[0] is None
+
+
+def test_ring_ignores_unrelated_body(db):
+    _persist(db, mk(pid=1, price=4000, beds=2, body=_LONG_BODY))
+    _flag(db, 1)
+    _persist(db, mk(pid=2, price=1585, beds=2, lat=HOOD_B[0], lng=HOOD_B[1],
+                    body="Large backyard, garage parking, updated bathrooms, "
+                         "dishwasher, close to Ocean Beach, washer dryer included, "
+                         "quiet cul-de-sac, pet friendly, solar panels installed."))
+    assert sweep.condemn_scam_rings(db) == []
+    assert db.execute(
+        "SELECT hidden_at FROM listings WHERE cl_post_id=2").fetchone()[0] is None
+
+
+# --- pipeline ordering ------------------------------------------------------
+
+def test_sweep_orders_cheap_passes_before_llm(db):
+    # Mature hood_a 2BR comps + a mature citywide 2BR bucket.
+    for i, price in enumerate([4000, 4100, 4200, 4300]):
+        _persist(db, mk(pid=i + 1, price=price, beds=2, lat=HOOD_A[0], lng=HOOD_A[1]))
+    for i, price in enumerate([3800, 3900, 4000, 4100, 4200, 4300, 4400, 4500]):
+        _persist(db, mk(pid=100 + i, price=price, beds=2, lat=HOOD_B[0], lng=HOOD_B[1]))
+    # Auto-hide victim: <= 25% of hood_a median.
+    _persist(db, mk(pid=50, price=900, beds=2, lat=HOOD_A[0], lng=HOOD_A[1]))
+    # Ring victim: CL-flagged sibling, different hood, also a band candidate.
+    _persist(db, mk(pid=60, price=4000, beds=2, lat=HOOD_A[0], lng=HOOD_A[1],
+                    body=_LONG_BODY))
+    _flag(db, 60)
+    _persist(db, mk(pid=61, price=1585, beds=2, lat=HOOD_B[0], lng=HOOD_B[1],
+                    body=_LONG_BODY))  # ring sibling of 60 AND citywide band
+    # Genuine survivor that should reach the LLM (thin hood → citywide band).
+    _persist(db, mk(pid=70, price=1585, beds=1, lat=HOOD_A[0], lng=HOOD_A[1]))
+    for i, price in enumerate([3000, 3100, 3200, 3300, 3400, 3500, 3600, 3700]):
+        _persist(db, mk(pid=200 + i, price=price, beds=1, lat=HOOD_B[0], lng=HOOD_B[1]))
+
+    backend = FakeBackend({70: _clean()})
+    res = sweep.run_sweep(db, backend)
+
+    assert res.auto_hidden == 1 and res.ring_hidden == 1
+    # The auto-hide victim (50) and ring victim (61) never reach the LLM batch.
+    assert 50 not in backend.seen and 61 not in backend.seen
+    assert backend.seen == [70]
+    assert db.execute(
+        "SELECT hidden_reason FROM listings WHERE cl_post_id=61").fetchone()[0] == "scam_ring_cl"
+    assert db.execute(
+        "SELECT hidden_reason FROM listings WHERE cl_post_id=50").fetchone()[0] == "below_market_scam"

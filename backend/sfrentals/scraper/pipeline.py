@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 
 import structlog
 
-from .. import persist
+from .. import persist, sweep
 from ..config import settings
 from ..db import connect
 from ..geo import neighborhoods
@@ -85,7 +85,11 @@ class CycleResult:
     delisted: int = 0
     rejected_rule: int = 0
     rejected_llm: int = 0
-    rejected_regate: int = 0
+    rejected_regate: int = 0  # total sweep hides (auto + ring + llm), for scrape_runs
+    regate_auto: int = 0      # extreme-tier deterministic hides
+    regate_ring: int = 0      # CL-flagged near-dup siblings condemned
+    regate_llm_reviewed: int = 0
+    regate_llm_hidden: int = 0
     parse_errors: int = 0
     delist_reasons: dict[str, int] = field(default_factory=dict)
 
@@ -213,11 +217,17 @@ def _run(client: PoliteClient, backend, dsn: str | None) -> CycleResult:
             reason_counts += _recheck_delist_reasons(client, conn)
             res.delist_reasons = dict(reason_counts)
 
-            # Re-gate: a comp bucket that was one short of COMP_MIN_SAMPLE at
-            # ingest may now be trustworthy (often because this very cycle's
-            # new listings filled it in) — catch below-market scams that slid
-            # through while the gate was still inert (DESIGN §5 gap fix).
-            res.rejected_regate = len(persist.regate_below_market(conn))
+            # Second-look sweep: re-judge already-accepted listings against
+            # matured comps, CL ground-truth flags, and grown dup clusters
+            # (DESIGN §5 gap fix). Cheapest-first — extreme-tier auto-hide, ring
+            # condemnation, then the batched LLM band review — so the LLM never
+            # re-reviews a row the free passes already hid.
+            sr = sweep.run_sweep(conn, backend)
+            res.regate_auto = sr.auto_hidden
+            res.regate_ring = sr.ring_hidden
+            res.regate_llm_reviewed = sr.llm_reviewed
+            res.regate_llm_hidden = sr.llm_hidden
+            res.rejected_regate = sr.auto_hidden + sr.ring_hidden + sr.llm_hidden
 
             persist.refresh_matviews(conn)
             persist.finish_run(
