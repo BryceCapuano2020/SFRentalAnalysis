@@ -5,7 +5,7 @@
 // beds / page) lives in the URL so reloads and deep links restore the view.
 
 import { useMemo } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useDelistedListings, useNeighborhoods } from '../api/queries';
 import { AsyncState } from '../components/ui';
 import { BED_OPTIONS } from '../state/filters';
@@ -202,13 +202,9 @@ export function Gone() {
                       <tr key={l.cl_post_id}>
                         <td>{fmtDate(l.delisted_at)}</td>
                         <td>
-                          <a
-                            className="link-title"
-                            href={`/listing/${l.cl_post_id}`}
-                            title={l.title}
-                          >
+                          <Link className="link-title" to={`/listing/${l.cl_post_id}`}>
                             {l.title}
-                          </a>
+                          </Link>
                         </td>
                         <td className="num">{fmtUsd(l.final_price)}</td>
                         {showDelta && (
@@ -240,13 +236,9 @@ export function Gone() {
             <div className="gone-cards">
               {rows.map((l: DelistedListing) => (
                 <div key={l.cl_post_id} className="listing-card">
-                  <a
-                    className="lc-title link-title"
-                    href={`/listing/${l.cl_post_id}`}
-                    title={l.title}
-                  >
+                  <Link className="lc-title link-title" to={`/listing/${l.cl_post_id}`}>
                     {l.title}
-                  </a>
+                  </Link>
                   <div className="lc-price mono">{fmtUsd(l.final_price)}</div>
                   <div className="lc-meta">
                     {l.days_on_market == null ? (

@@ -1,5 +1,8 @@
+import { render, screen, fireEvent } from '@testing-library/react';
+import { createElement } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
-import { hasWow, hoodHref, sortStats } from './NeighborhoodTable';
+import { hasWow, hoodHref, sortStats, NeighborhoodTable } from './NeighborhoodTable';
 import type { NeighborhoodStat } from '../api/types';
 
 const rows: NeighborhoodStat[] = [
@@ -53,5 +56,22 @@ describe('hoodHref', () => {
 
   it('carries a studio (beds=0) filter, not treating it as unset', () => {
     expect(hoodHref(3, 0)).toBe('/listings?hood=3&beds=0');
+  });
+});
+
+// Keyboard/AT basics (REVIEW.md #34): sortable headers must be operable
+// without a mouse and announce their state via aria-sort.
+describe('sortable headers', () => {
+  it('reflects the active sort column via aria-sort and toggles on Enter', () => {
+    render(createElement(MemoryRouter, null, createElement(NeighborhoodTable, { rows })));
+    // Default sort is Median rent desc.
+    const rent = screen.getByRole('button', { name: /^Median rent/ });
+    expect(rent.getAttribute('aria-sort')).toBe('descending');
+    const name = screen.getByRole('button', { name: /^Neighborhood/ });
+    expect(name.getAttribute('aria-sort')).toBe('none');
+
+    fireEvent.keyDown(name, { key: 'Enter' });
+    expect(name.getAttribute('aria-sort')).toBe('ascending');
+    expect(rent.getAttribute('aria-sort')).toBe('none');
   });
 });

@@ -323,21 +323,41 @@ export function Listings() {
                   <table>
                     <thead>
                       <tr>
-                        {HEADERS.map((h) => (
-                          <th
-                            key={h.label}
-                            className={`${h.key ? 'sortable' : ''} ${h.num ? 'num' : ''}`}
-                            title={h.title}
-                            onClick={() => onSort(h.key)}
-                          >
-                            {h.label}
-                            {h.key === filters.sortKey && (
-                              <span className="arrow">
-                                {filters.sortDesc ? '▼' : '▲'}
-                              </span>
-                            )}
-                          </th>
-                        ))}
+                        {HEADERS.map((h) => {
+                          const sorted = h.key === filters.sortKey;
+                          const ariaSort = !h.key
+                            ? undefined
+                            : sorted
+                              ? filters.sortDesc
+                                ? 'descending'
+                                : 'ascending'
+                              : 'none';
+                          return (
+                            <th
+                              key={h.label}
+                              className={`${h.key ? 'sortable' : ''} ${h.num ? 'num' : ''}`}
+                              title={h.title}
+                              aria-sort={ariaSort}
+                              tabIndex={h.key ? 0 : undefined}
+                              role={h.key ? 'button' : undefined}
+                              onClick={() => onSort(h.key)}
+                              onKeyDown={(e) => {
+                                if (!h.key) return;
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  onSort(h.key);
+                                }
+                              }}
+                            >
+                              {h.label}
+                              {sorted && (
+                                <span className="arrow">
+                                  {filters.sortDesc ? '▼' : '▲'}
+                                </span>
+                              )}
+                            </th>
+                          );
+                        })}
                       </tr>
                     </thead>
                     <tbody>

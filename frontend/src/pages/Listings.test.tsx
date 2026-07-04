@@ -1,7 +1,7 @@
 // Republication guard (REVIEW.md #18): the aggregated table/card views must not
 // echo the full Craigslist title — link text is a neutral id label, and the
 // raw title must not leak back in via a title="" tooltip either.
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Listings } from './Listings';
@@ -77,5 +77,32 @@ describe('Listings row label', () => {
     );
     const clLink = screen.getByRole('link', { name: 'View original Craigslist post' });
     expect(clLink.getAttribute('href')).toBe(listing.url);
+  });
+});
+
+// Keyboard/AT basics (REVIEW.md #34): sortable headers must be operable
+// without a mouse and announce their state via aria-sort.
+describe('Listings sortable headers', () => {
+  beforeEach(() => {
+    useNeighborhoods.mockReturnValue({ data: [{ id: 1, name: 'Mission' }] });
+    useListings.mockReturnValue({ data, isLoading: false, isError: false });
+  });
+
+  it('reflects the active sort column via aria-sort and toggles on Enter', () => {
+    render(
+      <MemoryRouter initialEntries={['/listings']}>
+        <Listings />
+      </MemoryRouter>,
+    );
+    // Default sort is Posted desc.
+    const posted = screen.getByRole('button', { name: /^Posted/ });
+    expect(posted.getAttribute('aria-sort')).toBe('descending');
+    // Exact match: a "Price drops" filter chip also renders as a button.
+    const price = screen.getByRole('button', { name: 'Price' });
+    expect(price.getAttribute('aria-sort')).toBe('none');
+
+    fireEvent.keyDown(price, { key: 'Enter' });
+    expect(price.getAttribute('aria-sort')).toBe('descending');
+    expect(posted.getAttribute('aria-sort')).toBe('none');
   });
 });

@@ -91,7 +91,16 @@ export function NeighborhoodTable({
               <th
                 key={c.key}
                 className={`sortable ${c.num ? 'num' : ''}`}
+                aria-sort={key === c.key ? (dir === 'asc' ? 'ascending' : 'descending') : 'none'}
+                tabIndex={0}
+                role="button"
                 onClick={() => onSort(c.key)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onSort(c.key);
+                  }
+                }}
               >
                 {c.label}
                 {key === c.key && (

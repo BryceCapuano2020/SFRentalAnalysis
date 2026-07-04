@@ -1273,7 +1273,9 @@ a.filter-chip.rss-link:hover {
 button:focus-visible,
 .filter-chip:focus-visible,
 select:focus-visible,
-.pagination button:focus-visible {
+input:focus-visible,
+.pagination button:focus-visible,
+.sortable:focus-visible {
   outline: 2px solid var(--pine);
   outline-offset: 2px;
 }

@@ -47,11 +47,14 @@ export function Chart({
   option,
   height = 260,
   onEvents,
+  ariaLabel = 'Data visualization',
 }: {
   option: EChartsOption;
   height?: number;
   // e.g. { click: (p: ECElementEvent) => ... } — drill-through from a bar/point.
   onEvents?: Record<string, (params: ECElementEvent) => void>;
+  // Text alternative for screen readers; canvas charts have no native content.
+  ariaLabel?: string;
 }) {
   const merged: EChartsOption = {
     ...BASE,
@@ -67,6 +70,8 @@ export function Chart({
       notMerge
       opts={{ renderer: 'canvas' }}
       onEvents={onEvents}
+      role="img"
+      aria-label={ariaLabel}
     />
   );
 }

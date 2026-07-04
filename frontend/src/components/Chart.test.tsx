@@ -31,4 +31,19 @@ describe('Chart', () => {
     render(<Chart option={{}} />);
     expect(ReactEChartsMock.mock.calls[0]![0].onEvents).toBeUndefined();
   });
+
+  // Keyboard/AT basics (REVIEW.md #34): canvas charts have no native text
+  // alternative — give them an img role + label by default, overridable.
+  it('exposes an img role with a default aria-label', () => {
+    render(<Chart option={{}} />);
+    expect(ReactEChartsMock.mock.calls[0]![0].role).toBe('img');
+    expect(ReactEChartsMock.mock.calls[0]![0]['aria-label']).toBe('Data visualization');
+  });
+
+  it('accepts a custom aria-label', () => {
+    render(<Chart option={{}} ariaLabel="Median rent by neighborhood" />);
+    expect(ReactEChartsMock.mock.calls[0]![0]['aria-label']).toBe(
+      'Median rent by neighborhood',
+    );
+  });
 });
