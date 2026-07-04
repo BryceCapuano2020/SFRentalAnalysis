@@ -1,31 +1,60 @@
-"""Stage-2 LLM prompt-construction tests: hard-signal gating, comp grounding,
-and fail-safe framing. The SDK call itself is exercised in test_scam_backend."""
+"""Stage-2 LLM prompt-construction tests: evidence rendering, comp grounding,
+recalibrated corroboration framing, and the fail-safe. The SDK call itself
+(including image blocks) is exercised in test_scam_backend."""
 from sfrentals.models import ParsedListing
 from sfrentals.scam import llm, rules
+from sfrentals.scam.context import ScamContext
 
 
 def mk(price=3400, beds=2, title="Bright 2BR", body="Open house Thu",
-       image_count=4):
+       image_count=4, sqft=None, image_urls=None):
     return ParsedListing(cl_post_id=1, subarea="sfc", url="u1", title=title,
-                         body=body, price=price, beds=beds,
-                         image_count=image_count)
+                         body=body, price=price, beds=beds, sqft=sqft,
+                         image_count=image_count,
+                         image_urls=image_urls or [])
 
 
-def test_system_prompt_requires_hard_signal_and_gates_price():
+def ctx(listing=None, comp=None, reason="below_market_review", **kw):
+    return ScamContext(listing or mk(), comp,
+                       rules.RuleResult("ambiguous", reason), **kw)
+
+
+# --- system prompt: recalibrated corroboration + fail-safe ---
+
+def test_system_prompt_keeps_hard_signals_and_price_guard():
     s = llm._SYSTEM.lower()
-    # A scam verdict needs a HARD signal, not price alone.
-    assert "hard" in s and "require" in s
-    assert "off-platform" in s
+    assert "hard" in s and "off-platform" in s
     assert "wire" in s and ("zelle" in s or "gift-card" in s)
-    # Price alone is explicitly never sufficient.
+    # Price alone is still explicitly never sufficient.
     assert "price" in s and "never" in s
-    # Fail-safe / permanent-loss framing biases toward clean when uncertain.
-    assert "permanent" in s or "recover" in s
-    assert "uncertain" in s and "clean" in s
 
+
+def test_system_prompt_requires_corroboration_and_keeps_failsafe():
+    """Calibration guardrail: the corroboration requirement AND the uncertain →
+    clean fail-safe must both be present so we never over-rotate on price."""
+    s = llm._SYSTEM
+    low = s.lower()
+    # Corroboration requirement (price PLUS a tell, not price alone).
+    assert "corroborat" in low
+    assert "deep discount" in low and "plus" in low
+    # Fail-safe: genuinely uncertain → clean.
+    assert "uncertain" in low and "clean" in low
+    # Reversible-hide framing loosens (but doesn't remove) the old handcuff.
+    assert "reversibl" in low
+    # Still forbids speculating past the provided comp.
+    assert "speculate" in low and "comp" in low
+
+
+def test_system_prompt_has_worked_calibration_example():
+    s = llm._SYSTEM
+    assert "$1,585" in s and "Dolores Park" in s   # the scam example
+    assert "$2,600" in s and "Bayview" in s        # the clean example
+
+
+# --- comp grounding + provenance ---
 
 def test_prompt_grounds_hood_comp_when_available():
-    p = llm._prompt(mk(beds=2), comp=rules.Comp(6000, is_citywide=False))
+    p = llm._prompt(ctx(mk(beds=2), comp=rules.Comp(6000, is_citywide=False)))
     assert "$6000" in p
     assert "2BR" in p           # comp is bound to the bedroom count
     assert "neighborhood" in p  # hood provenance labeled
@@ -33,8 +62,7 @@ def test_prompt_grounds_hood_comp_when_available():
 
 
 def test_prompt_labels_citywide_fallback_provenance():
-    # Fallback comps must read as citywide, not a firm local rate, and say why.
-    p = llm._prompt(mk(beds=2), comp=rules.Comp(4100, is_citywide=True))
+    p = llm._prompt(ctx(mk(beds=2), comp=rules.Comp(4100, is_citywide=True)))
     low = p.lower()
     assert "$4100" in p and "2BR" in p
     assert "citywide" in low
@@ -42,7 +70,48 @@ def test_prompt_labels_citywide_fallback_provenance():
 
 
 def test_prompt_states_no_comp_and_forbids_speculation_when_absent():
-    p = llm._prompt(mk(), comp=None)
+    p = llm._prompt(ctx(mk(), comp=None))
     low = p.lower()
     assert "no comp" in low
     assert "speculate" in low
+
+
+def test_prompt_shows_price_as_pct_of_comp_and_flags_rule():
+    p = llm._prompt(ctx(mk(price=1600, beds=2),
+                        comp=rules.Comp(4000, is_citywide=True),
+                        reason="below_market_citywide"))
+    assert "40% of the median" in p           # 1600 / 4000
+    assert "rules flagged: below_market_citywide" in p
+
+
+def test_prompt_renders_price_per_sqft_with_sf_context():
+    p = llm._prompt(ctx(mk(price=1500, sqft=1000), price_per_sqft=1.5))
+    assert "price/sqft: $1.50" in p
+    assert "$4-6/sqft" in p
+
+
+# --- corpus signal lines: present when non-trivial, omitted when absent ---
+
+def test_prompt_omits_noise_lines_when_signals_absent():
+    p = llm._prompt(ctx())  # no dup/repost signals populated
+    low = p.lower()
+    assert "reused by" not in low
+    assert "reposted" not in low
+
+
+def test_prompt_renders_body_and_image_dup_and_repost_when_present():
+    p = llm._prompt(ctx(
+        body_dup={"n_matches": 5, "n_distinct_hoods": 3, "price_spread": 900},
+        image_dup={"n_matches": 4, "n_distinct_hoods": 2},
+        repost_group_size=3,
+    ))
+    assert "body reused by 5 other active listing(s)" in p
+    assert "across 3 neighborhoods" in p and "spread $900" in p
+    assert "photos reused by 4 other active listing(s)" in p
+    assert "reposted/duplicated 3x" in p
+
+
+def test_prompt_truncates_body_at_4000():
+    p = llm._prompt(ctx(mk(body="x" * 5000)))
+    assert "x" * 4000 in p
+    assert "x" * 4001 not in p

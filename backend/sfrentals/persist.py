@@ -11,7 +11,8 @@ import structlog
 
 from .config import settings
 from .models import ParsedListing, Verdict
-from .scam import fingerprint
+from .scam import fingerprint, rules
+from .scam.context import ScamContext
 from .scam.rules import (BELOW_MARKET_REJECT_FACTOR, COMP_MIN_SAMPLE,
                          GATE_PRICE_MAX, GATE_PRICE_MIN, Comp)
 from .scraper import repost
@@ -278,6 +279,45 @@ def image_dup_signal(conn: psycopg.Connection, hashes: list[int],
     ).fetchall()
     return {"n_matches": len(rows),
             "n_distinct_hoods": len({h for (h,) in rows if h is not None})}
+
+
+def repost_group_size(conn: psycopg.Connection, signature: str | None) -> int:
+    """Read-only count of active/recent listings whose signature repost-matches
+    this one (same physical unit relisted or concurrently duplicated). Never
+    mints a group id — match_repost_group owns that at write time. Excludes the
+    listing itself (a NEW post isn't in ``listings`` yet)."""
+    if not signature:
+        return 0
+    geohash = signature.split(":")[0]
+    since = datetime.now(timezone.utc) - REPOST_LOOKBACK
+    rows = conn.execute(
+        "SELECT signature FROM listings "
+        "WHERE (delisted_at IS NULL OR delisted_at >= %s) AND signature LIKE %s",
+        (since, f"{geohash}:%"),
+    ).fetchall()
+    return sum(1 for (sig,) in rows if repost.matches(signature, sig))
+
+
+# --- SCAM CONTEXT ASSEMBLY (scam gate, step 5) ----------------------------
+
+def build_scam_context(conn: psycopg.Connection, listing: ParsedListing,
+                       comp: Comp | None, rule: rules.RuleResult,
+                       signature: str | None = None,
+                       image_hashes: list[int] | None = None) -> ScamContext:
+    """Bundle a listing's stage-2 evidence. The corpus dup/repost queries fire
+    ONLY for rule-ambiguous rows — auto-pass/reject rows carry just the cheap
+    fields (comp, rule, price/sqft) and never touch the DB here."""
+    ppsf = (listing.price / listing.sqft
+            if listing.price and listing.sqft else None)
+    if rule.decision != "ambiguous":
+        return ScamContext(listing, comp, rule, price_per_sqft=ppsf)
+    body_simhash = fingerprint.simhash64(listing.body or "")
+    return ScamContext(
+        listing, comp, rule, price_per_sqft=ppsf,
+        repost_group_size=repost_group_size(conn, signature),
+        body_dup=body_dup_signal(conn, body_simhash, listing.cl_post_id),
+        image_dup=image_dup_signal(conn, image_hashes or [], listing.cl_post_id),
+    )
 
 
 # --- COMPS (scam gate, step 5) --------------------------------------------

@@ -12,16 +12,22 @@ import pytest
 from sfrentals.models import ParsedListing
 from sfrentals.scam import backend as be
 from sfrentals.scam import llm, rules
+from sfrentals.scam.context import ScamContext
 
 
-def mk(post_id=1, title="Nice 1BR", body="text me at 415-555-1212", image_count=4):
+def mk(post_id=1, title="Nice 1BR", body="text me at 415-555-1212", image_count=4,
+       image_urls=None):
     return ParsedListing(cl_post_id=post_id, subarea="sfc", url=f"u{post_id}",
                          title=title, body=body, price=2800, beds=1,
-                         image_count=image_count)
+                         image_count=image_count, image_urls=image_urls or [])
 
 
-REQS = [(mk(1, title="Sunny studio Mission"), None),
-        (mk(2, title="Grim SRO Tenderloin"), rules.Comp(3500, is_citywide=False))]
+def ctx(listing, comp=None, reason="below_market_review"):
+    return ScamContext(listing, comp, rules.RuleResult("ambiguous", reason))
+
+
+REQS = [ctx(mk(1, title="Sunny studio Mission"), None),
+        ctx(mk(2, title="Grim SRO Tenderloin"), rules.Comp(3500, is_citywide=False))]
 
 
 def _proc(stdout="", returncode=0, stderr=""):
@@ -42,6 +48,7 @@ def test_batch_prompt_has_all_listings_and_json_instruction():
     assert "JSON array of 2 objects" in p
     assert llm._SYSTEM.split("\n")[0][:20] in p  # shares the API system prompt
     assert "CONSISTENTLY" in p  # within-batch consistency instruction
+    assert "signals" in p       # CLI JSON schema now carries the audit array
     # comps line for the second listing (comp_median=3500) is rendered.
     assert "3500" in p
 
@@ -63,6 +70,19 @@ def test_parse_maps_verdicts_with_fence_stripping(monkeypatch, wrap):
     out = be.ClaudeCliBackend(binary="claude").classify(REQS)
     assert [v.verdict for v in out] == ["clean", "scam"]
     assert out[1].confidence == 0.7 and out[1].reason_code == "bait"
+
+
+def test_parse_captures_signals_array(monkeypatch):
+    arr = json.dumps([
+        {"verdict": "scam", "confidence": 0.8, "reason_code": "template_farm",
+         "signals": ["dup_body_across_hoods", "generic_furnished_copy"]},
+        {"verdict": "clean", "confidence": 0.9, "reason_code": "ok"},  # signals absent
+    ])
+    monkeypatch.setattr(be.subprocess, "run",
+                        lambda *a, **k: _proc(_envelope(arr)))
+    out = be.ClaudeCliBackend(binary="claude").classify(REQS)
+    assert out[0].signals == ["dup_body_across_hoods", "generic_furnished_copy"]
+    assert out[1].signals == []  # missing → empty, never None
 
 
 def test_invocation_uses_p_json_and_model(monkeypatch):
@@ -150,6 +170,59 @@ def test_api_backend_calls_sdk_per_listing():
     assert len(calls) == 2 and all(v.verdict == "clean" for v in out)
 
 
+# --- ApiBackend vision: image blocks under both caps + price-reason gate ---
+
+class _SpyClient:
+    """Captures the content of each messages.create call."""
+
+    def __init__(self):
+        self.contents = []
+        self.messages = SimpleNamespace(create=self._create)
+
+    def _create(self, **kw):
+        self.contents.append(kw["messages"][0]["content"])
+        block = SimpleNamespace(
+            type="tool_use",
+            input={"verdict": "clean", "confidence": 0.5, "reason_code": "ok"})
+        return SimpleNamespace(content=[block])
+
+
+def _image_blocks(content):
+    return [b for b in content if isinstance(b, dict) and b.get("type") == "image"] \
+        if isinstance(content, list) else []
+
+
+def test_api_backend_attaches_images_only_for_price_reason():
+    urls = ["https://cdn/1.jpg", "https://cdn/2.jpg", "https://cdn/3.jpg"]
+    price_ctx = ctx(mk(1, image_urls=urls), rules.Comp(6000, is_citywide=False),
+                    reason="below_market_review")
+    text_ctx = ctx(mk(2, image_urls=urls), None, reason="shared_space_review")
+    client = _SpyClient()
+    be.ApiBackend(client=client).classify([price_ctx, text_ctx])
+    # Price-driven reason → images attached, capped at 2 per listing.
+    assert len(_image_blocks(client.contents[0])) == llm.MAX_IMAGES_PER_LISTING == 2
+    assert client.contents[0][0]["type"] == "text"  # text leads the block list
+    # Text-suspicion reason → no vision (plain string content).
+    assert isinstance(client.contents[1], str)
+
+
+def test_api_backend_price_reason_without_urls_stays_text():
+    client = _SpyClient()
+    be.ApiBackend(client=client).classify(
+        [ctx(mk(1, image_urls=[]), rules.Comp(6000, is_citywide=False))])
+    assert isinstance(client.contents[0], str)
+
+
+def test_api_backend_caps_image_bearing_listings_per_batch():
+    urls = ["https://cdn/a.jpg", "https://cdn/b.jpg"]
+    ctxs = [ctx(mk(i, image_urls=urls), rules.Comp(6000, is_citywide=False))
+            for i in range(be.MAX_IMAGE_LISTINGS_PER_BATCH + 3)]
+    client = _SpyClient()
+    be.ApiBackend(client=client).classify(ctxs)
+    with_images = sum(1 for c in client.contents if _image_blocks(c))
+    assert with_images == be.MAX_IMAGE_LISTINGS_PER_BATCH  # remainder text-only
+
+
 # --- selection logic ---
 
 @pytest.mark.parametrize("name,key,cli,expected", [
@@ -196,12 +269,12 @@ def test_resolve_claude_cli_missing_binary_raises(monkeypatch):
 @pytest.mark.skipif(shutil.which("claude") is None, reason="claude CLI not on PATH")
 def test_live_claude_cli_returns_parseable_verdicts():
     reqs = [
-        (mk(1, title="Bright 1BR near Dolores Park",
-            body="Hardwood floors, laundry in unit. Schedule a tour via CL.",
-            image_count=6), None),
-        (mk(2, title="Luxury apt - wire deposit to secure",
-            body="I am currently overseas. Wire the deposit via Western Union and "
-                 "I will mail the keys.", image_count=0), None),
+        ctx(mk(1, title="Bright 1BR near Dolores Park",
+               body="Hardwood floors, laundry in unit. Schedule a tour via CL.",
+               image_count=6), None),
+        ctx(mk(2, title="Luxury apt - wire deposit to secure",
+               body="I am currently overseas. Wire the deposit via Western Union and "
+                    "I will mail the keys.", image_count=0), None),
     ]
     out = be.ClaudeCliBackend(binary="claude").classify(reqs)
     assert len(out) == 2
@@ -216,18 +289,18 @@ def test_live_cheap_but_clean_not_rejected_on_price():
     a cheap-but-clean broker open-house (no hard signal) should not."""
     reqs = [
         # Hard-signal scam: overseas owner + wire deposit before any viewing.
-        (mk(1, title="Beautiful 2BR downtown - must act now",
-            body="I'm currently out of the country and cannot show it in person. "
-                 "Zelle the deposit and first month to hold it and I'll FedEx you "
-                 "the keys. Text my personal WhatsApp to arrange.",
-            image_count=0), None),
+        ctx(mk(1, title="Beautiful 2BR downtown - must act now",
+               body="I'm currently out of the country and cannot show it in person. "
+                    "Zelle the deposit and first month to hold it and I'll FedEx you "
+                    "the keys. Text my personal WhatsApp to arrange.",
+               image_count=0), None),
         # Cheap-but-clean: well under the comp median, but a normal open-house
         # post with no hard scam signal — must NOT be rejected on price alone.
-        (mk(2, title="OPEN THU 7:10pm-7:30pm Spacious 2-1BR, Bright (797 Bush)",
-            body="Open house this Thursday 7:10-7:30pm. Elevator, on-site "
-                 "laundry, cats ok. Stop by the open house or reply here to "
-                 "schedule a showing.", image_count=8),
-         rules.Comp(6000, is_citywide=False)),
+        ctx(mk(2, title="OPEN THU 7:10pm-7:30pm Spacious 2-1BR, Bright (797 Bush)",
+               body="Open house this Thursday 7:10-7:30pm. Elevator, on-site "
+                    "laundry, cats ok. Stop by the open house or reply here to "
+                    "schedule a showing.", image_count=8),
+            rules.Comp(6000, is_citywide=False)),
     ]
     out = be.ClaudeCliBackend(binary="claude").classify(reqs)
     assert len(out) == 2

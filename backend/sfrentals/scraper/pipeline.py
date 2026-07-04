@@ -153,12 +153,35 @@ def _run(client: PoliteClient, backend, dsn: str | None) -> CycleResult:
                                if p.lat is not None and p.lng is not None else None)
                 for p in parsed_list
             }
-            reqs = [(p, persist.comp_median(
+            comps = {p.cl_post_id: persist.comp_median(
                         conn, hoods[p.cl_post_id], p.beds,
-                        rules.COMP_MIN_SAMPLE, rules.COMP_CITYWIDE_MIN_SAMPLE))
-                    for p in parsed_list]
-            verdicts = gate.classify_batch(reqs, backend)
+                        rules.COMP_MIN_SAMPLE, rules.COMP_CITYWIDE_MIN_SAMPLE)
+                     for p in parsed_list}
+            rule_results = {p.cl_post_id: rules.evaluate(p, comps[p.cl_post_id])
+                            for p in parsed_list}
+            sigs = {p.cl_post_id: repost.signature(p.lat, p.lng, p.title, p.body)
+                    for p in parsed_list}
+
+            # Capture image dhashes up front for every non-rule-rejected listing:
+            # ambiguous rows need them for the image-dup signal, persisted rows
+            # reuse them (no re-download). Rule-rejected rows never persist and
+            # aren't gated, so they don't spend the budget.
             img_budget = IMAGE_FETCH_BUDGET  # per-cycle image-download allowance
+            img_hashes: dict[int, list[int]] = {}
+            for p in parsed_list:
+                if rule_results[p.cl_post_id].decision == "reject":
+                    continue
+                img_hashes[p.cl_post_id], img_budget = _capture_images(
+                    client, p.image_urls, p.cl_post_id, img_budget)
+
+            contexts = [
+                persist.build_scam_context(
+                    conn, p, comps[p.cl_post_id], rule_results[p.cl_post_id],
+                    signature=sigs[p.cl_post_id],
+                    image_hashes=img_hashes.get(p.cl_post_id))
+                for p in parsed_list
+            ]
+            verdicts = gate.classify_batch(contexts, backend)
             for parsed, verdict in zip(parsed_list, verdicts):
                 if verdict.decision == "reject":
                     persist.record_rejected(conn, parsed.cl_post_id, verdict)
@@ -168,17 +191,15 @@ def _run(client: PoliteClient, backend, dsn: str | None) -> CycleResult:
                         res.rejected_llm += 1
                     continue
 
-                # Content fingerprints (SIGNALS only): simhash the body and dhash
-                # the first images, within the cycle-wide download budget.
-                image_hashes, img_budget = _capture_images(
-                    client, parsed.image_urls, parsed.cl_post_id, img_budget)
+                # Content fingerprints (SIGNALS only): simhash the body; images
+                # were dhashed up front and are reused here.
                 body_simhash = fingerprint.simhash64(parsed.body or "")
-
                 hood_id = hoods[parsed.cl_post_id]
-                sig = repost.signature(parsed.lat, parsed.lng, parsed.title, parsed.body)
+                sig = sigs[parsed.cl_post_id]
                 group_id = persist.match_repost_group(conn, sig)
                 persist.upsert_listing(conn, parsed, hood_id, sig, group_id,
-                                       body_simhash, image_hashes)
+                                       body_simhash,
+                                       img_hashes.get(parsed.cl_post_id, []))
                 persisted_ids.append(parsed.cl_post_id)
                 res.new += 1
 

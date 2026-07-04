@@ -8,6 +8,7 @@ import structlog
 from ..models import ParsedListing, Verdict
 from . import backend as backend_mod
 from . import llm, rules
+from .context import ScamContext
 
 log = structlog.get_logger(__name__)
 
@@ -24,20 +25,30 @@ def _final(r: rules.RuleResult, v: llm.LLMVerdict | None) -> Verdict:
     return Verdict("pass", "llm", reason, v.confidence)
 
 
-def classify_batch(reqs: list[tuple[ParsedListing, rules.Comp | None]],
+def classify_batch(ctxs: list[ScamContext],
                    backend: backend_mod.Backend) -> list[Verdict]:
-    """Gate a batch of listings, batching the LLM call for the ambiguous ones."""
-    results = [rules.evaluate(li, comp) for li, comp in reqs]
-    ambiguous = [i for i, r in enumerate(results) if r.decision == "ambiguous"]
-    verdicts: list[llm.LLMVerdict | None] = [None] * len(reqs)
+    """Gate a batch of listings, batching the LLM call for the ambiguous ones.
+    The rule outcome rides in each ``ctx.rule`` (computed once by the pipeline)."""
+    ambiguous = [i for i, c in enumerate(ctxs) if c.rule.decision == "ambiguous"]
+    verdicts: list[llm.LLMVerdict | None] = [None] * len(ctxs)
     if ambiguous:
-        for i, v in zip(ambiguous, backend.classify([reqs[i] for i in ambiguous])):
+        for i, v in zip(ambiguous, backend.classify([ctxs[i] for i in ambiguous])):
             verdicts[i] = v
-    return [_final(results[i], verdicts[i]) for i in range(len(reqs))]
+            if v.signals:  # audit trail for calibration tuning
+                log.info("llm_signals", post_id=ctxs[i].listing.cl_post_id,
+                         reason=v.reason_code, signals=v.signals)
+    return [_final(ctxs[i].rule, verdicts[i]) for i in range(len(ctxs))]
 
 
 def classify(listing: ParsedListing, comp: rules.Comp | None = None,
              llm_client=None) -> Verdict:
-    """Single-listing convenience wrapper (SDK/api path). See classify_batch."""
+    """Single-listing convenience wrapper (SDK/api path). See classify_batch.
+
+    Builds a bare context (no corpus dup signals — those need the DB); the
+    pipeline path assembles the full evidence via persist.build_scam_context."""
+    ppsf = (listing.price / listing.sqft
+            if listing.price and listing.sqft else None)
+    ctx = ScamContext(listing, comp, rules.evaluate(listing, comp),
+                      price_per_sqft=ppsf)
     backend = backend_mod.ApiBackend(client=llm_client)
-    return classify_batch([(listing, comp)], backend)[0]
+    return classify_batch([ctx], backend)[0]

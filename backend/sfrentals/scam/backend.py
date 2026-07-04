@@ -29,14 +29,17 @@ from typing import Protocol
 import structlog
 
 from ..config import settings
-from ..models import ParsedListing
 from . import llm
-from . import rules
+from .context import ScamContext
 
 log = structlog.get_logger(__name__)
 
 _PLACEHOLDER_KEY = "sk-ant-..."  # the .env.example stand-in
-Req = tuple[ParsedListing, rules.Comp | None]
+
+# Vision is API-backend-only: at most this many image-bearing listings attach
+# photos per batch (each capped at llm.MAX_IMAGES_PER_LISTING) so a busy cycle
+# can't balloon token cost. The remainder go text-only.
+MAX_IMAGE_LISTINGS_PER_BATCH = 10
 
 
 class BackendError(RuntimeError):
@@ -44,39 +47,50 @@ class BackendError(RuntimeError):
 
 
 class Backend(Protocol):
-    def classify(self, reqs: list[Req]) -> list[llm.LLMVerdict]:
+    def classify(self, ctxs: list[ScamContext]) -> list[llm.LLMVerdict]:
         ...
 
 
 class ApiBackend:
-    """Anthropic SDK path — one structured call per listing."""
+    """Anthropic SDK path — one structured call per listing. Attaches listing
+    photos for price-driven ambiguity only, under both vision caps."""
 
     def __init__(self, client=None):
         self._client = client
 
-    def classify(self, reqs: list[Req]) -> list[llm.LLMVerdict]:
-        return [llm.classify(li, comp, client=self._client) for li, comp in reqs]
+    def classify(self, ctxs: list[ScamContext]) -> list[llm.LLMVerdict]:
+        out, image_budget = [], MAX_IMAGE_LISTINGS_PER_BATCH
+        for ctx in ctxs:
+            attach = ctx.vision_eligible and bool(ctx.image_urls) and image_budget > 0
+            if attach:
+                image_budget -= 1
+            out.append(llm.classify(ctx, client=self._client, attach_images=attach))
+        return out
 
 
 # --- claude-cli batch prompt (shares llm._SYSTEM + llm._prompt with the API path) ---
+# The single batched `claude -p` call is TEXT-ONLY: tool-enabled -p (needed to
+# attach images) is a reliability risk in the unattended LaunchAgent, so vision
+# stays on the API backend. The CLI still gets per-listing photo metadata (count
+# + image-dup signal) — rendered inline by llm._prompt.
 _CLI_INSTRUCTIONS = (
     "Classify EACH of the {n} listings below. Judge near-identical listings "
     "CONSISTENTLY: same broker, title format, or open-house series must not get "
     "contradictory verdicts within this batch. Reply with ONLY a JSON array of "
     "{n} objects in the same order — no prose, no markdown fences — each: "
     '{{"verdict": "clean"|"scam", "confidence": <0-1>, '
-    '"reason_code": "<short_snake_case>"}}.'
+    '"reason_code": "<short_snake_case>", "signals": ["<corroborating_signal>", ...]}}.'
 )
 
 
-def _batch_prompt(reqs: list[Req]) -> str:
+def _batch_prompt(ctxs: list[ScamContext]) -> str:
     blocks = [
-        f"===== LISTING {i} =====\n{llm._prompt(li, comp)}"
-        for i, (li, comp) in enumerate(reqs)
+        f"===== LISTING {i} =====\n{llm._prompt(ctx)}"
+        for i, ctx in enumerate(ctxs)
     ]
     return "\n\n".join([
         llm._SYSTEM,
-        _CLI_INSTRUCTIONS.format(n=len(reqs)),
+        _CLI_INSTRUCTIONS.format(n=len(ctxs)),
         *blocks,
     ])
 
@@ -100,16 +114,16 @@ class ClaudeCliBackend:
         self._model = model or settings.llm_model
         self._timeout = timeout_s if timeout_s is not None else settings.claude_cli_timeout_s
 
-    def classify(self, reqs: list[Req]) -> list[llm.LLMVerdict]:
-        failopen = [llm.FAILOPEN] * len(reqs)
+    def classify(self, ctxs: list[ScamContext]) -> list[llm.LLMVerdict]:
+        failopen = [llm.FAILOPEN] * len(ctxs)
         try:
             proc = subprocess.run(
-                [self._bin, "-p", _batch_prompt(reqs),
+                [self._bin, "-p", _batch_prompt(ctxs),
                  "--model", self._model, "--output-format", "json"],
                 capture_output=True, text=True, timeout=self._timeout,
             )
         except subprocess.TimeoutExpired:
-            log.warning("cli_timeout", n=len(reqs))
+            log.warning("cli_timeout", n=len(ctxs))
             return failopen
         except OSError as exc:  # binary vanished mid-run, etc.
             log.warning("cli_spawn_error", err=str(exc))
@@ -118,7 +132,7 @@ class ClaudeCliBackend:
         if proc.returncode != 0:
             log.warning("cli_nonzero_exit", code=proc.returncode, err=proc.stderr[:500])
             return failopen
-        return self._parse(proc.stdout, len(reqs))
+        return self._parse(proc.stdout, len(ctxs))
 
     @staticmethod
     def _parse(stdout: str, n: int) -> list[llm.LLMVerdict]:
