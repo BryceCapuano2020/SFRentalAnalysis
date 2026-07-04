@@ -241,7 +241,6 @@ export function useDelistedListings(
 // flow through the global filters; run-invalidation applies (key not static).
 import { get } from './http';
 import { USE_MOCK } from './index';
-import { mockMethodology, mockNegotiation } from './mock/client';
 import type {
   MethodologyResponse,
   NegotiationFilter,
@@ -255,7 +254,7 @@ export function useNegotiation(
     queryKey: ['negotiation', f],
     queryFn: () =>
       USE_MOCK
-        ? mockNegotiation(f)
+        ? import('./mock/client').then((m) => m.mockNegotiation(f))
         : get<NegotiationResponse>('/stats/negotiation', f),
     staleTime: STALE,
   });
@@ -268,7 +267,7 @@ export function useMethodology(): UseQueryResult<MethodologyResponse> {
     queryKey: ['methodology'],
     queryFn: () =>
       USE_MOCK
-        ? mockMethodology()
+        ? import('./mock/client').then((m) => m.mockMethodology())
         : get<MethodologyResponse>('/meta/methodology'),
     staleTime: Infinity,
     retry: false, // static endpoint — fail fast to the error state, no retry spin
