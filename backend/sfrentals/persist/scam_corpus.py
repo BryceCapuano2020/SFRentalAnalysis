@@ -46,6 +46,34 @@ def match_repost_group(conn: psycopg.Connection, signature: str | None) -> uuid.
     return None
 
 
+def repost_group_shape(conn: psycopg.Connection, group_id) -> dict:
+    """Shape of an ALREADY-ASSIGNED repost_group's full membership (sweep.py's
+    ring guardrail (a)): distinct neighborhoods, price spread, and whether any
+    two members' active windows overlap or share a posting date. Needed
+    because match_repost_group groups CONCURRENT duplicates (a template farm
+    posting one unit as many "different" ones at once) the same way it chains
+    SEQUENTIAL relists (one unit reposted over time) -- this distinguishes
+    them. A member's active window is [posted_at or first_seen, delisted_at or
+    now]. Never mints a group id (match_repost_group owns that)."""
+    rows = conn.execute(
+        "SELECT neighborhood_id, price, posted_at, first_seen, delisted_at "
+        "FROM listings WHERE repost_group_id = %s",
+        (group_id,),
+    ).fetchall()
+    hoods = {h for h, _, _, _, _ in rows if h is not None}
+    prices = [p for _, p, _, _, _ in rows if p is not None]
+    spans = [(posted or seen, delisted or datetime.now(timezone.utc))
+             for _, _, posted, seen, delisted in rows]
+    concurrent = any(
+        (s1 <= e2 and s2 <= e1) or s1.date() == s2.date()
+        for i, (s1, e1) in enumerate(spans)
+        for s2, e2 in spans[i + 1:]
+    )
+    return {"n_distinct_hoods": len(hoods),
+            "price_spread": (max(prices) - min(prices)) if prices else 0,
+            "concurrent": concurrent}
+
+
 def backfill_repost_groups(conn: psycopg.Connection) -> int:
     """Idempotently group EXISTING active duplicates that predate concurrent-
     listing matching. Within each geohash cell, union active listings whose

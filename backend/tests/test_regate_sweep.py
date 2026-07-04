@@ -155,6 +155,49 @@ def test_hidden_and_delisted_excluded(db):
     assert _ids(db) == [99]
 
 
+def test_dup_driven_candidate_enters_review_at_plausible_price(db):
+    # Mature hood_a 1BR bucket so the below-market band sits well below this pair.
+    for i, price in enumerate([3000, 3200, 2900, 3100]):
+        _persist(db, mk(pid=i + 1, price=price, beds=1))
+    # Same coords + body -> real repost_group, at a >FARM_PRICE_SPREAD spread
+    # (the live incident's shape) -- but BOTH prices are plausible, nowhere
+    # near the below-market band, so only the new dup-driven source catches it.
+    _persist(db, mk(pid=80, price=3050, beds=1, body=_LONG_BODY))
+    _persist(db, mk(pid=81, price=3600, beds=1, body=_LONG_BODY))  # links to 80's group
+    db.execute("UPDATE listings SET repost_group_id = NULL WHERE cl_post_id <> ALL(%s)",
+              ([80, 81],))
+    ids = _ids(db)
+    assert 80 in ids and 81 in ids
+    bands = _bands(db)
+    assert bands[80] == "dup_corroborated_review"
+    assert bands[81] == "dup_corroborated_review"
+
+
+def test_dup_driven_candidate_respects_ttl_and_cap(db, monkeypatch):
+    monkeypatch.setattr(sweep, "settings",
+                        dataclasses.replace(sweep.settings, regate_batch_cap=1))
+    for i, price in enumerate([3000, 3200, 2900, 3100]):
+        _persist(db, mk(pid=i + 1, price=price, beds=1))
+    _persist(db, mk(pid=99, price=1000, beds=1))  # older below-market candidate
+    _persist(db, mk(pid=80, price=3050, beds=1, body=_LONG_BODY))
+    _persist(db, mk(pid=81, price=3600, beds=1, body=_LONG_BODY))  # links to 80's group
+    db.execute("UPDATE listings SET repost_group_id = NULL WHERE cl_post_id <> ALL(%s)",
+              ([80, 81],))
+    db.execute("UPDATE listings SET first_seen = now() - interval '2 days' WHERE cl_post_id = 99")
+    # Same governor as the price band: cap=1 keeps only the oldest across BOTH
+    # sources combined.
+    assert _ids(db) == [99]
+    # TTL: a dup candidate reviewed recently is skipped like any other row.
+    monkeypatch.setattr(sweep, "settings",
+                        dataclasses.replace(sweep.settings, regate_batch_cap=20))
+    db.execute("UPDATE listings SET llm_regated_at = now() WHERE cl_post_id = 80")
+    ids = _ids(db)
+    assert 80 not in ids and 81 in ids
+    db.execute("UPDATE listings SET llm_regated_at = now() - interval '8 days' "
+               "WHERE cl_post_id = 80")
+    assert 80 in _ids(db)  # TTL lapsed → eligible again
+
+
 # --- LLM band review --------------------------------------------------------
 
 def _band_fixture(db):
@@ -255,14 +298,54 @@ def test_ring_condemns_different_hood_sibling(db):
         "SELECT hidden_reason FROM listings WHERE cl_post_id=2").fetchone()[0] == "scam_ring_cl"
 
 
-def test_ring_skips_same_repost_group_sibling(db):
-    # Same coords + body → same repost_group (same unit relisted): guardrail (a).
+def test_ring_condemns_farm_shaped_group_sibling(db):
+    # The live incident's exact shape: same repost_group (both currently active
+    # → CONCURRENT), one hood, $510 spread -- price spread alone must suffice
+    # (no second hood needed). Guardrail (a) no longer flat-skips this.
+    _persist(db, mk(pid=1, price=2245, beds=2, body=_LONG_BODY))
+    _persist(db, mk(pid=2, price=2755, beds=2, body=_LONG_BODY))  # links to group
+    _flag(db, 1)
+    assert sweep.condemn_scam_rings(db) == [(1, 2)]
+    assert db.execute(
+        "SELECT hidden_reason FROM listings WHERE cl_post_id=2").fetchone()[0] == "scam_ring_group"
+
+
+def test_ring_skips_sequential_relist_group_sibling(db):
+    # Same repost_group, same hood, same price -- but SEQUENTIAL: pid 1's
+    # active window ended well before pid 2 posted (different calendar days,
+    # no overlap), the textbook "same unit relisted later" case. Guardrail (a)
+    # still skips a relist-shaped group.
     _persist(db, mk(pid=1, price=4000, beds=2, body=_LONG_BODY))
-    _persist(db, mk(pid=2, price=3500, beds=2, body=_LONG_BODY))  # links to group
+    db.execute(
+        "UPDATE listings SET posted_at = now() - interval '20 days', "
+        "first_seen = now() - interval '20 days', "
+        "delisted_at = now() - interval '10 days' WHERE cl_post_id = 1")
+    _persist(db, mk(pid=2, price=4000, beds=2, body=_LONG_BODY))  # links to group
+    db.execute(
+        "UPDATE listings SET posted_at = now() - interval '2 days', "
+        "first_seen = now() - interval '2 days' WHERE cl_post_id = 2")
     _flag(db, 1)
     assert sweep.condemn_scam_rings(db) == []
     assert db.execute(
         "SELECT hidden_at FROM listings WHERE cl_post_id=2").fetchone()[0] is None
+
+
+def test_ring_fanout_cap_limits_siblings_per_seed(db, monkeypatch):
+    monkeypatch.setattr(sweep, "settings",
+                        dataclasses.replace(sweep.settings, ring_condemn_cap=1))
+    _persist(db, mk(pid=1, price=4000, beds=2, body=_LONG_BODY))
+    _flag(db, 1)
+    _persist(db, mk(pid=2, price=1585, beds=2, lat=HOOD_B[0], lng=HOOD_B[1],
+                    body=_LONG_BODY))
+    _persist(db, mk(pid=3, price=1600, beds=2, lat=HOOD_B[0], lng=HOOD_B[1],
+                    body=_LONG_BODY))
+    condemned = sweep.condemn_scam_rings(db)
+    assert len(condemned) == 1  # cap honored even though both 2 and 3 qualify
+    hidden_ids = {hid for _, hid in condemned}
+    survivor = ({2, 3} - hidden_ids).pop()
+    assert db.execute(
+        "SELECT hidden_at FROM listings WHERE cl_post_id=%s", (survivor,)
+    ).fetchone()[0] is None
 
 
 def test_ring_skips_same_hood_same_price_sibling(db):

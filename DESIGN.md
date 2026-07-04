@@ -201,6 +201,22 @@ listing.
 median matview (self-referential but bootstrapped: until enough data, price rule
 is disabled and only language/photo signals apply).
 
+**Second-look sweep** (`sweep.py`, cheapest-first per cycle): (1) extreme-tier
+auto-hide against matured comps; (2) scam-ring condemnation — a near-dup
+sibling (body simhash Hamming ≤3) of a Craigslist-flagged (ground-truth)
+listing is soft-hidden as `scam_ring_cl`, UNLESS it shares the flagged post's
+`repost_group_id`, in which case the GROUP's shape decides rather than a flat
+skip: `match_repost_group` links CONCURRENT template-farm duplicates the same
+way it chains true sequential relists, so a farm-shaped group (concurrent
+members, spanning ≥2 hoods or a >`FARM_PRICE_SPREAD` ask — price spread alone
+suffices) is condemned as `scam_ring_group`, while a relist-shaped group
+(sequential, one hood, one price) keeps the skip. Fan-out is capped
+(`ring_condemn_cap`) per flagged seed per cycle. (3) LLM band re-review — the
+below-market ambiguous band, PLUS any active listing whose own stored
+fingerprint is farm-shaped-duplicated (tagged `dup_corroborated_review`)
+regardless of price, so a template-farm listing sitting at a plausible price
+still gets a second look; both sources share one TTL/cap/ordering governor.
+
 ---
 
 ## 6. Scam persistence tradeoff (explicit)

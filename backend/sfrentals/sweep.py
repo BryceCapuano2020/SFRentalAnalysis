@@ -9,9 +9,15 @@ cheapest-first so the expensive LLM never re-reviews a row a cheaper pass hid:
 1. Extreme-tier auto-hide  — persist.regate_below_market (<=25% of a mature hood
    median; deterministic, free).
 2. Scam-ring condemnation  — near-dup siblings of CL-flagged (ground-truth) scams
-   (simhash band match; free).
-3. LLM band re-review      — the ambiguous below-market band, one batched call,
-   rate-limited by a 7-day per-listing TTL and a per-cycle cap.
+   (simhash band match; free). A candidate sharing the flagged seed's
+   repost_group is shape-tested rather than flat-skipped: a farm-shaped group
+   (concurrent members, >=2 hoods or a >FARM_PRICE_SPREAD ask) is condemned
+   too — repost-group matching links concurrent template-farm duplicates the
+   same way it chains true sequential relists.
+3. LLM band re-review      — the ambiguous below-market band PLUS active
+   listings whose stored fingerprint is farm-shaped-duplicated regardless of
+   price, one batched call, rate-limited by a 7-day per-listing TTL and a
+   per-cycle cap.
 
 Orchestration lives here (pipeline.py just calls ``run_sweep``); the pure DB
 primitives it composes live in persist.py.
@@ -32,7 +38,7 @@ from .scam import fingerprint, gate, rules
 from .scam.rules import (BELOW_MARKET_AMBIGUOUS_FACTOR,
                          BELOW_MARKET_CITYWIDE_FACTOR,
                          BELOW_MARKET_REJECT_FACTOR, COMP_CITYWIDE_MIN_SAMPLE,
-                         COMP_MIN_SAMPLE)
+                         COMP_MIN_SAMPLE, FARM_PRICE_SPREAD)
 
 log = structlog.get_logger(__name__)
 
@@ -46,6 +52,9 @@ log = structlog.get_logger(__name__)
 # - flag lookback: only chase ring siblings off RECENTLY flagged listings —
 #   this runs every cycle, so incremental coverage is enough and the window
 #   bounds the fan-out.
+# - ring condemn cap: a single flagged seed condemns at most this many siblings
+#   per cycle — a fan-out governor mirroring the batch cap above; anything
+#   beyond it is logged and left for the next cycle rather than mass-hidden.
 
 # The stored listings columns needed to rebuild a text-only ParsedListing +
 # assemble its ScamContext (no image_urls are stored — contexts are text-only,
@@ -75,10 +84,18 @@ def condemn_scam_rings(conn: psycopg.Connection) -> list[tuple[int, int]]:
     A template FARM reposts that same body as many different "units", so a
     near-dup sibling (simhash Hamming <= threshold) is guilt by association —
     with two guardrails against over-rotating onto legitimate reposts:
-      (a) NOT the flagged post's repost_group — same group is plausibly the same
-          unit legitimately relisted, not a ring; and
-      (b) it differs in neighborhood OR price — same-everything is repost-chain
-          territory (the same ad re-posted), not ring evidence.
+      (a) sharing the flagged post's repost_group is NOT a flat skip —
+          match_repost_group groups CONCURRENT template-farm duplicates the
+          same way it chains true SEQUENTIAL relists (persist.match_repost_group
+          docstring), so the group's own SHAPE decides: a farm-shaped group
+          (rules.is_ring_shaped — concurrent members, >=2 hoods or a
+          >FARM_PRICE_SPREAD ask) is condemned as 'scam_ring_group'; a
+          relist-shaped group (sequential, one hood, one price) keeps the skip.
+      (b) for candidates OUTSIDE the flagged post's group: it differs in
+          neighborhood OR price — same-everything is repost-chain territory
+          (the same ad re-posted), not ring evidence.
+    Each flagged seed condemns at most settings.ring_condemn_cap siblings per
+    cycle (fan-out cap; excess is logged, not hidden, and picked up next cycle).
     Bounded to listings flagged within settings.cl_flag_lookback_days (incremental
     per cycle). Returns (flagged_id, hidden_id) pairs."""
     flagged = conn.execute(
@@ -99,47 +116,104 @@ def condemn_scam_rings(conn: psycopg.Connection) -> list[tuple[int, int]]:
             "AND (sh_band0 = %s OR sh_band1 = %s OR sh_band2 = %s OR sh_band3 = %s)",
             (fid, b0, b1, b2, b3),
         ).fetchall()
+        group_shape: dict | None = None  # lazy, one lookup per flagged seed
+        fanout = 0
         for sid, shood, sprice, sgroup, ssh in siblings:
             if fingerprint.hamming(ssh, fsh) > fingerprint.BODY_HAMMING_THRESHOLD:
                 continue
             if fgroup is not None and sgroup is not None and fgroup == sgroup:
-                continue  # guardrail (a): same unit relisted, not a ring
-            if shood == fhood and sprice == fprice:
-                continue  # guardrail (b): same-everything → repost chain
-            for hid in persist.hide_listings(conn, [sid], "scam_ring_cl"):
+                if group_shape is None:
+                    group_shape = persist.repost_group_shape(conn, fgroup)
+                if not rules.is_ring_shaped(group_shape):
+                    continue  # relist-shaped: same unit relisted, not a ring
+                reason = "scam_ring_group"
+            else:
+                if shood == fhood and sprice == fprice:
+                    continue  # guardrail (b): same-everything → repost chain
+                reason = "scam_ring_cl"
+            if fanout >= settings.ring_condemn_cap:
+                log.info("scam_ring_fanout_capped", flagged=fid, candidate=sid)
+                continue
+            for hid in persist.hide_listings(conn, [sid], reason):
                 condemned.append((fid, hid))
-                log.info("scam_ring_cl", flagged=fid, hidden=hid)
+                fanout += 1
+                log.info(reason, flagged=fid, hidden=hid)
     return condemned
 
 
 # --- Pass 3: LLM re-review of the below-market suspect band -----------------
 
 def _band_candidates(conn: psycopg.Connection) -> list[tuple]:
-    """Select ACTIVE visible listings whose CURRENT price now sits in an
-    ambiguous below-market band, computed set-wise against the SAME mature-bucket
-    medians ``regate_below_market`` uses (the two must stay consistent — both
-    built from ``comps.hood_beds_median_cte``):
+    """Select ACTIVE visible listings due for LLM re-review, from two sources
+    sharing one TTL/cap/ordering governor (skip rows re-reviewed within
+    settings.regate_review_ttl_days; cap at settings.regate_batch_cap,
+    oldest-first by first_seen so the backlog drains deterministically):
 
-      * hood band  — the listing's neighborhood x beds bucket is mature and price
-        is in (REJECT, AMBIGUOUS) x hood median: below REJECT is already the
-        extreme-tier auto-hide's job, above AMBIGUOUS is plainly fine.
-      * citywide band — no mature hood bucket, and price < CITYWIDE x a mature
-        citywide beds median (the thin-hood fallback the ingest rules use).
-
-    Skips rows re-reviewed within settings.regate_review_ttl_days; caps at
-    settings.regate_batch_cap, oldest-first by first_seen so the backlog
-    drains deterministically."""
+      * below-market band — CURRENT price sits in an ambiguous band, computed
+        set-wise against the SAME mature-bucket medians ``regate_below_market``
+        uses (the two must stay consistent — both built from
+        ``comps.hood_beds_median_cte``):
+          - hood band: the neighborhood x beds bucket is mature and price is in
+            (REJECT, AMBIGUOUS) x hood median (below REJECT is already the
+            extreme-tier auto-hide's job; above AMBIGUOUS is plainly fine).
+          - citywide band: no mature hood bucket, and price < CITYWIDE x a
+            mature citywide beds median (the thin-hood fallback ingest uses).
+      * dup-driven, ANY price — the listing's OWN stored fingerprint is
+        farm-shaped-duplicated (same evidence rules.is_farm_shaped /
+        persist.body_dup_signal / persist.repost_group_signal look for, but
+        computed here as one bulk SQL query over the indexed sh_band*/
+        repost_group_id columns instead of looping those per-row signal
+        queries over the whole active corpus): body near-dups (band-equality
+        prefilter, exact Hamming via bit_count) spanning >=2 hoods or a
+        >FARM_PRICE_SPREAD ask, or a repost_group with that same shape. Tagged
+        'dup_corroborated_review' (distinct from the price-band tags) so a
+        template-farm listing sitting at a plausible price still gets a
+        second look, and its verdict is attributable to this source."""
     return conn.execute(
         f"""
         WITH hood AS ({comps.hood_beds_median_cte('comp_min')}),
-        city AS ({comps.citywide_beds_median_cte('city_min')})
+        city AS ({comps.citywide_beds_median_cte('city_min')}),
+        body_dup AS (
+          SELECT a.cl_post_id AS pid
+          FROM listings a
+          JOIN listings b ON a.cl_post_id <> b.cl_post_id
+            AND (a.sh_band0 = b.sh_band0 OR a.sh_band1 = b.sh_band1
+                 OR a.sh_band2 = b.sh_band2 OR a.sh_band3 = b.sh_band3)
+            AND bit_count((a.body_simhash # b.body_simhash)::bit(64)) <= %(hamming)s
+          WHERE a.delisted_at IS NULL AND a.hidden_at IS NULL AND a.body_simhash IS NOT NULL
+            AND b.delisted_at IS NULL AND b.hidden_at IS NULL AND b.body_simhash IS NOT NULL
+          GROUP BY a.cl_post_id
+          HAVING count(DISTINCT b.neighborhood_id) >= 2
+              OR max(b.price) - min(b.price) > %(farm_spread)s
+        ),
+        repost_shape AS (
+          SELECT repost_group_id, count(*) AS n,
+                 count(DISTINCT neighborhood_id) AS n_hoods,
+                 max(price) - min(price) AS price_spread
+          FROM listings
+          WHERE delisted_at IS NULL AND hidden_at IS NULL AND repost_group_id IS NOT NULL
+          GROUP BY repost_group_id
+        ),
+        repost_dup AS (
+          SELECT l2.cl_post_id AS pid
+          FROM listings l2 JOIN repost_shape rs ON rs.repost_group_id = l2.repost_group_id
+          WHERE rs.n > 1 AND (rs.n_hoods >= 2 OR rs.price_spread > %(farm_spread)s)
+        ),
+        dup_ids AS (SELECT pid FROM body_dup UNION SELECT pid FROM repost_dup)
         SELECT {_CANDIDATE_COLS}, l.first_seen,
                CASE WHEN h.neighborhood_id IS NOT NULL
-                    THEN 'below_market_review' ELSE 'below_market_citywide' END,
+                      AND l.price >  %(reject)s * h.median
+                      AND l.price <  %(ambiguous)s * h.median
+                    THEN 'below_market_review'
+                    WHEN h.neighborhood_id IS NULL AND c.beds IS NOT NULL
+                      AND l.price < %(citywide)s * c.median
+                    THEN 'below_market_citywide'
+                    ELSE 'dup_corroborated_review' END,
                CASE WHEN h.neighborhood_id IS NOT NULL THEN h.median ELSE c.median END
         FROM listings l
         LEFT JOIN hood h ON h.neighborhood_id = l.neighborhood_id AND h.beds = l.beds
         LEFT JOIN city c ON c.beds = l.beds
+        LEFT JOIN dup_ids d ON d.pid = l.cl_post_id
         WHERE l.delisted_at IS NULL AND l.hidden_at IS NULL AND l.price IS NOT NULL
           AND (l.llm_regated_at IS NULL OR l.llm_regated_at < now() - %(ttl)s)
           AND (
@@ -148,6 +222,7 @@ def _band_candidates(conn: psycopg.Connection) -> list[tuple]:
                    AND l.price <  %(ambiguous)s * h.median)
              OR (h.neighborhood_id IS NULL AND c.beds IS NOT NULL
                    AND l.price < %(citywide)s * c.median)
+             OR d.pid IS NOT NULL
           )
         ORDER BY l.first_seen ASC
         LIMIT %(cap)s
@@ -159,6 +234,8 @@ def _band_candidates(conn: psycopg.Connection) -> list[tuple]:
             "citywide": BELOW_MARKET_CITYWIDE_FACTOR,
             "ttl": timedelta(days=settings.regate_review_ttl_days),
             "cap": settings.regate_batch_cap,
+            "hamming": fingerprint.BODY_HAMMING_THRESHOLD,
+            "farm_spread": FARM_PRICE_SPREAD,
         },
     ).fetchall()
 
@@ -166,7 +243,9 @@ def _band_candidates(conn: psycopg.Connection) -> list[tuple]:
 def _to_context(conn: psycopg.Connection, row: tuple):
     """Rebuild a text-only ScamContext from a stored candidate row. The rule is
     forced to the matching band code as 'ambiguous' so build_scam_context runs
-    the corpus dup/repost queries and the batched gate routes it to the LLM."""
+    the corpus dup/repost queries and the batched gate routes it to the LLM.
+    median is NULL for a 'dup_corroborated_review' row with no mature comp
+    bucket (it entered on dup shape, not price) — comp is None in that case."""
     (pid, subarea, url, title, body, price, beds, baths, sqft, hood_raw, lat,
      lng, image_count, attrs, posted_at, _nid, signature, image_hashes,
      _first_seen, band, median) = row
@@ -175,7 +254,8 @@ def _to_context(conn: psycopg.Connection, row: tuple):
         price=price, beds=beds, baths=float(baths) if baths is not None else None,
         sqft=sqft, hood_raw=hood_raw, lat=lat, lng=lng,
         image_count=image_count or 0, attrs=attrs or {}, posted_at=posted_at)
-    comp = rules.Comp(round(median), is_citywide=(band == "below_market_citywide"))
+    comp = (rules.Comp(round(median), is_citywide=(band == "below_market_citywide"))
+            if median is not None else None)
     rule = rules.RuleResult("ambiguous", band)
     return persist.build_scam_context(conn, listing, comp, rule,
                                       signature=signature, image_hashes=image_hashes)

@@ -336,3 +336,19 @@ def is_farm_shaped(body_dup: dict, image_dup: dict, repost_group: dict) -> bool:
             or repost_group.get("price_spread", 0) > FARM_PRICE_SPREAD):
         return True
     return False
+
+
+def is_ring_shaped(group_shape: dict) -> bool:
+    """True when a CL-flagged seed's shared repost_group (sweep.py's guardrail
+    (a)) is farm-shaped rather than a legit sequential relist: repost-group
+    matching links CONCURRENT duplicates (a farm posting one unit as many at
+    once) the same way it chains sequential relists (one unit reposted over
+    time), so group membership alone can't tell them apart -- concurrency must
+    be checked too, unlike is_farm_shaped above. Requires BOTH: members whose
+    active windows overlap (or share a posting date), AND either >=2 hoods or
+    a >FARM_PRICE_SPREAD ask -- price spread alone suffices (the live incident:
+    two concurrent posts, one hood, $510 apart). ``group_shape`` is
+    persist.repost_group_shape's {n_distinct_hoods, price_spread, concurrent}."""
+    return bool(group_shape.get("concurrent")) and (
+        group_shape.get("n_distinct_hoods", 0) >= 2
+        or group_shape.get("price_spread", 0) > FARM_PRICE_SPREAD)
