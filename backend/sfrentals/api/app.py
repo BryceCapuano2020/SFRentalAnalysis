@@ -22,6 +22,9 @@ def _configure(conn: psycopg.Connection) -> None:
     backend; runs once per new pooled connection. Commit exits the implicit
     transaction so the connection returns to the pool clean."""
     conn.execute("SET statement_timeout = '8s'")
+    # market()/listings window + percentile sorts benefit from more sort/hash
+    # memory than the 4MB default; 16MB/conn is safe at pool max_size=8 (128MB).
+    conn.execute("SET work_mem = '16MB'")
     conn.commit()
 
 
