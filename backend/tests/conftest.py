@@ -17,7 +17,7 @@ from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 import pytest
 
-from sfrentals import migrate
+from sfrentals import migrate, persist
 from sfrentals.config import settings
 from sfrentals.geo import neighborhoods
 
@@ -94,7 +94,15 @@ def _api_pool(_schema):
 
 @pytest.fixture
 def db(_schema, _api_pool) -> psycopg.Connection:
-    """A connection with the mutable tables truncated before/after each test.
+    """A connection with the mutable tables truncated, and the derived matviews
+    reset to match, before each test.
+
+    The matviews (mv_price_trends, mv_neighborhood_stats, mv_delist_norms) are
+    read-only projections of the mutable tables but aren't touched by TRUNCATE,
+    so a prior test's REFRESH can otherwise leak stale rows into a later test
+    that reads a matview without refreshing it itself. Committing the truncate
+    first, separately from the refresh, keeps refresh_matviews' internal
+    first-run rollback (see persist.py) from ever undoing the truncate.
 
     Hard-fails (never skips) if the DSN's dbname is not `*_test`, so a
     misconfiguration can never truncate app data."""
@@ -102,6 +110,8 @@ def db(_schema, _api_pool) -> psycopg.Connection:
         raise RuntimeError(f"Refusing to TRUNCATE non-test database: {_schema!r}")
     conn = psycopg.connect(_schema)
     conn.execute(f"TRUNCATE {', '.join(MUTABLE_TABLES)} RESTART IDENTITY CASCADE")
+    conn.commit()
+    persist.refresh_matviews(conn)
     conn.commit()
     try:
         yield conn
