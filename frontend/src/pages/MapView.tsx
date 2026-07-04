@@ -3,7 +3,7 @@
 // app. Basemap: CARTO light raster (free, OSM+CARTO attribution).
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import maplibregl from 'maplibre-gl';
 import type {
   GeoJSONSource,
@@ -49,6 +49,7 @@ interface Hover {
 }
 
 export function MapView() {
+  const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const bedsRaw = params.get('beds');
   const minPrice = params.get('min_price') ?? '';
@@ -75,6 +76,10 @@ export function MapView() {
   const { data: listings, isLoading, isError } = useListingsGeo(filter);
   const { data: hoods } = useNeighborhoodsGeo();
   const scale = useMemo(() => rentScale(hoods), [hoods]);
+
+  // Read inside the once-registered map click handler below without going stale.
+  const filterRef = useRef(filter);
+  filterRef.current = filter;
 
   const [showChoropleth, setShowChoropleth] = useState(true);
   const [hover, setHover] = useState<Hover | null>(null);
@@ -163,7 +168,22 @@ export function MapView() {
           y: e.point.y,
         });
       });
-      map.on('mouseleave', 'hood-fill', () => setHover(null));
+      map.on('mouseenter', 'hood-fill', setCursor('pointer'));
+      map.on('mouseleave', 'hood-fill', () => {
+        setHover(null);
+        map.getCanvas().style.cursor = '';
+      });
+
+      // Drill through to Listings pre-filtered by this neighborhood (+ beds,
+      // if the map's beds filter is set).
+      map.on('click', 'hood-fill', (e: MapLayerMouseEvent) => {
+        const p = e.features?.[0]?.properties as Record<string, unknown> | undefined;
+        if (!p) return;
+        const qs = new URLSearchParams({ hood: String(p.id) });
+        const beds = filterRef.current.beds;
+        if (beds !== undefined) qs.set('beds', String(beds));
+        navigate(`/listings?${qs.toString()}`);
+      });
 
       setReady(true);
     });

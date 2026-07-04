@@ -3,8 +3,9 @@
 // neighborhood, beds mix under budget, and median size vs the whole market.
 // State is URL-serialized like the dashboard filters (DESIGN.md §9).
 
-import { useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useEffect, useMemo, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import type { ECElementEvent } from 'echarts';
 import { Chart } from '../components/Chart';
 import { AsyncState, Card } from '../components/ui';
 import {
@@ -19,6 +20,7 @@ import { bedsLabel, fmtInt, fmtPct, fmtUsd } from '../utils/format';
 
 export function Budget() {
   const { state, update } = useBudgetState();
+  const navigate = useNavigate();
   const [params] = useSearchParams();
   const [draft, setDraft] = useState(String(state.maxPrice));
 
@@ -46,6 +48,25 @@ export function Budget() {
     max_price: state.maxPrice,
     beds: state.beds,
   });
+
+  // Bar click → pre-filtered Listings. The chart's y-axis category is the
+  // neighborhood name; resolve it back to an id via the source response.
+  // Memoized so echarts-for-react doesn't rebind listeners on every keystroke.
+  const hoodBarEvents = useMemo(
+    () => ({
+      click: (p: ECElementEvent) => {
+        const hood = data?.neighborhoods.find((h) => h.name === p.name);
+        if (!hood) return;
+        const qs = new URLSearchParams({
+          hood: String(hood.neighborhood_id),
+          max: String(state.maxPrice),
+        });
+        if (state.beds !== undefined) qs.set('beds', String(state.beds));
+        navigate(`/listings?${qs.toString()}`);
+      },
+    }),
+    [data, state.maxPrice, state.beds, navigate],
+  );
 
   return (
     <div>
@@ -135,7 +156,11 @@ export function Budget() {
                   isError={false}
                   isEmpty={!data.neighborhoods.length || data.affordable === 0}
                 >
-                  <Chart option={budgetHoodOption(data)} height={460} />
+                  <Chart
+                    option={budgetHoodOption(data)}
+                    height={460}
+                    onEvents={hoodBarEvents}
+                  />
                 </AsyncState>
               </Card>
 

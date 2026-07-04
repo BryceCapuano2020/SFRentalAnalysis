@@ -2,8 +2,15 @@
 // Client-side sortable (data is a small snapshot).
 
 import { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import type { NeighborhoodStat } from '../api/types';
 import { fmtDelta, fmtInt, fmtUsd, fmtUsd2 } from '../utils/format';
+
+// Drill-through target: pre-filter Listings by neighborhood (+ beds, if given).
+export const hoodHref = (neighborhoodId: number, beds?: number): string =>
+  beds === undefined
+    ? `/listings?hood=${neighborhoodId}`
+    : `/listings?hood=${neighborhoodId}&beds=${beds}`;
 
 type Key = keyof Pick<
   NeighborhoodStat,
@@ -53,10 +60,13 @@ const thinCell = (thin: boolean) =>
 export function NeighborhoodTable({
   rows,
   selectedHood,
+  beds,
 }: {
   rows: NeighborhoodStat[];
   selectedHood?: number;
+  beds?: number;
 }) {
+  const navigate = useNavigate();
   const [key, setKey] = useState<Key>('median_rent');
   const [dir, setDir] = useState<'asc' | 'desc'>('desc');
 
@@ -95,10 +105,24 @@ export function NeighborhoodTable({
           {sorted.map((r) => {
             const thin = r.inventory < THIN_SAMPLE;
             const selected = r.neighborhood_id === selectedHood;
+            const go = () => navigate(hoodHref(r.neighborhood_id, beds));
             return (
               <tr
                 key={r.neighborhood_id}
-                style={selected ? { background: 'var(--pine-wash)' } : undefined}
+                role="link"
+                tabIndex={0}
+                aria-label={`View listings in ${r.name}`}
+                onClick={go}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    go();
+                  }
+                }}
+                style={{
+                  cursor: 'pointer',
+                  ...(selected ? { background: 'var(--pine-wash)' } : {}),
+                }}
               >
                 <td>{r.name}</td>
                 <td className="num" {...thinCell(thin)}>

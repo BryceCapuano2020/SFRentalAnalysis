@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hasWow, sortStats } from './NeighborhoodTable';
+import { hasWow, hoodHref, sortStats } from './NeighborhoodTable';
 import type { NeighborhoodStat } from '../api/types';
 
 const rows: NeighborhoodStat[] = [
@@ -39,5 +39,19 @@ describe('hasWow', () => {
   it('is false when every WoW is null (no prior week yet)', () => {
     const noWow = rows.map((r) => ({ ...r, wow_change: null }));
     expect(hasWow(noWow)).toBe(false);
+  });
+});
+
+describe('hoodHref', () => {
+  it('links to the neighborhood alone when no beds filter is active', () => {
+    expect(hoodHref(3)).toBe('/listings?hood=3');
+  });
+
+  it('carries the beds filter through to the drill-through target', () => {
+    expect(hoodHref(3, 2)).toBe('/listings?hood=3&beds=2');
+  });
+
+  it('carries a studio (beds=0) filter, not treating it as unset', () => {
+    expect(hoodHref(3, 0)).toBe('/listings?hood=3&beds=0');
   });
 });

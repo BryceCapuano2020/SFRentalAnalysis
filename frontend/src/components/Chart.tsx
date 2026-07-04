@@ -2,7 +2,7 @@
 // fixed height, responsive resize. All dashboard charts render through this.
 
 import ReactECharts from 'echarts-for-react';
-import type { EChartsOption } from 'echarts';
+import type { ECElementEvent, EChartsOption } from 'echarts';
 
 // Categorical palette (report accents), pine-led.
 export const PALETTE = [
@@ -46,9 +46,12 @@ const axisCommon = {
 export function Chart({
   option,
   height = 260,
+  onEvents,
 }: {
   option: EChartsOption;
   height?: number;
+  // e.g. { click: (p: ECElementEvent) => ... } — drill-through from a bar/point.
+  onEvents?: Record<string, (params: ECElementEvent) => void>;
 }) {
   const merged: EChartsOption = {
     ...BASE,
@@ -63,6 +66,7 @@ export function Chart({
       style={{ height, width: '100%' }}
       notMerge
       opts={{ renderer: 'canvas' }}
+      onEvents={onEvents}
     />
   );
 }

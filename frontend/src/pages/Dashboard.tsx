@@ -175,7 +175,11 @@ export function Dashboard() {
             skeleton="table"
           >
             {stats.data && (
-              <NeighborhoodTable rows={stats.data} selectedHood={filters.hood} />
+              <NeighborhoodTable
+                rows={stats.data}
+                selectedHood={filters.hood}
+                beds={filters.beds}
+              />
             )}
           </AsyncState>
         </Card>
