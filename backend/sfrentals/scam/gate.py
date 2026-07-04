@@ -12,6 +12,11 @@ from .context import ScamContext
 
 log = structlog.get_logger(__name__)
 
+# Reason code stamped on a fail-open PASS: the LLM couldn't render a verdict
+# (CLI/API failure) so the ambiguous listing is admitted unjudged. Counted per
+# cycle so a blind gate surfaces as a 'degraded' run instead of staying green.
+FAILOPEN_REASON = "needs_review_failopen"
+
 
 def _final(r: rules.RuleResult, v: llm.LLMVerdict | None) -> Verdict:
     if r.decision in ("reject", "pass"):
@@ -21,7 +26,7 @@ def _final(r: rules.RuleResult, v: llm.LLMVerdict | None) -> Verdict:
     if v.verdict == "scam":
         return Verdict("reject", "llm", v.reason_code, v.confidence)
     # 'clean' or 'needs_review' (fail-open) → pass.
-    reason = v.reason_code if v.verdict == "clean" else "needs_review_failopen"
+    reason = v.reason_code if v.verdict == "clean" else FAILOPEN_REASON
     return Verdict("pass", "llm", reason, v.confidence)
 
 

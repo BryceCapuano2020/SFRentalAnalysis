@@ -7,7 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-RunStatus = str  # 'running' | 'ok' | 'blocked' | 'error' (stored verbatim)
+RunStatus = str  # 'running'|'ok'|'degraded'|'blocked'|'error' (stored verbatim)
 
 
 class TrendPoint(BaseModel):
@@ -184,6 +184,7 @@ class LastRun(BaseModel):
     rejected_rule: int
     rejected_llm: int
     parse_errors: int
+    llm_failopen: int
     error: str | None
 
 

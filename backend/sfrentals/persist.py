@@ -522,11 +522,12 @@ def start_run(conn: psycopg.Connection) -> int:
 def finish_run(conn: psycopg.Connection, run_id: int, status: str,
                *, pages: int = 0, new: int = 0, delisted: int = 0,
                rejected_rule: int = 0, rejected_llm: int = 0,
-               parse_errors: int = 0, error: str | None = None) -> None:
+               parse_errors: int = 0, llm_failopen: int = 0,
+               error: str | None = None) -> None:
     conn.execute(
         "UPDATE scrape_runs SET finished_at = now(), status = %s, pages_fetched = %s, "
         "new_count = %s, delisted_count = %s, rejected_rule = %s, rejected_llm = %s, "
-        "parse_errors = %s, error = %s WHERE id = %s",
+        "parse_errors = %s, llm_failopen = %s, error = %s WHERE id = %s",
         (status, pages, new, delisted, rejected_rule, rejected_llm,
-         parse_errors, error, run_id),
+         parse_errors, llm_failopen, error, run_id),
     )

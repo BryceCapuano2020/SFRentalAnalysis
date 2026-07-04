@@ -90,6 +90,7 @@ class CycleResult:
     regate_ring: int = 0      # CL-flagged near-dup siblings condemned
     regate_llm_reviewed: int = 0
     regate_llm_hidden: int = 0
+    llm_failopen: int = 0     # ambiguous rows admitted unjudged (gate was blind)
     parse_errors: int = 0
     delist_reasons: dict[str, int] = field(default_factory=dict)
 
@@ -194,6 +195,8 @@ def _run(client: PoliteClient, backend, dsn: str | None) -> CycleResult:
                     else:
                         res.rejected_llm += 1
                     continue
+                if verdict.reason_code == gate.FAILOPEN_REASON:
+                    res.llm_failopen += 1  # admitted unjudged — gate was blind
 
                 # Content fingerprints (SIGNALS only): simhash the body; images
                 # were dhashed up front and are reused here.
@@ -228,13 +231,19 @@ def _run(client: PoliteClient, backend, dsn: str | None) -> CycleResult:
             res.regate_llm_reviewed = sr.llm_reviewed
             res.regate_llm_hidden = sr.llm_hidden
             res.rejected_regate = sr.auto_hidden + sr.ring_hidden + sr.llm_hidden
+            res.llm_failopen += sr.llm_failopen
 
+            # A blind gate admitted ambiguous listings unjudged this cycle — the
+            # run "succeeded" but its scam verdicts are untrustworthy, so degrade
+            # (blocked/error keep precedence, set in the except handlers below).
+            res.status = "degraded" if res.llm_failopen else "ok"
             persist.refresh_matviews(conn)
             persist.finish_run(
-                conn, run_id, "ok", pages=res.pages, new=res.new,
+                conn, run_id, res.status, pages=res.pages, new=res.new,
                 delisted=res.delisted,
                 rejected_rule=res.rejected_rule + res.rejected_regate,
                 rejected_llm=res.rejected_llm, parse_errors=res.parse_errors,
+                llm_failopen=res.llm_failopen,
             )
         log.info("cycle_ok", **res.__dict__)
         return res
@@ -258,5 +267,5 @@ def _fail(dsn, run_id, res: CycleResult, error: str) -> None:
             delisted=res.delisted,
             rejected_rule=res.rejected_rule + res.rejected_regate,
             rejected_llm=res.rejected_llm, parse_errors=res.parse_errors,
-            error=error[:2000],
+            llm_failopen=res.llm_failopen, error=error[:2000],
         )

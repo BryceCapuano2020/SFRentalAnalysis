@@ -62,6 +62,7 @@ class SweepResult:
     ring_hidden: int = 0       # CL-flagged near-dup siblings condemned
     llm_reviewed: int = 0      # band candidates sent to the LLM this cycle
     llm_hidden: int = 0        # of those, verdicted scam and hidden
+    llm_failopen: int = 0      # of those, fail-opened (gate was blind → degraded)
 
 
 # --- Pass 2: scam-ring condemnation from CL ground truth --------------------
@@ -192,29 +193,38 @@ def _to_context(conn: psycopg.Connection, row: tuple):
                                       signature=signature, image_hashes=image_hashes)
 
 
-def llm_band_review(conn: psycopg.Connection, backend) -> tuple[int, int]:
+def llm_band_review(conn: psycopg.Connection, backend) -> tuple[int, int, int]:
     """Re-review the below-market suspect band with ONE batched LLM call. Scam
-    verdicts soft-hide (reason = the LLM's own reason_code); EVERY reviewed
-    candidate is stamped llm_regated_at — including fail-open (needs_review)
-    verdicts, so an LLM outage stamps rather than re-queues the same rows every
-    cycle (they re-enter after the TTL). Returns (reviewed, hidden)."""
+    verdicts soft-hide (reason = the LLM's own reason_code). Real verdicts (scam
+    or clean) stamp llm_regated_at so they hold for the TTL; fail-open verdicts
+    (gate was blind) are NOT stamped, so an LLM outage can't defer their real
+    re-review by the full 7-day TTL — they re-enter next cycle once the LLM
+    recovers. Returns (reviewed, hidden, failopen)."""
     rows = _band_candidates(conn)
     if not rows:
-        return 0, 0
+        return 0, 0, 0
     verdicts = gate.classify_batch([_to_context(conn, r) for r in rows], backend)
     reviewed_ids = [r[0] for r in rows]
     by_reason: dict[str, list[int]] = defaultdict(list)
+    stamp_ids: list[int] = []
+    failopen = 0
     for post_id, verdict in zip(reviewed_ids, verdicts):
         if verdict.decision == "reject":
             by_reason[verdict.reason_code].append(post_id)
+            stamp_ids.append(post_id)
+        elif verdict.reason_code == gate.FAILOPEN_REASON:
+            failopen += 1  # blind verdict — leave unstamped for prompt re-review
+        else:
+            stamp_ids.append(post_id)  # real clean verdict → hold for the TTL
     hidden = 0
     for reason, ids in by_reason.items():
         hidden += len(persist.hide_listings(conn, ids, reason))
-    conn.execute(
-        "UPDATE listings SET llm_regated_at = now() WHERE cl_post_id = ANY(%s)",
-        (reviewed_ids,),
-    )
-    return len(reviewed_ids), hidden
+    if stamp_ids:
+        conn.execute(
+            "UPDATE listings SET llm_regated_at = now() WHERE cl_post_id = ANY(%s)",
+            (stamp_ids,),
+        )
+    return len(reviewed_ids), hidden, failopen
 
 
 # --- Orchestrator ----------------------------------------------------------
@@ -224,6 +234,7 @@ def run_sweep(conn: psycopg.Connection, backend) -> SweepResult:
     LLM band review — so the LLM never re-reviews a row the free passes hid."""
     auto = persist.regate_below_market(conn)
     ring = condemn_scam_rings(conn)
-    reviewed, llm_hidden = llm_band_review(conn, backend)
+    reviewed, llm_hidden, llm_failopen = llm_band_review(conn, backend)
     return SweepResult(auto_hidden=len(auto), ring_hidden=len(ring),
-                       llm_reviewed=reviewed, llm_hidden=llm_hidden)
+                       llm_reviewed=reviewed, llm_hidden=llm_hidden,
+                       llm_failopen=llm_failopen)

@@ -150,7 +150,7 @@ def _band_fixture(db):
 def test_llm_scam_verdict_hides_with_reason_and_ledger(db):
     _band_fixture(db)
     backend = FakeBackend({99: _scam("below_market_generic")})
-    assert sweep.llm_band_review(db, backend) == (1, 1)
+    assert sweep.llm_band_review(db, backend) == (1, 1, 0)
     hidden_at, hidden_reason, regated = db.execute(
         "SELECT hidden_at, hidden_reason, llm_regated_at FROM listings WHERE cl_post_id=99"
     ).fetchone()
@@ -164,22 +164,24 @@ def test_llm_scam_verdict_hides_with_reason_and_ledger(db):
 def test_llm_clean_verdict_stays_visible_and_stamped(db):
     _band_fixture(db)
     backend = FakeBackend({99: _clean()})
-    assert sweep.llm_band_review(db, backend) == (1, 0)
+    assert sweep.llm_band_review(db, backend) == (1, 0, 0)
     hidden_at, regated = db.execute(
         "SELECT hidden_at, llm_regated_at FROM listings WHERE cl_post_id=99").fetchone()
     assert hidden_at is None and regated is not None  # visible, but won't re-queue for 7d
 
 
-def test_llm_failopen_stays_visible_and_stamped(db):
-    # An LLM outage (fail-open needs_review) must still stamp, so the same row
-    # isn't re-queued every cycle during the outage.
+def test_llm_failopen_stays_visible_and_unstamped_for_re_review(db):
+    # An LLM outage (fail-open needs_review) leaves the row visible but must NOT
+    # stamp llm_regated_at — else a broken gate would defer the row's real
+    # re-review by the full 7-day TTL. It re-enters the band next cycle instead,
+    # and the fail-open is counted (→ 'degraded' run upstream).
     _band_fixture(db)
     backend = FakeBackend({99: llm.FAILOPEN})
-    assert sweep.llm_band_review(db, backend) == (1, 0)
+    assert sweep.llm_band_review(db, backend) == (1, 0, 1)
     hidden_at, regated = db.execute(
         "SELECT hidden_at, llm_regated_at FROM listings WHERE cl_post_id=99").fetchone()
-    assert hidden_at is None and regated is not None
-    assert _ids(db) == []  # stamped → no requeue loop
+    assert hidden_at is None and regated is None  # unstamped
+    assert _ids(db) == [99]  # re-queued for the next cycle's re-review
 
 
 # --- scam-ring condemnation -------------------------------------------------

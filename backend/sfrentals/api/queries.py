@@ -1288,7 +1288,8 @@ def last_run(conn: psycopg.Connection) -> dict | None:
     row = conn.execute(
         """
         SELECT id, started_at, finished_at, status, pages_fetched, new_count,
-               delisted_count, rejected_rule, rejected_llm, parse_errors, error
+               delisted_count, rejected_rule, rejected_llm, parse_errors,
+               llm_failopen, error
         FROM scrape_runs ORDER BY started_at DESC, id DESC LIMIT 1
         """
     ).fetchone()
@@ -1296,7 +1297,7 @@ def last_run(conn: psycopg.Connection) -> dict | None:
         return None
     keys = ("id", "started_at", "finished_at", "status", "pages_fetched",
             "new_count", "delisted_count", "rejected_rule", "rejected_llm",
-            "parse_errors", "error")
+            "parse_errors", "llm_failopen", "error")
     return dict(zip(keys, row))
 
 

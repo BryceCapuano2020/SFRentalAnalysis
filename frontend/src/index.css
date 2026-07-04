@@ -331,10 +331,12 @@ input:focus {
   background: var(--faint);
 }
 .chip.ok .dot { background: var(--pos); box-shadow: 0 0 0 3px rgba(23, 114, 69, 0.15); }
+.chip.degraded .dot { background: var(--warn); }
 .chip.blocked .dot { background: var(--warn); }
 .chip.error .dot { background: var(--neg); }
 .chip.running .dot { background: var(--pine); box-shadow: 0 0 0 3px var(--pine-wash); }
 .chip.ok { color: var(--pos); }
+.chip.degraded { color: var(--warn); }
 .chip.blocked { color: var(--warn); }
 .chip.error { color: var(--neg); }
 

@@ -8,6 +8,7 @@ import type { RunStatus } from '../api/types';
 const LABEL: Record<RunStatus, string> = {
   ok: 'Healthy',
   running: 'Scraping',
+  degraded: 'Degraded',
   blocked: 'Blocked',
   error: 'Error',
 };

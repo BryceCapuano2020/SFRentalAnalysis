@@ -3,7 +3,7 @@
 
 import type { Feature, FeatureCollection, Geometry } from 'geojson';
 
-export type RunStatus = 'running' | 'ok' | 'blocked' | 'error';
+export type RunStatus = 'running' | 'ok' | 'degraded' | 'blocked' | 'error';
 
 export interface Neighborhood {
   id: number;
@@ -21,6 +21,7 @@ export interface LastRun {
   rejected_rule: number;
   rejected_llm: number;
   parse_errors: number;
+  llm_failopen: number;
   error: string | null;
 }
 

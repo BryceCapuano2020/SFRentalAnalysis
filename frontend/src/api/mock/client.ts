@@ -375,6 +375,7 @@ export const mockClient: ApiClient = {
       rejected_rule: 11,
       rejected_llm: 5,
       parse_errors: 2,
+      llm_failopen: 0,
       error: null,
     });
   },

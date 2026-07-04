@@ -8,9 +8,9 @@ import pytest
 from sfrentals import persist
 from sfrentals.api import queries
 from sfrentals.geo import neighborhoods
-from sfrentals.models import ParsedListing, Verdict
-from sfrentals.scam import rules
-from sfrentals.scraper import pipeline, repost
+from sfrentals.models import IndexItem, ParsedListing, Verdict
+from sfrentals.scam import llm, rules
+from sfrentals.scraper import detail, index, pipeline, repost
 
 pytestmark = pytest.mark.db
 
@@ -159,6 +159,36 @@ def test_scrape_run_lifecycle(db):
         "SELECT status, pages_fetched, new_count, rejected_rule, finished_at "
         "FROM scrape_runs WHERE id=%s", (run_id,)).fetchone()
     assert row[:4] == ("ok", 3, 5, 2) and row[4] is not None
+
+
+class _FailopenBackend:
+    """Stage-2 Backend that fail-opens every listing (simulates a broken CLI)."""
+
+    def classify(self, ctxs):
+        return [llm.FAILOPEN] * len(ctxs)
+
+
+def test_run_cycle_failopen_marks_run_degraded(db, monkeypatch):
+    # A single ambiguous NEW listing (phone + photos) reaches the stage-2 LLM,
+    # which fail-opens → admitted unjudged. The cycle must count it and record
+    # the run 'degraded' rather than 'ok'. Detail fetch/parse are stubbed so the
+    # test exercises the gate/tally/status path, not HTML scraping.
+    item = IndexItem(cl_post_id=1, subarea="sfc", url="u/1", price=2200)
+    parsed = ParsedListing(cl_post_id=1, subarea="sfc", url="u/1", title="Cozy studio",
+                           body="Text me at 415-555-1212 for a tour.", price=2200,
+                           beds=0, lat=37.7749, lng=-122.4194, image_count=3)
+    monkeypatch.setattr(index, "fetch", lambda client: [item])
+    monkeypatch.setattr(detail, "classify_removal", lambda code, html: detail.UNKNOWN)
+    monkeypatch.setattr(detail, "parse", lambda html, it: parsed)
+    monkeypatch.setattr(pipeline, "_capture_images", lambda *a, **k: ([], 0))
+
+    client = _FakeClient({"u/1": (200, "<html></html>")})
+    res = pipeline.run_cycle(client=client, backend=_FailopenBackend())
+
+    assert res.new == 1 and res.llm_failopen == 1 and res.status == "degraded"
+    assert db.execute(
+        "SELECT status, llm_failopen FROM scrape_runs WHERE id=%s", (res.run_id,)
+    ).fetchone() == ("degraded", 1)
 
 
 def test_refresh_matviews(db):
