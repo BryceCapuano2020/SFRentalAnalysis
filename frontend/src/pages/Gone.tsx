@@ -19,6 +19,9 @@ import {
 import type { DelistedListing } from '../api/types';
 
 const PAGE_SIZE = 25;
+// Stable reference so `rows` doesn't change identity across renders while
+// loading, which would otherwise re-trigger the useMemos below on every render.
+const EMPTY_ROWS: DelistedListing[] = [];
 
 // Median of a numeric column (nulls dropped); null when the column is empty.
 function median(vals: (number | null)[]): number | null {
@@ -73,7 +76,7 @@ export function Gone() {
     page,
   });
 
-  const rows = data?.data ?? [];
+  const rows = data?.data ?? EMPTY_ROWS;
   const totalPages = data ? Math.max(1, Math.ceil(data.total / PAGE_SIZE)) : 1;
 
   // Summary computed over the loaded page only — labeled "· this page" so the

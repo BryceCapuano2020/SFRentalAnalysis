@@ -221,7 +221,9 @@ export function MapView() {
       mapRef.current = null;
       setReady(false);
     };
-  }, []);
+    // `navigate` (react-router) is a stable reference — safe to add without
+    // re-running this (expensive, map-init) effect on every render.
+  }, [navigate]);
 
   // Push listing markers whenever the filtered data changes.
   useEffect(() => {
