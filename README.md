@@ -2,7 +2,8 @@
 
 Craigslist SF rental market tracker: a polite scraper + two-stage scam gate
 (M1), a read-only FastAPI analytics API (M2), and a React/Vite/ECharts dashboard
-(M3). See [`DESIGN.md`](DESIGN.md) for the full spec.
+(M3). See [`DESIGN.md`](DESIGN.md) for the full spec and [`REVIEW.md`](REVIEW.md)
+for the hardening backlog (P0–P2 all shipped).
 
 ## Stack
 
@@ -121,15 +122,23 @@ and launchd retries on the next 2h tick.
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 ```
 
-`docker-compose.prod.yml` drops `api`'s published `8000:8000` host port. In
-prod `api` should only be reachable over the internal compose network — `web`
-already proxies `/api` → `api:8000` — so there's no reason to expose it
-directly on the host.
+`docker-compose.prod.yml` drops `api`'s published `8000:8000` host port — in
+prod `api` is reachable only over the internal compose network (`web` proxies
+`/api` → `api:8000`). Containers run non-root with resource limits,
+healthchecks, and digest-pinned images. Tune per env: `CORS_ORIGINS`
+(allow-list), `API_DOCS` (expose `/docs`, off by default). Schema changes need
+an explicit `runner migrate`; the per-cycle `runner once`/`serve` paths are
+DDL-free.
+
+Hardening runbooks + a ready-to-apply (unwired) kit live in [`deploy/`](deploy/):
+edge TLS and private-network access (`tailscale/`), least-privilege DB roles
+(`db/roles.sql`), off-box backups (`backup/`), plus `hardening.md` /
+`maintenance.md`.
 
 ## Testing & verification
 
 ```sh
-make test                     # 50 backend + 22 frontend + build; fails on any error
+make test                     # 355 backend + 155 frontend + build; fails on any error
 ```
 
 The db-backed backend tests run against a dedicated `sfrentals_test` database
