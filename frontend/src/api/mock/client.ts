@@ -519,6 +519,11 @@ function sortListings(rows: Listing[], sort?: string): Listing[] {
         return l.vs_market ?? Infinity; // nulls last
       case 'price_cut':
         return l.price_cut?.pct ?? Infinity; // nulls last (biggest drop = most negative)
+      case 'lev': {
+        // Rank ascending so `sort=lev` yields strong > moderate > limited > null.
+        const rank = { strong: 0, moderate: 1, limited: 2 } as const;
+        return l.leverage_tier != null ? rank[l.leverage_tier] : 3;
+      }
       default:
         return 0;
     }

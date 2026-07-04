@@ -396,6 +396,9 @@ tbody tr:hover {
 /* Stale-listing leverage cell: amber DOM (>= 30d) with a leading dot — long on
    market reads as negotiable. Stays mono via the shared .num rule. */
 .dom-stale { color: #9a6a1b; }
+/* Gone archive: rows delisted within their first scrape cycle (DOM 0) show a dim
+   "< 1 cycle" rather than a misleading "0d". */
+.dom-samecycle { color: var(--faint); }
 .dom-dot {
   display: inline-block;
   width: 6px;
@@ -1051,6 +1054,26 @@ tbody tr:hover {
   .field > select,
   .field > input {
     min-width: 0;
+  }
+}
+
+/* Gone archive: at ≤640px keep only Delisted / Title / Final ask / DOM so the
+   Final ask column stays on-screen. Hood, Beds and the (usually-empty) Δ column
+   carry .g-hide-sm and drop out; the Δ column is also removed entirely in JS
+   until cuts accrue, which frees width for Hood/Beds at the 768px tablet width. */
+@media (max-width: 640px) {
+  .g-hide-sm {
+    display: none;
+  }
+  /* Cap the greedy Title column and tighten cells so Final ask + DOM stay on
+     screen (Title otherwise consumes the row and scrolls them out of view). */
+  .g-table th,
+  .g-table td {
+    padding-left: 7px;
+    padding-right: 7px;
+  }
+  .g-table .link-title {
+    max-width: 24vw;
   }
 }
 

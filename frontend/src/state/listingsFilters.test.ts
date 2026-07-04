@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   filterGuard,
+  hasNonLeverageFilter,
   parseListingFilters,
   serializeListingFilters,
   toApiFilter,
@@ -86,6 +87,33 @@ describe('listing filter URL round-trip', () => {
     );
     expect(toApiFilter({ ...BASE, leverage: true }).leverage).toBe('strong');
     expect(toApiFilter(BASE).leverage).toBeUndefined();
+  });
+
+  it('round-trips the one-directional leverage sort as sort=lev', () => {
+    const f: ListingFilters = { ...BASE, sortKey: 'lev', sortDesc: true };
+    const qs = serializeListingFilters(f);
+    expect(qs.get('sort')).toBe('lev');
+    expect(qs.get('dir')).toBeNull(); // no descending variant → never emits dir
+    expect(parseListingFilters(qs)).toEqual(f);
+    // `dir` in the URL can't flip leverage off its strong-first order.
+    expect(parseListingFilters(new URLSearchParams('sort=lev&dir=asc')).sortDesc).toBe(
+      true,
+    );
+    expect(toApiFilter(f).sort).toBe('lev');
+  });
+});
+
+describe('hasNonLeverageFilter', () => {
+  it('is false when only the leverage chip is set', () => {
+    expect(hasNonLeverageFilter({ ...BASE, leverage: true })).toBe(false);
+  });
+
+  it('detects a stacked hood/beds/price/chip filter', () => {
+    expect(hasNonLeverageFilter({ ...BASE, hood: 4 })).toBe(true);
+    expect(hasNonLeverageFilter({ ...BASE, beds: 0 })).toBe(true); // studio counts
+    expect(hasNonLeverageFilter({ ...BASE, minPrice: '2000' })).toBe(true);
+    expect(hasNonLeverageFilter({ ...BASE, stale: true })).toBe(true);
+    expect(hasNonLeverageFilter({ ...BASE, housingType: 'condo' })).toBe(true);
   });
 });
 

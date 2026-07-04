@@ -32,6 +32,16 @@ describe('mockClient.listings', () => {
     expect([...prices].sort((a, b) => a - b)).toEqual(prices);
   });
 
+  it('sorts by leverage strong-first (sort=lev)', async () => {
+    const res = await mockClient.listings({ sort: 'lev', page: 1 });
+    const rank = { strong: 0, moderate: 1, limited: 2 } as const;
+    const ranks = res.data.map((l) =>
+      l.leverage_tier != null ? rank[l.leverage_tier] : 3,
+    );
+    // Non-decreasing rank ⇒ strong > moderate > limited > null ordering.
+    expect([...ranks].sort((a, b) => a - b)).toEqual(ranks);
+  });
+
   it('filters to pets-ok listings (pets=any)', async () => {
     const res = await mockClient.listings({ pets: 'any' });
     expect(res.total).toBeGreaterThan(0);

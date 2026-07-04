@@ -20,8 +20,6 @@ import type { DelistedListing } from '../api/types';
 
 const PAGE_SIZE = 25;
 
-const HEADERS = ['Delisted', 'Title', 'Final ask', 'Δ from initial', 'DOM', 'Hood', 'Beds'];
-
 // Median of a numeric column (nulls dropped); null when the column is empty.
 function median(vals: (number | null)[]): number | null {
   const xs = vals.filter((v): v is number => v != null).sort((a, b) => a - b);
@@ -29,6 +27,17 @@ function median(vals: (number | null)[]): number | null {
   const m = Math.floor(xs.length / 2);
   return xs.length % 2 ? xs[m] : Math.round((xs[m - 1] + xs[m]) / 2);
 }
+
+// The Δ column is dead weight until cuts accrue — every live row has a null
+// lifetime cut, so it's all em-dashes yet still costs the width that pushes
+// Final Ask off narrow screens. Drop it until a cut appears; it self-restores
+// (mirrors NeighborhoodTable's WoW guard).
+export const hasCuts = (rows: Pick<DelistedListing, 'total_cut_pct'>[]): boolean =>
+  rows.some((r) => r.total_cut_pct != null);
+
+// Rows delisted within their first scrape cycle report DOM 0 (never confirmed
+// active) — same-cycle noise. Excluded from the median and shown as "< 1 cycle".
+export const isSameCycle = (dom: number | null): boolean => dom === 0;
 
 const numParam = (v: string | null): number | undefined =>
   v && /^\d+$/.test(v) ? Number(v) : undefined;
@@ -74,10 +83,16 @@ export function Gone() {
     const withCut = rows.filter((r) => r.total_cut_pct != null && r.total_cut_pct < 0);
     return {
       medianAsk: median(rows.map((r) => r.final_price)),
-      medianDom: median(rows.map((r) => r.days_on_market)),
+      // Exclude same-cycle rows (DOM 0) — they'd drag the median toward zero
+      // without reflecting any real time on market.
+      medianDom: median(
+        rows.map((r) => (isSameCycle(r.days_on_market) ? null : r.days_on_market)),
+      ),
       cutShare: withCut.length / rows.length,
     };
   }, [rows]);
+
+  const showDelta = useMemo(() => hasCuts(rows), [rows]);
 
   return (
     <div>
@@ -87,7 +102,13 @@ export function Gone() {
         The closest public signal to what actually rents: asking prices the
         moment listings disappeared. Caveat — delisting isn’t a confirmed rental;
         some expire or get pulled.{' '}
-        {data != null && <>{fmtInt(data.total)} listings gone.</>}
+        {/* Suppress the count when empty — "0 listings gone" reads as a broken
+            archive rather than an empty filter result. Pluralize honestly. */}
+        {data != null && data.total > 0 && (
+          <>
+            {fmtInt(data.total)} listing{data.total === 1 ? '' : 's'} gone.
+          </>
+        )}
       </p>
 
       <div className="filterbar">
@@ -135,11 +156,11 @@ export function Gone() {
             <div className="metric-sub">· this page</div>
           </div>
           <div className="metric">
-            <div className="metric-label">Median days on market</div>
+            <div className="metric-label">Median DOM</div>
             <div className="metric-value">
               {summary.medianDom == null ? '—' : `${summary.medianDom}d`}
             </div>
-            <div className="metric-sub">· this page</div>
+            <div className="metric-sub">excl. same-cycle · this page</div>
           </div>
           <div className="metric">
             <div className="metric-label">Share with a cut</div>
@@ -161,14 +182,18 @@ export function Gone() {
           <>
             <div className="table-fade">
               <div className="table-wrap">
-                <table>
+                <table className="g-table">
                   <thead>
                     <tr>
-                      {HEADERS.map((h, i) => (
-                        <th key={h} className={i >= 2 && i <= 4 ? 'num' : ''}>
-                          {h}
-                        </th>
-                      ))}
+                      <th>Delisted</th>
+                      <th>Title</th>
+                      <th className="num">Final ask</th>
+                      {showDelta && (
+                        <th className="num g-hide-sm">Δ from initial</th>
+                      )}
+                      <th className="num">DOM</th>
+                      <th className="g-hide-sm">Hood</th>
+                      <th className="g-hide-sm">Beds</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -185,18 +210,26 @@ export function Gone() {
                           </a>
                         </td>
                         <td className="num">{fmtUsd(l.final_price)}</td>
-                        <td
-                          className={`num ${
-                            (l.total_cut_pct ?? 0) < 0 ? 'delta-cut' : ''
-                          }`}
-                        >
-                          {fmtSignedPct(l.total_cut_pct)}
-                        </td>
+                        {showDelta && (
+                          <td
+                            className={`num g-hide-sm ${
+                              (l.total_cut_pct ?? 0) < 0 ? 'delta-cut' : ''
+                            }`}
+                          >
+                            {fmtSignedPct(l.total_cut_pct)}
+                          </td>
+                        )}
                         <td className="num">
-                          {l.days_on_market == null ? '—' : `${l.days_on_market}d`}
+                          {l.days_on_market == null ? (
+                            '—'
+                          ) : isSameCycle(l.days_on_market) ? (
+                            <span className="dom-samecycle">&lt; 1 cycle</span>
+                          ) : (
+                            `${l.days_on_market}d`
+                          )}
                         </td>
-                        <td>{l.neighborhood ?? '—'}</td>
-                        <td>{bedsLabel(l.beds)}</td>
+                        <td className="g-hide-sm">{l.neighborhood ?? '—'}</td>
+                        <td className="g-hide-sm">{bedsLabel(l.beds)}</td>
                       </tr>
                     ))}
                   </tbody>

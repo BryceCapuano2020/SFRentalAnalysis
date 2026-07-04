@@ -101,8 +101,10 @@ function Header({ d }: { d: Detail }) {
 
   return (
     <header className="ld-head">
-      <Link to="/listings" className="ld-back">
-        ← All listings
+      {/* Back to wherever the listing lives: delisted rows come from the Gone
+          archive, active rows from the main browser. */}
+      <Link to={delisted ? '/gone' : '/listings'} className="ld-back">
+        {delisted ? '← Gone' : '← All listings'}
       </Link>
       <div className="eyebrow">
         <span className={`ld-status ${delisted ? 'off' : 'on'}`}>

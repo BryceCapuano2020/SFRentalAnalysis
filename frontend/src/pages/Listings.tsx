@@ -12,6 +12,7 @@ import {
   HOUSING_TYPES,
   STALE_DOM,
   filterGuard,
+  hasNonLeverageFilter,
   toApiFilter,
   useListingFilters,
   type SortKey,
@@ -29,9 +30,16 @@ import {
 } from '../utils/format';
 import type { HousingType, Listing } from '../api/types';
 
-const HEADERS: { label: string; key?: SortKey; num?: boolean }[] = [
+const LEVERAGE_TITLE =
+  'Negotiation leverage: strong / moderate / limited — from time-on-market, ' +
+  'cuts, reposts, and price position; see any listing page for the breakdown';
+
+// Leverage sits right after Price so it stays inside the visible pane on narrow
+// screens (it was the last of 11 columns, unreachable at ≤768px).
+const HEADERS: { label: string; key?: SortKey; num?: boolean; title?: string }[] = [
   { label: 'Title' },
   { label: 'Price', key: 'price', num: true },
+  { label: 'Leverage', key: 'lev', title: LEVERAGE_TITLE },
   { label: 'Beds', key: 'beds', num: true },
   { label: 'Baths', num: true },
   { label: 'Sqft', key: 'sqft', num: true },
@@ -40,7 +48,6 @@ const HEADERS: { label: string; key?: SortKey; num?: boolean }[] = [
   { label: 'DOM', key: 'dom', num: true },
   { label: 'VS MKT', key: 'vs_market', num: true },
   { label: 'Δ PRICE', key: 'price_cut', num: true },
-  { label: 'Leverage' },
 ];
 
 const LEVERAGE_LABELS = {
@@ -123,8 +130,12 @@ export function Listings() {
   };
 
   // Honest, filter-specific copy for the zero-result state (undefined = default).
+  // For the leverage case, disclose when a hood/beds/etc. filter is also stacked
+  // so the empty result doesn't look like "no strong-leverage listings exist."
   const emptyMessage = filters.leverage
-    ? 'No strong-leverage listings match'
+    ? `No strong-leverage listings match${
+        hasNonLeverageFilter(filters) ? ' with the other filters applied' : ''
+      }`
     : filters.drops
     ? 'No price cuts recorded yet'
     : filters.stale
@@ -329,6 +340,7 @@ export function Listings() {
                           <th
                             key={h.label}
                             className={`${h.key ? 'sortable' : ''} ${h.num ? 'num' : ''}`}
+                            title={h.title}
                             onClick={() => onSort(h.key)}
                           >
                             {h.label}
@@ -377,6 +389,7 @@ export function Listings() {
                             </a>
                           </td>
                           <td className="num">{fmtUsd(l.price)}</td>
+                          <td>{leverageCell(l)}</td>
                           <td className="num">{bedsLabel(l.beds)}</td>
                           <td className="num">{l.baths ?? '—'}</td>
                           <td className="num">{fmtInt(l.sqft)}</td>
@@ -412,7 +425,6 @@ export function Listings() {
                           >
                             {fmtPriceCut(l.price_cut)}
                           </td>
-                          <td>{leverageCell(l)}</td>
                         </tr>
                       ))}
                     </tbody>

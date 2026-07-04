@@ -282,7 +282,8 @@ export type ListingSort =
   | 'vs_market'
   | '-vs_market'
   | 'price_cut'
-  | '-price_cut';
+  | '-price_cut'
+  | 'lev'; // negotiation leverage, strong-first (no descending variant)
 
 export interface ListingsFilter {
   hood?: number;
