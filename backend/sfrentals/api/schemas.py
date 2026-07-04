@@ -54,6 +54,7 @@ class HistogramBucket(BaseModel):
 
 
 class DistributionResponse(BaseModel):
+    n: int  # total priced listings in scope, always present (empty-state honesty)
     buckets: list[HistogramBucket]
 
 

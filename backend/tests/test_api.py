@@ -146,6 +146,7 @@ def test_distribution_buckets_cover_all(db):
         ins(db, 200 + i, h, price=p, seen=2)
     db.commit()
     r = client.get("/api/stats/distribution").json()
+    assert r["n"] == len(prices)
     assert len(r["buckets"]) == 12
     assert r["buckets"][0]["min"] == 1000
     assert r["buckets"][-1]["max"] == 3000
@@ -161,7 +162,9 @@ def test_distribution_clamps_outlier_to_top_bucket(db):
     for i, p in enumerate(real + [1_500_000]):
         ins(db, 200 + i, h, price=p, seen=2)
     db.commit()
-    r = client.get("/api/stats/distribution").json()["buckets"]
+    body = client.get("/api/stats/distribution").json()
+    assert body["n"] == len(real) + 1
+    r = body["buckets"]
     assert len(r) == 12
     assert r[-1]["max"] <= 50000                 # axis clamped, not 1.5M
     assert r[-1]["count"] == 1                   # outlier isolated up top

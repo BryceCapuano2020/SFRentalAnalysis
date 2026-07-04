@@ -190,40 +190,58 @@ def velocity(conn: psycopg.Connection, hood: int | None, beds: int | None,
     return {"median_dom": median, "n": row[1], "distribution": distribution}
 
 
+_DIST_SCOPE = """
+    SELECT price FROM listings
+    WHERE price IS NOT NULL AND hidden_at IS NULL
+      AND (%(hood)s::int IS NULL OR neighborhood_id = %(hood)s)
+      AND (%(beds)s::int IS NULL OR beds = %(beds)s)
+      AND (%(since)s::timestamptz IS NULL OR first_seen >= %(since)s)
+"""
+
+
 def distribution(conn: psycopg.Connection, hood: int | None, beds: int | None,
                  since: datetime | None, n_buckets: int = 12) -> dict:
-    prices = [
-        r[0] for r in conn.execute(
-            """
-            SELECT price FROM listings
-            WHERE price IS NOT NULL AND hidden_at IS NULL
-              AND (%(hood)s::int IS NULL OR neighborhood_id = %(hood)s)
-              AND (%(beds)s::int IS NULL OR beds = %(beds)s)
-              AND (%(since)s::timestamptz IS NULL OR first_seen >= %(since)s)
-            """,
-            {"hood": hood, "beds": beds, "since": since},
-        )
-    ]
-    if not prices:
-        return {"buckets": []}
+    p = {"hood": hood, "beds": beds, "since": since}
+    n, lo, hi = conn.execute(
+        f"SELECT count(*), min(price), least(max(price), {PRICE_CAP}) "
+        f"FROM ({_DIST_SCOPE}) s",
+        p,
+    ).fetchone()
+    if not n:
+        return {"buckets": [], "n": 0}
     # Clamp the top of the range to a plausible rent ceiling so a lone typo'd
     # or miscategorized price (e.g. a $1.5M for-sale post) that ever slips the
     # scam gate can't stretch the axis and flatten every real bucket. Values
     # above the ceiling fold into the top bucket. Ceiling matches the stage-1
     # gate's hard-reject bound (scam.rules.GATE_PRICE_MAX).
-    lo, hi = min(prices), min(max(prices), PRICE_CAP)
     if hi <= lo:
-        return {"buckets": [{"min": lo, "max": lo, "count": len(prices)}]}
-    width = (hi - lo) / n_buckets
-    buckets = []
-    for i in range(n_buckets):
-        bmin, bmax = lo + i * width, lo + (i + 1) * width
-        # Right-open bins; the last bin is unbounded above so clamped outliers
-        # land there rather than being dropped.
-        count = (sum(1 for p in prices if p >= bmin) if i == n_buckets - 1
-                 else sum(1 for p in prices if bmin <= p < bmax))
-        buckets.append({"min": round(bmin), "max": round(bmax), "count": count})
-    return {"buckets": buckets}
+        return {"buckets": [{"min": round(lo), "max": round(lo), "count": n}], "n": n}
+    rows = conn.execute(
+        f"""
+        WITH idx AS (
+          -- width_bucket bins are right-open [lo, hi) in n_buckets steps;
+          -- clamp folds sub-lo underflow (idx 0) and hi+ overflow (idx n+1),
+          -- e.g. a clamped-price outlier, into the first/last bucket rather
+          -- than dropping them.
+          SELECT greatest(1, least(%(n_buckets)s,
+                   width_bucket(price, %(lo)s, %(hi)s, %(n_buckets)s))) AS i
+          FROM ({_DIST_SCOPE}) s
+        ),
+        counts AS (SELECT i, count(*) AS c FROM idx GROUP BY i)
+        SELECT gs.i,
+               %(lo)s + (gs.i - 1) * %(width)s AS bmin,
+               %(lo)s + gs.i * %(width)s AS bmax,
+               coalesce(counts.c, 0) AS count
+        FROM generate_series(1, %(n_buckets)s) AS gs(i)
+        LEFT JOIN counts ON counts.i = gs.i
+        ORDER BY gs.i
+        """,
+        {**p, "n_buckets": n_buckets, "lo": lo, "hi": hi,
+         "width": (hi - lo) / n_buckets},
+    ).fetchall()
+    buckets = [{"min": round(bmin), "max": round(bmax), "count": c}
+               for _, bmin, bmax, c in rows]
+    return {"buckets": buckets, "n": n}
 
 
 def budget(conn: psycopg.Connection, max_price: int, beds: int | None) -> dict:
