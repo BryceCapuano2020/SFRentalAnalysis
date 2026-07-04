@@ -5,6 +5,11 @@ import os
 from dataclasses import dataclass
 
 
+def _bool_env(name: str, default: bool = False) -> bool:
+    val = os.environ.get(name)
+    return default if val is None else val.strip().lower() in ("1", "true", "yes")
+
+
 @dataclass(frozen=True)
 class Settings:
     database_url: str
@@ -34,6 +39,8 @@ class Settings:
     claude_cli_timeout_s: float = 120.0
     # Scheduler
     scrape_interval_hours: int = 2
+    # API docs (/docs, /redoc, /openapi.json): off by default (prod-safe).
+    api_docs_enabled: bool = False
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -44,6 +51,7 @@ class Settings:
             ),
             anthropic_api_key=os.environ.get("ANTHROPIC_API_KEY"),
             scam_llm_backend=os.environ.get("SCAM_LLM_BACKEND"),
+            api_docs_enabled=_bool_env("API_DOCS"),
         )
 
 
