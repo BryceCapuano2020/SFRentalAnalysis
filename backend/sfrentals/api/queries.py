@@ -1090,15 +1090,19 @@ def listings_geo(conn: psycopg.Connection, *, beds: int | None,
         where.append("l.price <= %(max_price)s"); params["max_price"] = max_price
     rows = conn.execute(
         f"""
-        SELECT l.cl_post_id, l.lat, l.lng, l.price, l.beds, l.title, l.url
+        SELECT l.cl_post_id,
+               round(l.lat::numeric, 3) AS lat, round(l.lng::numeric, 3) AS lng,
+               l.price, l.beds, l.title, l.url
         FROM listings l
         WHERE {" AND ".join(where)}
         ORDER BY l.cl_post_id
         """,
         params,
     ).fetchall()
+    # Served coords rounded to 3dp (~110m) for privacy; full precision stays in storage
+    # for neighborhoods.resolve() / repost.geohash(), which query lat/lng directly.
     return [
-        {"cl_post_id": r[0], "lat": r[1], "lng": r[2], "price": r[3],
+        {"cl_post_id": r[0], "lat": float(r[1]), "lng": float(r[2]), "price": r[3],
          "beds": r[4], "title": r[5], "url": r[6]}
         for r in rows
     ]

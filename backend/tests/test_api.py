@@ -605,6 +605,15 @@ def test_listings_geo_filters(db):
     assert get({"max_price": 3000}) == {1}
 
 
+def test_listings_geo_rounds_coords_for_privacy(db):
+    """Served lat/lng are rounded to 3dp (~110m) so exact addresses aren't exposed."""
+    h = hoods(db)[0]
+    ins(db, 1, h, lat=37.761234567, lng=-122.443216789)
+    db.commit()
+    row = client.get("/api/listings/geo").json()[0]
+    assert (row["lat"], row["lng"]) == (37.761, -122.443)
+
+
 # --- neighborhoods geojson (choropleth) -----------------------------------
 
 def test_neighborhoods_geojson_feature_collection(db):
