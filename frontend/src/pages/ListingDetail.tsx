@@ -8,6 +8,7 @@ import { Link, useParams } from 'react-router-dom';
 import type { EChartsOption } from 'echarts';
 import { Chart } from '../components/Chart';
 import { useListingDetail } from '../api/queries';
+import { NotFound } from '../components/NotFound';
 import type {
   CompStats,
   Leverage,
@@ -67,9 +68,30 @@ export function ListingDetail() {
   const valid = numId != null && Number.isFinite(numId);
   const { data, isLoading, isError } = useListingDetail(valid ? numId : undefined);
 
-  if (!valid) return <NotFound id={id} />;
+  const notFound = (
+    <NotFound
+      title="Listing not found"
+      message={
+        <>
+          {id ? (
+            <>
+              No tracked listing for <span className="mono">{id}</span>.
+            </>
+          ) : (
+            'No listing id given.'
+          )}{' '}
+          It may have been rejected as spam at ingest, or never existed. Only clean,
+          tracked listings have an intelligence page.
+        </>
+      }
+      backTo="/listings"
+      backLabel="← All listings"
+    />
+  );
+
+  if (!valid) return notFound;
   if (isLoading) return <div className="state">Loading…</div>;
-  if (isError || !data) return <NotFound id={id} />;
+  if (isError || !data) return notFound;
 
   return (
     <div className="ld">
@@ -498,28 +520,3 @@ function RepostChain({ group }: { group: RepostGroup }) {
   );
 }
 
-// --- not found -------------------------------------------------------------
-
-function NotFound({ id }: { id?: string }) {
-  return (
-    <div className="ld">
-      <Link to="/listings" className="ld-back">
-        ← All listings
-      </Link>
-      <div className="ld-notfound">
-        <h1 className="page-title">Listing not found</h1>
-        <p className="page-desc">
-          {id ? (
-            <>
-              No tracked listing for <span className="mono">{id}</span>.
-            </>
-          ) : (
-            'No listing id given.'
-          )}{' '}
-          It may have been rejected as spam at ingest, or never existed. Only clean,
-          tracked listings have an intelligence page.
-        </p>
-      </div>
-    </div>
-  );
-}

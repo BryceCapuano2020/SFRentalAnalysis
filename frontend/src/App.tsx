@@ -7,6 +7,7 @@ import { Gone } from './pages/Gone';
 import { Listings } from './pages/Listings';
 import { MapView } from './pages/MapView';
 import { Methodology } from './pages/Methodology';
+import { NotFound } from './components/NotFound';
 
 export function App() {
   return (
@@ -21,6 +22,7 @@ export function App() {
         <Route path="gone" element={<Gone />} />
         <Route path="map" element={<MapView />} />
         <Route path="methodology" element={<Methodology />} />
+        <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>
   );
