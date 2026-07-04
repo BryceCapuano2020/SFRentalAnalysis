@@ -115,6 +115,17 @@ run now: `launchctl kickstart gui/$(id -u)/com.sfrentals.scrape`. Postgres
 (compose `db`) must be up; if it's down at fire time the cycle exits nonzero
 and launchd retries on the next 2h tick.
 
+## Production deployment
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+```
+
+`docker-compose.prod.yml` drops `api`'s published `8000:8000` host port. In
+prod `api` should only be reachable over the internal compose network — `web`
+already proxies `/api` → `api:8000` — so there's no reason to expose it
+directly on the host.
+
 ## Testing & verification
 
 ```sh

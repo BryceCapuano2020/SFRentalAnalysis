@@ -1,0 +1,12 @@
+# Prod override: layer on top of the base compose file, e.g.
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+#
+# Drops the api service's host port publish. In prod, api must only be
+# reachable over the internal compose network (web proxies /api -> api:8000);
+# nothing external should hit :8000 directly. Plain `ports: []` would NOT do
+# this — Compose concatenates list fields across files, so an empty list is a
+# no-op against the base file's "8000:8000". The `!override` tag forces
+# replace-not-merge semantics so the published port list ends up genuinely empty.
+services:
+  api:
+    ports: !override []
