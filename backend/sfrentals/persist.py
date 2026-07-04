@@ -235,7 +235,7 @@ def neighborhood_comp_median(conn: psycopg.Connection, neighborhood_id: int | No
         "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY price), count(*) "
         "FROM listings "
         "WHERE neighborhood_id = %s AND beds = %s "
-        "AND delisted_at IS NULL AND price IS NOT NULL",
+        "AND delisted_at IS NULL AND hidden_at IS NULL AND price IS NOT NULL",
         (neighborhood_id, beds),
     ).fetchone()
     if not row or row[0] is None or row[1] < min_sample:
@@ -243,14 +243,54 @@ def neighborhood_comp_median(conn: psycopg.Connection, neighborhood_id: int | No
     return round(row[0])
 
 
+def hide_listings(conn: psycopg.Connection, post_ids: list[int],
+                  reason: str) -> list[int]:
+    """Reversibly soft-hide scam-suspect listings: stamp hidden_at/hidden_reason
+    (orthogonal to delisted_at — liveness is untouched) so they vanish from every
+    read surface, and record a content-free 'retro' ledger row so they still feed
+    the scam-rate stat. Idempotent; already-hidden ids are skipped. Returns the
+    ids newly hidden."""
+    if not post_ids:
+        return []
+    rows = conn.execute(
+        "UPDATE listings SET hidden_at = now(), hidden_reason = %s "
+        "WHERE cl_post_id = ANY(%s) AND hidden_at IS NULL "
+        "RETURNING cl_post_id",
+        (reason, post_ids),
+    ).fetchall()
+    hidden = [r[0] for r in rows]
+    if hidden:
+        conn.execute(
+            "INSERT INTO rejected_listings (cl_post_id, stage, reason_code) "
+            "SELECT id, 'retro', %s FROM unnest(%s::bigint[]) AS id "
+            "ON CONFLICT (cl_post_id) DO NOTHING",
+            (reason, hidden),
+        )
+    return hidden
+
+
+def unhide_listings(conn: psycopg.Connection, post_ids: list[int]) -> int:
+    """Inverse of hide_listings: clear hidden_at/hidden_reason so rows resurface.
+    The 'retro' ledger row is left in place — the scam-rate stat is a historical
+    record of what was flagged, not current visibility. Returns rows unhidden."""
+    if not post_ids:
+        return 0
+    return conn.execute(
+        "UPDATE listings SET hidden_at = NULL, hidden_reason = NULL "
+        "WHERE cl_post_id = ANY(%s) AND hidden_at IS NOT NULL",
+        (post_ids,),
+    ).rowcount
+
+
 def regate_below_market(conn: psycopg.Connection) -> list[int]:
-    """Sweep ACTIVE listings against current comps and delist any now provably
-    below-market (DESIGN §5 gap fix). The below-market rule runs once at
+    """Sweep ACTIVE, visible listings against current comps and soft-hide any now
+    provably below-market (DESIGN §5 gap fix). The below-market rule runs once at
     ingest against whatever comps existed then; a listing that lands while its
     neighborhood x beds bucket is one comp short of COMP_MIN_SAMPLE slips
     through, and its own arrival is what tips the bucket over — so it is never
     re-judged once trustworthy comps exist. Run each cycle to catch those.
 
+    Hidden (not delisted) so retro scams never masquerade as organic delistings.
     Median is computed per-bucket over all active priced comps, self included:
     with >= COMP_MIN_SAMPLE comps a single scam-priced outlier barely moves the
     median, so it is still caught by the reject factor (matches
@@ -262,29 +302,20 @@ def regate_below_market(conn: psycopg.Connection) -> list[int]:
                  percentile_cont(0.5) WITHIN GROUP (ORDER BY price) AS median,
                  count(*) AS n
           FROM listings
-          WHERE delisted_at IS NULL AND price IS NOT NULL
+          WHERE delisted_at IS NULL AND hidden_at IS NULL AND price IS NOT NULL
             AND neighborhood_id IS NOT NULL AND beds IS NOT NULL
           GROUP BY neighborhood_id, beds
           HAVING count(*) >= %(comp_min)s
         )
-        UPDATE listings l SET delisted_at = now()
-        FROM comps c
-        WHERE l.neighborhood_id = c.neighborhood_id AND l.beds = c.beds
-          AND l.delisted_at IS NULL AND l.price IS NOT NULL
+        SELECT l.cl_post_id
+        FROM listings l JOIN comps c
+          ON l.neighborhood_id = c.neighborhood_id AND l.beds = c.beds
+        WHERE l.delisted_at IS NULL AND l.hidden_at IS NULL AND l.price IS NOT NULL
           AND l.price <= %(reject_factor)s * c.median
-        RETURNING l.cl_post_id
         """,
         {"comp_min": COMP_MIN_SAMPLE, "reject_factor": BELOW_MARKET_REJECT_FACTOR},
     ).fetchall()
-    post_ids = [r[0] for r in rows]
-    if post_ids:
-        conn.execute(
-            "INSERT INTO rejected_listings (cl_post_id, stage, reason_code) "
-            "SELECT id, 'rule', 'below_market_scam' FROM unnest(%s::bigint[]) AS id "
-            "ON CONFLICT (cl_post_id) DO NOTHING",
-            (post_ids,),
-        )
-    return post_ids
+    return hide_listings(conn, [r[0] for r in rows], "below_market_scam")
 
 
 # --- LIFECYCLE (step 8) ----------------------------------------------------

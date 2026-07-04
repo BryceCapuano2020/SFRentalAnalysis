@@ -247,28 +247,58 @@ def test_touch_seen_null_index_price_ignored(db):
     assert _ph(db) == [3000]
 
 
+# --- soft-hide: reversible retro-hide for scam-suspect listings -------------
+
+def test_hide_unhide_round_trip(db):
+    _persist(db, mk(pid=1, price=3000))
+    assert persist.hide_listings(db, [1], "cl_flagged") == [1]
+    hidden_at, reason = db.execute(
+        "SELECT hidden_at, hidden_reason FROM listings WHERE cl_post_id=1"
+    ).fetchone()
+    assert hidden_at is not None and reason == "cl_flagged"
+    # Ledger row (stage 'retro') feeds the scam-rate stat.
+    assert db.execute(
+        "SELECT stage, reason_code FROM rejected_listings WHERE cl_post_id=1"
+    ).fetchone() == ("retro", "cl_flagged")
+    assert persist.hide_listings(db, [1], "cl_flagged") == []  # idempotent
+
+    assert persist.unhide_listings(db, [1]) == 1
+    hidden_at, reason = db.execute(
+        "SELECT hidden_at, hidden_reason FROM listings WHERE cl_post_id=1"
+    ).fetchone()
+    assert hidden_at is None and reason is None
+    # Ledger row is deliberately retained as a historical record.
+    assert db.execute(
+        "SELECT count(*) FROM rejected_listings WHERE cl_post_id=1"
+    ).fetchone()[0] == 1
+
+
 # --- regate_below_market: re-judge listings once their comp bucket fills in ---
 
-def test_regate_delists_stale_below_market_listing(db):
+def test_regate_hides_stale_below_market_listing(db):
     # Bucket reaches COMP_MIN_SAMPLE normal-priced comps...
     for i, price in enumerate([3000, 3200, 2900, 3100]):
         _persist(db, mk(pid=i + 1, price=price, beds=1))
     # ...plus a scam listing priced <= 25% of the median, ingested when the
     # bucket was one comp short and never re-judged until now.
     _persist(db, mk(pid=99, price=700, beds=1))
-    delisted = persist.regate_below_market(db)
-    assert delisted == [99]
-    row = db.execute(
-        "SELECT delisted_at IS NOT NULL FROM listings WHERE cl_post_id=99"
+    assert persist.regate_below_market(db) == [99]
+    # Soft-hidden, NOT delisted — retro scams must not fake an organic delisting.
+    hidden_at, delisted_at = db.execute(
+        "SELECT hidden_at, delisted_at FROM listings WHERE cl_post_id=99"
     ).fetchone()
-    assert row[0] is True
-    reason = db.execute(
+    assert hidden_at is not None and delisted_at is None
+    assert db.execute(
         "SELECT stage, reason_code FROM rejected_listings WHERE cl_post_id=99"
-    ).fetchone()
-    assert reason == ("rule", "below_market_scam")
-    active = {r[0] for r in db.execute(
-        "SELECT cl_post_id FROM listings WHERE delisted_at IS NULL")}
-    assert active == {1, 2, 3, 4}
+    ).fetchone() == ("retro", "below_market_scam")
+    # Gone from both the active and delisted/gone surfaces, and from comps.
+    assert {r["cl_post_id"] for r in _listings(db, status="active")} == {1, 2, 3, 4}
+    assert 99 not in {r["cl_post_id"] for r in _listings(db, status="delisted")}
+    assert 99 not in {r["cl_post_id"] for r in _listings(db, status="all")}
+    assert queries.listing_detail(db, 99) is None
+    hood = neighborhoods.resolve(db, 37.7749, -122.4194)
+    comps = queries._listing_comps(db, hood, 1, 700)
+    assert comps["n"] == 4  # the hidden scam is excluded from the comp sample
 
 
 def test_regate_inert_on_thin_bucket(db):

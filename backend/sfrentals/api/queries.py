@@ -58,6 +58,12 @@ _DOM = f"extract(epoch from (coalesce(l.delisted_at, now()) - {_START})) / 86400
 ACTIVE_SQL = "l.delisted_at IS NULL"
 DELISTED_SQL = "l.delisted_at IS NOT NULL"
 
+# Scam-suspect soft-hide (persist.hide_listings): orthogonal to delisted_at, so
+# hidden rows are excluded from BOTH active and delisted/gone surfaces. Applied
+# to every base-table read that surfaces or aggregates listings (inline as
+# `hidden_at IS NULL`, or `l.hidden_at IS NULL` where the table is aliased).
+NOT_HIDDEN_SQL = "l.hidden_at IS NULL"
+
 # Signed % of the latest decrease; NULL for non-cut rows so they sort NULLS LAST.
 _CUT_PCT = "CASE WHEN cu.price < cu.prev THEN (cu.price - cu.prev)::float / cu.prev END"
 
@@ -96,7 +102,7 @@ def trends(conn: psycopg.Connection, hood: int | None, beds: int | None,
                percentile_cont(0.75) WITHIN GROUP (ORDER BY price) AS p75,
                count(*) AS n
         FROM listings
-        WHERE price IS NOT NULL AND beds IS NOT NULL
+        WHERE price IS NOT NULL AND beds IS NOT NULL AND hidden_at IS NULL
           AND (%(hood)s::int IS NULL OR neighborhood_id = %(hood)s)
           AND (%(beds)s::int IS NULL OR beds = %(beds)s)
           AND (%(since)s::timestamptz IS NULL OR first_seen >= %(since)s)
@@ -126,6 +132,7 @@ def neighborhood_stats(conn: psycopg.Connection) -> list[dict]:
                       AND first_seen < now() - interval '7 days') AS last_week
           FROM listings
           WHERE price IS NOT NULL AND neighborhood_id IS NOT NULL
+            AND hidden_at IS NULL
           GROUP BY neighborhood_id
         )
         SELECT n.id, n.name,
@@ -155,7 +162,7 @@ def velocity(conn: psycopg.Connection, hood: int | None, beds: int | None,
         WITH d AS (
           SELECT extract(epoch from (delisted_at - first_seen)) / 86400.0 AS dom
           FROM listings
-          WHERE delisted_at IS NOT NULL
+          WHERE delisted_at IS NOT NULL AND hidden_at IS NULL
             AND (%(hood)s::int IS NULL OR neighborhood_id = %(hood)s)
             AND (%(beds)s::int IS NULL OR beds = %(beds)s)
             AND (%(since)s::timestamptz IS NULL OR delisted_at >= %(since)s)
@@ -183,7 +190,7 @@ def distribution(conn: psycopg.Connection, hood: int | None, beds: int | None,
         r[0] for r in conn.execute(
             """
             SELECT price FROM listings
-            WHERE price IS NOT NULL
+            WHERE price IS NOT NULL AND hidden_at IS NULL
               AND (%(hood)s::int IS NULL OR neighborhood_id = %(hood)s)
               AND (%(beds)s::int IS NULL OR beds = %(beds)s)
               AND (%(since)s::timestamptz IS NULL OR first_seen >= %(since)s)
@@ -229,7 +236,7 @@ def budget(conn: psycopg.Connection, max_price: int, beds: int | None) -> dict:
                percentile_cont(0.5) WITHIN GROUP (ORDER BY sqft)
                  FILTER (WHERE sqft IS NOT NULL)
         FROM listings
-        WHERE delisted_at IS NULL AND price IS NOT NULL
+        WHERE delisted_at IS NULL AND hidden_at IS NULL AND price IS NOT NULL
           AND (%(beds)s::int IS NULL OR beds = %(beds)s)
         """,
         p,
@@ -244,7 +251,7 @@ def budget(conn: psycopg.Connection, max_price: int, beds: int | None) -> dict:
                count(*) FILTER (WHERE l.price <= %(max)s) AS affordable,
                count(*) AS total
         FROM listings l JOIN neighborhoods n ON n.id = l.neighborhood_id
-        WHERE l.delisted_at IS NULL AND l.price IS NOT NULL
+        WHERE l.delisted_at IS NULL AND l.hidden_at IS NULL AND l.price IS NOT NULL
           AND (%(beds)s::int IS NULL OR l.beds = %(beds)s)
         GROUP BY n.id, n.name
         ORDER BY (count(*) >= %(min_sample)s) DESC,
@@ -257,8 +264,8 @@ def budget(conn: psycopg.Connection, max_price: int, beds: int | None) -> dict:
     beds_mix = conn.execute(
         """
         SELECT beds, count(*) FROM listings
-        WHERE delisted_at IS NULL AND price IS NOT NULL AND price <= %(max)s
-          AND beds IS NOT NULL
+        WHERE delisted_at IS NULL AND hidden_at IS NULL
+          AND price IS NOT NULL AND price <= %(max)s AND beds IS NOT NULL
           AND (%(beds)s::int IS NULL OR beds = %(beds)s)
         GROUP BY beds ORDER BY beds
         """,
@@ -291,7 +298,7 @@ def inventory(conn: psycopg.Connection, hood: int | None,
     rows = conn.execute(
         """
         SELECT beds, count(*) FROM listings
-        WHERE delisted_at IS NULL AND beds IS NOT NULL
+        WHERE delisted_at IS NULL AND hidden_at IS NULL AND beds IS NOT NULL
           AND (%(hood)s::int IS NULL OR neighborhood_id = %(hood)s)
           AND (%(beds)s::int IS NULL OR beds = %(beds)s)
         GROUP BY beds ORDER BY beds
@@ -301,7 +308,7 @@ def inventory(conn: psycopg.Connection, hood: int | None,
     median = conn.execute(
         """
         SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY price) FROM listings
-        WHERE delisted_at IS NULL AND price IS NOT NULL
+        WHERE delisted_at IS NULL AND hidden_at IS NULL AND price IS NOT NULL
           AND (%(hood)s::int IS NULL OR neighborhood_id = %(hood)s)
           AND (%(beds)s::int IS NULL OR beds = %(beds)s)
         """,
@@ -317,27 +324,31 @@ def scam_rate(conn: psycopg.Connection, since: datetime | None) -> dict:
         WITH rej AS (
           SELECT date_trunc('day', rejected_at)::date AS day,
                  count(*) FILTER (WHERE stage = 'rule') AS rr,
-                 count(*) FILTER (WHERE stage = 'llm') AS rl
+                 count(*) FILTER (WHERE stage = 'llm') AS rl,
+                 count(*) AS rt   -- all stages incl 'retro' soft-hides; feeds the rate
           FROM rejected_listings
           WHERE (%(since)s::timestamptz IS NULL OR rejected_at >= %(since)s)
           GROUP BY 1
         ),
         acc AS (
+          -- Hidden rows carry a 'retro' rejection row, so they must not also count
+          -- as accepted; exclude them here to avoid double-counting.
           SELECT date_trunc('day', first_seen)::date AS day, count(*) AS a
           FROM listings
-          WHERE (%(since)s::timestamptz IS NULL OR first_seen >= %(since)s)
+          WHERE hidden_at IS NULL
+            AND (%(since)s::timestamptz IS NULL OR first_seen >= %(since)s)
           GROUP BY 1
         )
         SELECT COALESCE(rej.day, acc.day) AS day,
-               COALESCE(rej.rr, 0), COALESCE(rej.rl, 0), COALESCE(acc.a, 0)
+               COALESCE(rej.rr, 0), COALESCE(rej.rl, 0), COALESCE(rej.rt, 0),
+               COALESCE(acc.a, 0)
         FROM rej FULL OUTER JOIN acc ON rej.day = acc.day
         ORDER BY 1
         """,
         {"since": since},
     ).fetchall()
     points, tot_rej, tot_all = [], 0, 0
-    for day, rr, rl, a in rows:
-        rej = rr + rl
+    for day, rr, rl, rej, a in rows:
         denom = rej + a
         points.append({
             "day": day, "rejected_rule": rr, "rejected_llm": rl, "accepted": a,
@@ -358,7 +369,7 @@ def price_cuts(conn: psycopg.Connection, since: datetime | None) -> dict:
             SELECT first_seen,
                    row_number() OVER (PARTITION BY repost_group_id
                                       ORDER BY first_seen, cl_post_id) AS rn
-            FROM listings WHERE repost_group_id IS NOT NULL
+            FROM listings WHERE repost_group_id IS NOT NULL AND hidden_at IS NULL
           ) r
           WHERE rn > 1 AND (%(since)s::timestamptz IS NULL OR first_seen >= %(since)s)
           GROUP BY 1
@@ -410,14 +421,14 @@ def price_cuts(conn: psycopg.Connection, since: datetime | None) -> dict:
 _NEG_DTD_CTE = """
     WITH g AS (
       SELECT repost_group_id, min(LEAST(posted_at, first_seen)) AS gs
-      FROM listings WHERE repost_group_id IS NOT NULL GROUP BY 1
+      FROM listings WHERE repost_group_id IS NOT NULL AND hidden_at IS NULL GROUP BY 1
     ),
     d AS (
       SELECT l.neighborhood_id, l.beds,
              extract(epoch from (l.delisted_at
                - COALESCE(g.gs, LEAST(l.posted_at, l.first_seen)))) / 86400.0 AS dtd
       FROM listings l LEFT JOIN g ON g.repost_group_id = l.repost_group_id
-      WHERE l.delisted_at IS NOT NULL
+      WHERE l.delisted_at IS NOT NULL AND l.hidden_at IS NULL
         AND l.delisted_at >= now() - interval '90 days'
         AND l.beds IS NOT NULL
         AND (%(hood)s::int IS NULL OR l.neighborhood_id = %(hood)s)
@@ -462,7 +473,7 @@ def negotiation(conn: psycopg.Connection, hood: int | None,
         """
         WITH g AS (
           SELECT repost_group_id, min(LEAST(posted_at, first_seen)) AS gs
-          FROM listings WHERE repost_group_id IS NOT NULL GROUP BY 1
+          FROM listings WHERE repost_group_id IS NOT NULL AND hidden_at IS NULL GROUP BY 1
         ),
         ch AS (
           SELECT cl_post_id, price, observed_at,
@@ -482,7 +493,7 @@ def negotiation(conn: psycopg.Connection, hood: int | None,
           FROM listings l
           JOIN fc ON fc.cl_post_id = l.cl_post_id
           LEFT JOIN g ON g.repost_group_id = l.repost_group_id
-          WHERE fc.at IS NOT NULL
+          WHERE fc.at IS NOT NULL AND l.hidden_at IS NULL
             AND (%(hood)s::int IS NULL OR l.neighborhood_id = %(hood)s)
             AND (%(beds)s::int IS NULL OR l.beds = %(beds)s)
         ) x
@@ -509,7 +520,7 @@ def negotiation(conn: psycopg.Connection, hood: int | None,
         cut AS (
           SELECT -(t.last_price - t.first_price)::float / t.first_price AS mag
           FROM tot t JOIN listings l ON l.cl_post_id = t.cl_post_id
-          WHERE t.n >= 2 AND t.last_price < t.first_price
+          WHERE t.n >= 2 AND t.last_price < t.first_price AND l.hidden_at IS NULL
             AND (%(hood)s::int IS NULL OR l.neighborhood_id = %(hood)s)
             AND (%(beds)s::int IS NULL OR l.beds = %(beds)s)
         )
@@ -529,7 +540,7 @@ def negotiation(conn: psycopg.Connection, hood: int | None,
             """
             WITH g AS (
               SELECT repost_group_id, min(LEAST(posted_at, first_seen)) AS gs
-              FROM listings WHERE repost_group_id IS NOT NULL GROUP BY 1
+              FROM listings WHERE repost_group_id IS NOT NULL AND hidden_at IS NULL GROUP BY 1
             ),
             tot AS (
               SELECT cl_post_id,
@@ -548,7 +559,8 @@ def negotiation(conn: psycopg.Connection, hood: int | None,
             JOIN tot t ON t.cl_post_id = l.cl_post_id
             LEFT JOIN neighborhoods n ON n.id = l.neighborhood_id
             LEFT JOIN g ON g.repost_group_id = l.repost_group_id
-            WHERE l.delisted_at IS NULL AND t.n >= 2 AND t.last_price < t.first_price
+            WHERE l.delisted_at IS NULL AND l.hidden_at IS NULL
+              AND t.n >= 2 AND t.last_price < t.first_price
               AND (%(hood)s::int IS NULL OR l.neighborhood_id = %(hood)s)
               AND (%(beds)s::int IS NULL OR l.beds = %(beds)s)
             ORDER BY cut_pct ASC, l.cl_post_id
@@ -562,7 +574,7 @@ def negotiation(conn: psycopg.Connection, hood: int | None,
         {_CTES}
         SELECT ({_LEV_TIER_SQL}) AS tier, count(*)
         {_ROW_JOINS}
-        WHERE l.delisted_at IS NULL
+        WHERE l.delisted_at IS NULL AND l.hidden_at IS NULL
           AND (%(hood)s::int IS NULL OR l.neighborhood_id = %(hood)s)
           AND (%(beds)s::int IS NULL OR l.beds = %(beds)s)
         GROUP BY 1
@@ -601,7 +613,7 @@ _CTES = """
              percentile_cont(0.5) WITHIN GROUP (ORDER BY price) AS median,
              count(*) AS n
       FROM listings
-      WHERE delisted_at IS NULL AND price IS NOT NULL
+      WHERE delisted_at IS NULL AND hidden_at IS NULL AND price IS NOT NULL
         AND neighborhood_id IS NOT NULL AND beds IS NOT NULL
       GROUP BY neighborhood_id, beds
       HAVING count(*) >= %(comp_min)s
@@ -610,7 +622,7 @@ _CTES = """
       SELECT repost_group_id, count(*) AS repost_count,
              min(LEAST(posted_at, first_seen)) AS group_start
       FROM listings
-      WHERE repost_group_id IS NOT NULL
+      WHERE repost_group_id IS NOT NULL AND hidden_at IS NULL
       GROUP BY repost_group_id
     ),
     cuts AS (
@@ -647,8 +659,8 @@ _CTES = """
       FROM listings l
       JOIN listings a
         ON a.neighborhood_id = l.neighborhood_id AND a.beds = l.beds
-       AND a.delisted_at IS NULL AND a.price IS NOT NULL
-      WHERE l.price IS NOT NULL
+       AND a.delisted_at IS NULL AND a.hidden_at IS NULL AND a.price IS NOT NULL
+      WHERE l.price IS NOT NULL AND l.hidden_at IS NULL
         AND l.neighborhood_id IS NOT NULL AND l.beds IS NOT NULL
       GROUP BY l.cl_post_id
     ),
@@ -806,7 +818,8 @@ def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
              housing_type: str | None, sort: str | None,
              status: str = "active", leverage_tier: str | None = None,
              page: int, page_size: int = 25) -> dict:
-    where = ["TRUE"]
+    # Hidden = scam-suspect soft-hide; excluded from every status (incl. 'all').
+    where = [NOT_HIDDEN_SQL]
     params = {"comp_min": COMP_MIN_SAMPLE, **_lev_params()}
     if hood is not None:
         where.append("l.neighborhood_id = %(hood)s"); params["hood"] = hood
@@ -913,10 +926,10 @@ def listing_detail(conn: psycopg.Connection, cl_post_id: int) -> dict | None:
     (unknown or rejected ids are never in `listings`). Response shape is
     additive-friendly: an A2 `leverage` block can slot in without breaking it."""
     row = conn.execute(
-        f"{_CTES} {_ROW_SELECT} WHERE l.cl_post_id = %(pid)s",
+        f"{_CTES} {_ROW_SELECT} WHERE l.cl_post_id = %(pid)s AND {NOT_HIDDEN_SQL}",
         {"pid": cl_post_id, "comp_min": COMP_MIN_SAMPLE},
     ).fetchone()
-    if row is None:
+    if row is None:  # unknown, rejected, or hidden
         return None
     listing = _row(row)
 
@@ -978,7 +991,7 @@ def _listing_comps(conn: psycopg.Connection, hood: int | None, beds: int | None,
                count(*) FILTER (WHERE price <= %(price)s)::float
                  / NULLIF(count(*), 0)
         FROM listings
-        WHERE delisted_at IS NULL AND price IS NOT NULL
+        WHERE delisted_at IS NULL AND hidden_at IS NULL AND price IS NOT NULL
           AND neighborhood_id = %(hood)s AND beds = %(beds)s
         """,
         {"hood": hood, "beds": beds, "price": price},
@@ -1003,7 +1016,7 @@ def _repost_group(conn: psycopg.Connection, gid, self_id: int) -> dict | None:
         SELECT cl_post_id, title, price, first_seen, delisted_at,
                min(LEAST(posted_at, first_seen)) OVER () AS group_start,
                count(*) OVER () AS total
-        FROM listings WHERE repost_group_id = %s
+        FROM listings WHERE repost_group_id = %s AND hidden_at IS NULL
         -- Deterministic across reloads: a bulk scrape can stamp many members the
         -- same first_seen, so cl_post_id is the required tiebreaker.
         ORDER BY first_seen ASC, cl_post_id ASC
@@ -1026,7 +1039,7 @@ def _repost_group(conn: psycopg.Connection, gid, self_id: int) -> dict | None:
 def listings_geo(conn: psycopg.Connection, *, beds: int | None,
                  min_price: int | None, max_price: int | None) -> list[dict]:
     """Compact active + geo-coded listings for the map. Null-geo rows skipped."""
-    where = [ACTIVE_SQL, "l.geom IS NOT NULL"]
+    where = [ACTIVE_SQL, NOT_HIDDEN_SQL, "l.geom IS NOT NULL"]
     params: dict = {}
     if beds is not None:
         where.append("l.beds = %(beds)s"); params["beds"] = beds
@@ -1060,7 +1073,7 @@ def feed_listings(conn: psycopg.Connection, *, hood: int | None,
                   has_concession: bool | None) -> list[dict]:
     """ACTIVE listings first seen in the last FEED_WINDOW_DAYS, newest first,
     capped at FEED_LIMIT — the renter-facing RSS/JSON feed source."""
-    where = ["l.delisted_at IS NULL",
+    where = ["l.delisted_at IS NULL", NOT_HIDDEN_SQL,
              "l.first_seen >= now() - make_interval(days => %(days)s)"]
     params: dict = {"days": FEED_WINDOW_DAYS, "limit": FEED_LIMIT}
     if hood is not None:
@@ -1100,7 +1113,7 @@ def concession_stats(conn: psycopg.Connection) -> dict:
     """Concession rate over active listings: overall + per neighborhood."""
     tot, wc = conn.execute(
         "SELECT count(*), count(*) FILTER (WHERE cardinality(concessions) > 0) "
-        "FROM listings WHERE delisted_at IS NULL"
+        "FROM listings WHERE delisted_at IS NULL AND hidden_at IS NULL"
     ).fetchone()
     rows = conn.execute(
         """
@@ -1108,7 +1121,7 @@ def concession_stats(conn: psycopg.Connection) -> dict:
                count(*) FILTER (WHERE cardinality(l.concessions) > 0) AS wc
         FROM listings l
         JOIN neighborhoods n ON n.id = l.neighborhood_id
-        WHERE l.delisted_at IS NULL
+        WHERE l.delisted_at IS NULL AND l.hidden_at IS NULL
         GROUP BY n.id, n.name
         ORDER BY n.name
         """
@@ -1200,7 +1213,8 @@ def market(conn: psycopg.Connection) -> dict:
                    percentile_cont(0.75) WITHIN GROUP (ORDER BY price),
                    percentile_cont(0.90) WITHIN GROUP (ORDER BY price)
             FROM listings
-            WHERE delisted_at IS NULL AND price IS NOT NULL AND beds IS NOT NULL
+            WHERE delisted_at IS NULL AND hidden_at IS NULL
+              AND price IS NOT NULL AND beds IS NOT NULL
             GROUP BY bucket ORDER BY bucket
             """
         ).fetchall()
@@ -1216,11 +1230,11 @@ def market(conn: psycopg.Connection) -> dict:
             ),
             new AS (
               SELECT first_seen::date AS day, count(*) AS c FROM listings
-              WHERE first_seen >= current_date - 13 GROUP BY 1
+              WHERE first_seen >= current_date - 13 AND hidden_at IS NULL GROUP BY 1
             ),
             del AS (
               SELECT delisted_at::date AS day, count(*) AS c FROM listings
-              WHERE delisted_at >= current_date - 13 GROUP BY 1
+              WHERE delisted_at >= current_date - 13 AND hidden_at IS NULL GROUP BY 1
             )
             SELECT d.day, COALESCE(new.c, 0)::int, COALESCE(del.c, 0)::int
             FROM days d
@@ -1253,7 +1267,7 @@ def market(conn: psycopg.Connection) -> dict:
                  FILTER (WHERE c.price < c.prev)
         FROM listings a
         LEFT JOIN cut c ON c.cl_post_id = a.cl_post_id
-        WHERE a.delisted_at IS NULL
+        WHERE a.delisted_at IS NULL AND a.hidden_at IS NULL
         """
     ).fetchone()
 
@@ -1271,7 +1285,8 @@ def market(conn: psycopg.Connection) -> dict:
                    percentile_cont(0.5) WITHIN GROUP (ORDER BY price)
                      FILTER (WHERE NOT {has})
             FROM listings
-            WHERE delisted_at IS NULL AND price IS NOT NULL AND beds IS NOT NULL
+            WHERE delisted_at IS NULL AND hidden_at IS NULL
+              AND price IS NOT NULL AND beds IS NOT NULL
             GROUP BY bucket
             """
         ).fetchall()
@@ -1282,7 +1297,7 @@ def market(conn: psycopg.Connection) -> dict:
             """
             WITH g AS (
               SELECT repost_group_id, count(*) AS rc FROM listings
-              WHERE repost_group_id IS NOT NULL GROUP BY 1
+              WHERE repost_group_id IS NOT NULL AND hidden_at IS NULL GROUP BY 1
             )
             SELECT
               count(*) FILTER (WHERE g.rc >= 2)::float / NULLIF(count(*), 0),
@@ -1295,7 +1310,7 @@ def market(conn: psycopg.Connection) -> dict:
                 / NULLIF(count(*), 0)
             FROM listings l
             LEFT JOIN g ON g.repost_group_id = l.repost_group_id
-            WHERE l.delisted_at IS NULL
+            WHERE l.delisted_at IS NULL AND l.hidden_at IS NULL
             """
         ).fetchone()
 
