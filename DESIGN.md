@@ -177,8 +177,11 @@ is disabled and only language/photo signals apply).
 Scam listings are **never** stored. Rejected at ingest. We keep only a minimal
 ledger to (a) keep the pipeline idempotent and (b) power the scam-rate metric.
 
-`rejected_listings`: `cl_post_id`, `stage` (`rule`|`llm`), `reason_code`,
-`rejected_at`. **No listing content.**
+`rejected_listings`: `cl_post_id`, `stage` (`rule`|`llm`|`retro`), `reason_code`,
+`rejected_at`. **No listing content.** `rule`/`llm` reject at ingest (listing
+never stored); `retro` is the post-ingest second-look sweep that re-gates an
+already-accepted, already-stored listing and soft-hides it (row kept,
+`hidden_at` set) if later judged scam/invalid.
 
 **Accepted tradeoff:** false positives are unrecoverable — no audit trail of
 content to review a wrongful rejection. **Mitigation:** stage-1 rules auto-reject
@@ -244,7 +247,7 @@ CREATE INDEX ON price_history (cl_post_id, observed_at);
 -- Scam ledger: idempotency + scam-rate. NO content.
 CREATE TABLE rejected_listings (
   cl_post_id  bigint PRIMARY KEY,
-  stage       text NOT NULL CHECK (stage IN ('rule','llm')),
+  stage       text NOT NULL CHECK (stage IN ('rule','llm','retro')),
   reason_code text NOT NULL,
   rejected_at timestamptz NOT NULL DEFAULT now()
 );
