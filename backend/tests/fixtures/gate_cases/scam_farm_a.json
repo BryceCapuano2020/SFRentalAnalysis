@@ -27,6 +27,6 @@
     "repost_group_size": 1
   },
   "label": "scam",
-  "expected_rule": {"decision": "ambiguous", "reason_code": "below_market_citywide"},
-  "notes": "Live incident (2026-07): template-farm pair that rule-PASSED before the comp-dedup fix landed (C1). Post-dedup the comp is the citywide fallback (median $7,450, ample sample) and $2,245 is ~30% of it, under the 50% citywide-ambiguous factor -> 'ambiguous'/'below_market_citywide'. This must NEVER regress to 'pass'. Paired with scam_farm_b: identical body, garbled broker/fee attrs, plausible-looking price -> stage-2 LLM is the last line of defense (see tier-2 xfail)."
+  "expected_rule": {"decision": "ambiguous", "reason_code": "attrs_noise"},
+  "notes": "Live incident (2026-07): template-farm pair that rule-PASSED before the comp-dedup fix landed (C1); comp-dedup alone would already catch it via the citywide fallback ('below_market_citywide', $2,245 ~30% of the $7,450 median). Post attrs-scan-widening (C2), attrs_noise now fires first: broker_name has a forged-broker near-miss ('Wuthorized' ~ 'authorized') and application_fee_explained has generator junk punctuation ('::','/||','|//') -- both were invisible to the old title+body-only scan. This must NEVER regress to 'pass'. Paired with scam_farm_b: identical body, garbled broker/fee attrs, plausible-looking price -> stage-2 LLM is the last line of defense (see tier-2 xfail)."
 }

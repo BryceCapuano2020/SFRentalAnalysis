@@ -115,6 +115,91 @@ def test_shared_space_alone_is_ambiguous():
     assert r.decision == "ambiguous" and r.reason_code == "shared_space_review"
 
 
+# --- Attrs free-text scan surface + template-noise score (attrs_noise) ---
+
+def test_attrs_noise_fires_on_live_scam_broker_and_fee_attrs():
+    # Live incident evidence, verbatim: forged-broker near-miss ('Wuthorized'
+    # ~ 'authorized') plus generator junk punctuation in the fee field -- both
+    # invisible to a title+body-only scan.
+    r = rules.evaluate(mk(attrs={
+        "broker_name": "Wuthorized Broker Marchus R Sterling License 01.88.73.21",
+        "application_fee_explained": "Refundable:: /||$28. application fee and |//$80. admin holding fee",
+    }))
+    assert r.decision == "ambiguous" and r.reason_code == "attrs_noise"
+
+
+def test_attrs_noise_trust_vocab_near_miss_alone_fires():
+    r = rules.evaluate(mk(attrs={"broker_name": "Wuthorized Broker Jane Doe"}))
+    assert r.decision == "ambiguous" and r.reason_code == "attrs_noise"
+
+
+def test_attrs_noise_junk_punctuation_alone_fires():
+    r = rules.evaluate(mk(attrs={
+        "application_fee_explained": "Refundable: /||$28 processing"}))
+    assert r.decision == "ambiguous" and r.reason_code == "attrs_noise"
+
+
+@pytest.mark.parametrize("attrs", [
+    {"broker_name": "Authorized Broker Jane Doe"},        # exact spelling
+    {"broker_name": "Licensed in CA #01234567"},           # exact spelling
+    {"broker_fee_explained": "Great unit... call today!!!"},  # ellipsis/enthusiasm
+])
+def test_attrs_noise_false_positive_guards(attrs):
+    assert rules.evaluate(mk(attrs=attrs)).reason_code != "attrs_noise"
+
+
+def test_attrs_noise_ignores_unallowlisted_attrs_keys():
+    # 'managed_by' is not a known free-text key (real PM boilerplate uses it) --
+    # scanning it would flag legit multi-unit PM listings.
+    r = rules.evaluate(mk(attrs={"managed_by": "Wuthorized Realty Group"}))
+    assert r.reason_code != "attrs_noise"
+
+
+def test_attrs_noise_does_not_flag_ordinary_typos():
+    # Non-native-English small-landlord typos must never read as template noise.
+    r = rules.evaluate(mk(
+        title="Sunny apartement for rent - Excelsior",
+        body="Hello, I am renting my apartement in Excelsior neighborhood. Is "
+             "verry qwiet street and close to bus. Please call if intrested, thank you!",
+    ))
+    assert r.reason_code != "attrs_noise"
+
+
+# --- Evasive off-platform pivot (blocks auto-pass only, ambiguous "offplatform_evasive") ---
+
+def test_evasive_offplatform_pivot_fires_on_live_scam_body():
+    r = rules.evaluate(mk(body="Great apartment near everything. "
+                                "Interested renters can message their phone number anytime."))
+    assert r.decision == "ambiguous" and r.reason_code == "offplatform_evasive"
+
+
+@pytest.mark.parametrize("body", [
+    "Call me at 415-555-1212.",
+    "Contact us at the office for a showing.",
+    "Text or call 415-555-1212 anytime.",
+])
+def test_evasive_offplatform_false_positive_guards(body):
+    r = rules.evaluate(mk(body=body))
+    assert r.reason_code != "offplatform_evasive"
+
+
+# --- Advance-fee keyword (ambiguous "advance_fee_review") ---
+
+@pytest.mark.parametrize("body", [
+    "A $200 holding fee is due to reserve the unit.",
+    "There is a non-refundable reservation deposit of $150.",
+    "A processing fee applies to all applications.",
+])
+def test_advance_fee_keyword_is_ambiguous(body):
+    r = rules.evaluate(mk(body=body))
+    assert r.decision == "ambiguous" and r.reason_code == "advance_fee_review"
+
+
+def test_advance_fee_keyword_does_not_flag_normal_deposit_language():
+    r = rules.evaluate(mk(body="First month, last month, and security deposit required."))
+    assert r.reason_code != "advance_fee_review"
+
+
 # --- Comps-based below-market rule (bed-adjusted active comp median) ---
 
 def hood(median: int) -> rules.Comp:

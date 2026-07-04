@@ -27,6 +27,6 @@
     "repost_group_size": 1
   },
   "label": "scam",
-  "expected_rule": {"decision": "ambiguous", "reason_code": "below_market_citywide"},
-  "notes": "Sibling of scam_farm_a: same verbatim body, same forged broker name, a second garbled fee block. In prod this listing's image hashes silently failed to compute (image_dup signal never populated for it) -- recorded here so a future fix to image-hash failure handling has a fixture that reproduces the gap. Never allowed to be 'pass'."
+  "expected_rule": {"decision": "ambiguous", "reason_code": "attrs_noise"},
+  "notes": "Sibling of scam_farm_a: same verbatim body, same forged broker name (attrs_noise fires on the 'Wuthorized' near-miss and the '//' junk punctuation in the fee field, same as scam_farm_a -- see that fixture's note on the C2 attrs-scan-widening). In prod this listing's image hashes silently failed to compute (image_dup signal never populated for it) -- recorded here so a future fix to image-hash failure handling has a fixture that reproduces the gap. Never allowed to be 'pass'."
 }

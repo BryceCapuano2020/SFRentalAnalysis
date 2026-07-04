@@ -12,6 +12,7 @@ neighborhood has a trustworthy comp sample).
 """
 from __future__ import annotations
 
+import difflib
 import re
 from dataclasses import dataclass
 
@@ -37,6 +38,66 @@ _OFFPLATFORM_FUNNEL = re.compile(
 )
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 _PHONE = re.compile(r"\b\d{3}[\s.\-]\d{3}[\s.\-]\d{4}\b")
+
+# --- Attrs free-text scan surface ---
+# title+body misses evidence CL puts in structured attrs (broker/fee fields are
+# free text the poster types in). Keys below come in two forms because
+# _parse_attrs stores both the class-encoded key and the label-derived one for
+# the same value (see detail.py::_parse_attrs) -- allowlisted, not "any attrs
+# value", so enum-ish fields (rent_period, laundry, ...) never enter the scan.
+_FREETEXT_ATTR_KEYS = frozenset({
+    "broker_name", "listed by",
+    "broker_fee_explained", "broker fee details",
+    "application_fee_explained", "application fee details",
+})
+
+
+def _attrs_text(attrs: dict) -> str:
+    return "\n".join(v for k, v in attrs.items()
+                      if k in _FREETEXT_ATTR_KEYS and isinstance(v, str))
+
+
+# --- Template-noise score (ambiguous "attrs_noise") ---
+# NOT a spell-checker: real landlords write badly (typos, non-native English)
+# and must never be flagged for it (equity risk) -- these two detectors are
+# narrow enough to miss ordinary bad grammar and catch only forged-template
+# noise: a trust word botched by a name/license generator, and the junk
+# punctuation such generators leave in fee fields.
+_TRUST_VOCAB = (
+    "authorized", "licensed", "license", "broker", "realtor",
+    "verified", "guaranteed", "insured", "bonded", "certified",
+)
+_TRUST_WORD_MIN_LEN = 4  # dodge spurious near-matches on short common words
+_WORD_RE = re.compile(r"[A-Za-z]+")
+_JUNK_PUNCT = re.compile(r"[|/]{2,}|:{2,}")  # /||, |//, :: -- excludes ".../!!!"
+
+
+def _trust_vocab_near_miss(text: str) -> bool:
+    for word in _WORD_RE.findall(text.lower()):
+        if len(word) < _TRUST_WORD_MIN_LEN or word in _TRUST_VOCAB:
+            continue
+        if difflib.get_close_matches(word, _TRUST_VOCAB, n=1, cutoff=0.8):
+            return True
+    return False
+
+
+def _attrs_noise(text: str) -> bool:
+    return _trust_vocab_near_miss(text) or bool(_JUNK_PUNCT.search(text))
+
+
+# --- Evasive off-platform pivot (blocks auto-pass only) ---
+# "message their phone number" etc: a contact verb pointed at a third-person/
+# self-referential channel instead of an actual number -- dodges _EMAIL/_PHONE
+# entirely. Never feeds a reject path; only downgrades what would have been an
+# auto-pass, since a real "call/text 415-555-1212" or "contact us" must not trip it.
+_OFFPLATFORM_EVASIVE = re.compile(
+    r"\b(?:message|text|call|contact|reach)\w*\s+(?:their|his|her|my|"
+    r"the\s+(?:owner|landlord)'?s?)\s+(?:phone\s+)?(?:number|contact|cell|line)\b",
+    re.I,
+)
+
+# --- Advance-fee keyword (ambiguous "advance_fee_review") ---
+_ADVANCE_FEE = re.compile(r"\b(holding|reservation|processing)\s+(fee|deposit)\b", re.I)
 
 # --- Room / SRO offers miscategorized as apartments ---
 # Strong offer phrasing, but real SF in-law/ADU/legal-room stock exists, so this
@@ -121,6 +182,9 @@ def _has_offplatform(text: str) -> bool:
 def evaluate(listing: ParsedListing, comp: Comp | None = None) -> RuleResult:
     """Classify via deterministic rules → reject / pass / ambiguous."""
     text = f"{listing.title or ''}\n{listing.body or ''}"
+    # Widened scan surface: title+body+allowlisted free-text attrs (broker/fee
+    # fields CL stores structurally, invisible to a title+body-only regex).
+    wide_text = f"{text}\n{_attrs_text(listing.attrs)}"
     has_photos = listing.image_count > 0
 
     # --- Auto-REJECT: high-precision signals ---
@@ -128,11 +192,13 @@ def evaluate(listing: ParsedListing, comp: Comp | None = None) -> RuleResult:
     if listing.price is not None and not (
             GATE_PRICE_MIN <= listing.price <= GATE_PRICE_MAX):
         return RuleResult("reject", "implausible_price")
-    if _WIRE.search(text):
+    if _WIRE.search(wide_text):
         return RuleResult("reject", "wire_transfer")
-    if _ABSENT_LANDLORD.search(text):
+    if _ABSENT_LANDLORD.search(wide_text):
         return RuleResult("reject", "absent_landlord")
-    # Off-platform contact funnel with zero photos.
+    # Off-platform contact funnel with zero photos. Title+body only (unchanged
+    # semantics) -- a short formal attrs field is not the offplatform-pivot
+    # signal this rule targets.
     if not has_photos and (_OFFPLATFORM_FUNNEL.search(text)
                            or _EMAIL.search(text) or _PHONE.search(text)):
         return RuleResult("reject", "offplatform_no_photos")
@@ -143,6 +209,15 @@ def evaluate(listing: ParsedListing, comp: Comp | None = None) -> RuleResult:
     # a plausibly-priced room with photos still gets LLM scrutiny.
     if _ROOM_OFFER.search(text):
         return RuleResult("ambiguous", "room_not_apartment")
+    # Template-noise score: forged-broker near-miss vocab or generator junk
+    # punctuation in the free-text attrs (or body). Never auto-reject -- it's a
+    # narrow noise signal, not proof, and false rejects are unrecoverable (§6).
+    if _attrs_noise(wide_text):
+        return RuleResult("ambiguous", "attrs_noise")
+    # Advance-fee language ("holding fee", "processing deposit", ...): common in
+    # legit PM copy too, so this only ever defers to the LLM.
+    if _ADVANCE_FEE.search(wide_text):
+        return RuleResult("ambiguous", "advance_fee_review")
     # Comps-based below-market signal. Provenance decides how hard we push: a
     # neighborhood x beds comp is trustworthy enough to auto-reject a deep
     # discount; a citywide fallback only ever defers to the LLM (see factors).
@@ -172,6 +247,11 @@ def evaluate(listing: ParsedListing, comp: Comp | None = None) -> RuleResult:
     # --- Auto-PASS: obvious clean ---
     price_ok = listing.price is not None and PRICE_MIN <= listing.price <= PRICE_MAX
     if has_photos and price_ok and not _has_offplatform(text):
+        # Evasive off-platform pivot ("message their phone number"): dodges
+        # _EMAIL/_PHONE outright, so it only ever demotes an auto-pass -- never
+        # feeds a reject path.
+        if _OFFPLATFORM_EVASIVE.search(wide_text):
+            return RuleResult("ambiguous", "offplatform_evasive")
         return RuleResult("pass", "clean")
 
     # --- Everything else is ambiguous → stage 2 ---
