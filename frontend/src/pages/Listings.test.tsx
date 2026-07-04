@@ -1,0 +1,81 @@
+// Republication guard (REVIEW.md #18): the aggregated table/card views must not
+// echo the full Craigslist title — link text is a neutral id label, and the
+// raw title must not leak back in via a title="" tooltip either.
+import { render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { Listings } from './Listings';
+import type { Listing, Paginated } from '../api/types';
+
+const { useListings, useNeighborhoods } = vi.hoisted(() => ({
+  useListings: vi.fn(),
+  useNeighborhoods: vi.fn(),
+}));
+vi.mock('../api/queries', () => ({ useListings, useNeighborhoods }));
+
+const listing: Listing = {
+  cl_post_id: 12345,
+  title: 'GORGEOUS SUNNY 2BR W/ PARKING!! MUST SEE steps from BART',
+  price: 3200,
+  beds: 2,
+  baths: 1,
+  sqft: 900,
+  neighborhood: 'Mission',
+  posted_at: '2026-06-30T00:00:00Z',
+  first_seen: '2026-06-30T00:00:00Z',
+  days_on_market: 3,
+  url: 'https://sfbay.craigslist.org/sfc/apa/d/listing/12345.html',
+  concessions: [],
+  vs_market: null,
+  comp_count: null,
+  price_cut: null,
+  repost_count: 1,
+  group_first_seen: '2026-06-30T00:00:00Z',
+  amenities: {
+    pets_cat: false,
+    pets_dog: false,
+    furnished: false,
+    no_smoking: false,
+    laundry: null,
+    parking: null,
+    housing_type: null,
+  },
+  leverage_tier: null,
+  delisted_at: null,
+  final_price: null,
+  total_cut_pct: null,
+};
+
+const data: Paginated<Listing> = { data: [listing], page: 1, total: 1 };
+
+describe('Listings row label', () => {
+  beforeEach(() => {
+    useNeighborhoods.mockReturnValue({ data: [{ id: 1, name: 'Mission' }] });
+    useListings.mockReturnValue({ data, isLoading: false, isError: false });
+  });
+
+  it('links with a neutral id label, not the full CL title', () => {
+    render(
+      <MemoryRouter initialEntries={['/listings']}>
+        <Listings />
+      </MemoryRouter>,
+    );
+    const links = screen.getAllByRole('link', { name: 'Listing #12345' });
+    expect(links.length).toBeGreaterThan(0); // table row + mobile card
+    for (const link of links) {
+      expect(link.getAttribute('href')).toBe('/listing/12345');
+      expect(link.hasAttribute('title')).toBe(false);
+    }
+    expect(screen.queryByText(listing.title)).toBeNull();
+  });
+
+  it('keeps the outbound Craigslist icon link on the row', () => {
+    render(
+      <MemoryRouter initialEntries={['/listings']}>
+        <Listings />
+      </MemoryRouter>,
+    );
+    const clLink = screen.getByRole('link', { name: 'View original Craigslist post' });
+    expect(clLink.getAttribute('href')).toBe(listing.url);
+  });
+});

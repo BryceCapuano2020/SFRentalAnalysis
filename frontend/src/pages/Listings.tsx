@@ -77,6 +77,11 @@ const leverageCell = (l: Listing) => {
 
 const htLabel = (t: HousingType): string => t[0].toUpperCase() + t.slice(1);
 
+// Aggregated views must not republish the full CL title (legal — see
+// REVIEW.md #18): a neutral id label here, the raw title stays one click away
+// on the listing's own detail page.
+const rowLabel = (l: Listing): string => `Listing #${l.cl_post_id}`;
+
 // Title/tooltip for the fair-price gauge cell.
 const vsTitle = (l: Listing): string => {
   if (l.vs_market == null)
@@ -336,12 +341,8 @@ export function Listings() {
                       {data.data.map((l) => (
                         <tr key={l.cl_post_id}>
                           <td>
-                            <Link
-                              className="link-title"
-                              to={`/listing/${l.cl_post_id}`}
-                              title={l.title}
-                            >
-                              {l.title}
+                            <Link className="link-title" to={`/listing/${l.cl_post_id}`}>
+                              {rowLabel(l)}
                             </Link>
                             {l.concessions.map((c) => (
                               <span key={c} className="badge-concession">
@@ -414,12 +415,8 @@ export function Listings() {
                 {data.data.map((l) => (
                   <div key={l.cl_post_id} className="listing-card">
                     <div className="lc-top">
-                      <Link
-                        className="lc-title link-title"
-                        to={`/listing/${l.cl_post_id}`}
-                        title={l.title}
-                      >
-                        {l.title}
+                      <Link className="lc-title link-title" to={`/listing/${l.cl_post_id}`}>
+                        {rowLabel(l)}
                       </Link>
                       {leverageCell(l)}
                     </div>

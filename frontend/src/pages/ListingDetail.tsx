@@ -136,18 +136,20 @@ function Header({ d }: { d: Detail }) {
         <span className="mono">{l.cl_post_id}</span>
       </div>
       <h1 className="ld-title">{l.title}</h1>
-      {/* Sans (not mono): IBM Plex Mono's comma garbles at display size — align
-          digits with tabular-nums instead (see .ld-price). */}
-      <div className="ld-price">{fmtUsd(l.price)}</div>
-      <div className="ld-specs">{specs.join(' · ')}</div>
+      {/* Legal/attribution (REVIEW.md #18): the title above is quoted verbatim
+          from the poster, not our copy — flag its source right under it. */}
       <a className="ld-cllink" href={l.url} target="_blank" rel="noreferrer">
-        View original on Craigslist ↗
+        Title from the original Craigslist post ↗
       </a>
       {delisted && (
         <div className="ld-clnote">
           Delisted Craigslist links are dead — this page is the surviving record.
         </div>
       )}
+      {/* Sans (not mono): IBM Plex Mono's comma garbles at display size — align
+          digits with tabular-nums instead (see .ld-price). */}
+      <div className="ld-price">{fmtUsd(l.price)}</div>
+      <div className="ld-specs">{specs.join(' · ')}</div>
     </header>
   );
 }
