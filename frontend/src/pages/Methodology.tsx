@@ -192,6 +192,16 @@ function StaticNotes() {
         “too few comps to place” rather than a misleading point estimate.
       </Note>
 
+      <Note title="Trend composition" id="trends">
+        The rent-trend chart's median is computed only over listings we'd
+        already scraped as of each point in time — and our coverage is still
+        growing week over week. Movement in the early part of the window can
+        reflect <b>which neighborhoods and unit sizes had accrued enough
+        listings to be counted</b>, not a real shift in rents. Read
+        short-window slopes cautiously; the trend gets more reliable as the
+        sample matures.
+      </Note>
+
       <Note title="Repost grouping">
         Suspected relists of the same unit are clustered by{' '}
         <b>location plus text similarity</b> — near-identical titles/bodies at

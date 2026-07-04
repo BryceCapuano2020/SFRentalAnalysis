@@ -4,6 +4,7 @@
 import { Link } from 'react-router-dom';
 import { Chart } from '../components/Chart';
 import { FilterBar } from '../components/FilterBar';
+import { InfoTip } from '../components/InfoTip';
 import { MarketPulse } from '../components/MarketPulse';
 import { NegotiationClimate } from '../components/NegotiationClimate';
 import { NeighborhoodTable } from '../components/NeighborhoodTable';
@@ -86,197 +87,228 @@ export function Dashboard() {
 
       <FilterBar />
 
-      <div className="metrics-strip">
-        {kpiLoading ? (
-          Array.from({ length: 4 }, (_, i) => (
-            <div className="metric" key={i}>
-              <KpiSkeleton />
-            </div>
-          ))
-        ) : (
-          <>
-            <Stat
-              label="Median rent"
-              value={fmtUsd(medianRent)}
-              sub={
-                <>
-                  {medianScopeLabel(filters.beds)} · Craigslist sub-market ·{' '}
-                  <Link to="/methodology">methodology</Link>
-                </>
-              }
-            />
-            <Stat
-              label="Active inventory"
-              value={fmtInt(totalInventory)}
-              sub="listings on market"
-            />
-            <Stat label="Days on market" value={domLabel} sub={domSub} />
-            <Stat
-              label="Scam rate"
-              value={scamPct}
-              sub={
-                <>
-                  {lastRun.data
-                    ? `${lastRun.data.rejected_rule + lastRun.data.rejected_llm} rejected last run · SF-wide`
-                    : 'gated at ingest · SF-wide'}{' '}
-                  · <Link to="/methodology#scam">methodology</Link>
-                </>
-              }
-            />
-          </>
-        )}
-      </div>
+      <section className="section section-first">
+        <div className="section-head">
+          <div className="eyebrow">Overview</div>
+          <h2 className="section-title">Where rents stand today</h2>
+        </div>
 
-      <div className="grid">
-        <Card
-          title="Rent trend"
-          sub="median with p25–p75 band"
-          span={8}
-        >
-          <AsyncState
-            isLoading={trends.isLoading}
-            isError={trends.isError}
-            isEmpty={!trends.data?.series.length}
-            skeleton="chart"
-          >
-            {trends.data && (
-              <Chart option={trendOption(trends.data)} height={300} />
-            )}
-          </AsyncState>
-        </Card>
-
-        <Card
-          title="Inventory by beds"
-          sub={bedsFiltered ? 'active listings · all beds' : 'active listings'}
-          span={4}
-        >
-          <AsyncState
-            isLoading={inventoryChart.isLoading}
-            isError={inventoryChart.isError}
-            isEmpty={!inventoryChart.data?.counts.length}
-            skeleton="chart"
-          >
-            {inventoryChart.data && (
-              <Chart option={inventoryOption(inventoryChart.data)} height={300} />
-            )}
-          </AsyncState>
-        </Card>
-
-        <Card
-          title="Neighborhood comparison"
-          sub={
-            filters.hood
-              ? 'all neighborhoods · selection highlighted'
-              : 'click a column to sort'
-          }
-          span={8}
-          flush
-        >
-          <AsyncState
-            isLoading={stats.isLoading}
-            isError={stats.isError}
-            skeleton="table"
-          >
-            {stats.data && (
-              <NeighborhoodTable
-                rows={stats.data}
-                selectedHood={filters.hood}
-                beds={filters.beds}
+        <div className="metrics-strip">
+          {kpiLoading ? (
+            Array.from({ length: 4 }, (_, i) => (
+              <div className="metric" key={i}>
+                <KpiSkeleton />
+              </div>
+            ))
+          ) : (
+            <>
+              <Stat
+                label="Median rent"
+                value={fmtUsd(medianRent)}
+                sub={
+                  <>
+                    {medianScopeLabel(filters.beds)} · Craigslist sub-market ·{' '}
+                    <Link to="/methodology">methodology</Link>
+                  </>
+                }
               />
-            )}
-          </AsyncState>
-        </Card>
-
-        <Card
-          title="Rent distribution"
-          sub="current filter"
-          span={4}
-        >
-          <AsyncState
-            isLoading={distribution.isLoading}
-            isError={distribution.isError}
-            isEmpty={!distribution.data?.buckets.length}
-            skeleton="chart"
-          >
-            {distribution.data && (
-              <Chart
-                option={distributionOption(distribution.data)}
-                height={300}
+              <Stat
+                label="Active inventory"
+                value={fmtInt(totalInventory)}
+                sub="listings on market"
               />
-            )}
-          </AsyncState>
-        </Card>
-      </div>
+              <Stat label="Days on market" value={domLabel} sub={domSub} />
+              <Stat
+                label="Scam rate"
+                value={scamPct}
+                sub={
+                  <>
+                    {lastRun.data
+                      ? `${lastRun.data.rejected_rule + lastRun.data.rejected_llm} rejected last run · SF-wide`
+                      : 'gated at ingest · SF-wide'}{' '}
+                    · <Link to="/methodology#scam">methodology</Link>
+                  </>
+                }
+              />
+            </>
+          )}
+        </div>
+
+        <div className="grid">
+          <Card
+            title="Rent trend"
+            sub={
+              <>
+                median with p25–p75 band
+                <InfoTip label="Why does the trend move?" to="/methodology#trends">
+                  Early-window movement can reflect our growing coverage, not
+                  the market — read short-window slopes cautiously.
+                </InfoTip>
+              </>
+            }
+            span={8}
+          >
+            <AsyncState
+              isLoading={trends.isLoading}
+              isError={trends.isError}
+              isEmpty={!trends.data?.series.length}
+              skeleton="chart"
+            >
+              {trends.data && (
+                <Chart option={trendOption(trends.data)} height={300} />
+              )}
+            </AsyncState>
+          </Card>
+
+          <Card
+            title="Inventory by beds"
+            sub={bedsFiltered ? 'active listings · all beds' : 'active listings'}
+            span={4}
+          >
+            <AsyncState
+              isLoading={inventoryChart.isLoading}
+              isError={inventoryChart.isError}
+              isEmpty={!inventoryChart.data?.counts.length}
+              skeleton="chart"
+            >
+              {inventoryChart.data && (
+                <Chart option={inventoryOption(inventoryChart.data)} height={300} />
+              )}
+            </AsyncState>
+          </Card>
+        </div>
+      </section>
+
+      <section className="section">
+        <div className="section-head">
+          <div className="eyebrow">Neighborhoods</div>
+          <h2 className="section-title">How neighborhoods compare</h2>
+        </div>
+
+        <div className="grid">
+          <Card
+            title="Neighborhood comparison"
+            sub={
+              filters.hood
+                ? 'all neighborhoods · selection highlighted'
+                : 'click a column to sort'
+            }
+            span={8}
+            flush
+          >
+            <AsyncState
+              isLoading={stats.isLoading}
+              isError={stats.isError}
+              skeleton="table"
+            >
+              {stats.data && (
+                <NeighborhoodTable
+                  rows={stats.data}
+                  selectedHood={filters.hood}
+                  beds={filters.beds}
+                />
+              )}
+            </AsyncState>
+          </Card>
+
+          <Card
+            title="Rent distribution"
+            sub="current filter"
+            span={4}
+          >
+            <AsyncState
+              isLoading={distribution.isLoading}
+              isError={distribution.isError}
+              isEmpty={!distribution.data?.buckets.length}
+              skeleton="chart"
+            >
+              {distribution.data && (
+                <Chart
+                  option={distributionOption(distribution.data)}
+                  height={300}
+                />
+              )}
+            </AsyncState>
+          </Card>
+        </div>
+      </section>
 
       <MarketPulse />
 
       <NegotiationClimate />
 
-      <div className="grid">
-        <Card
-          title="Market velocity"
-          sub={
-            medianDom == null
-              ? ''
-              : medianDom === 0
-                ? 'median < 7d on market'
-                : `median ${medianDom}d on market`
-          }
-          span={6}
-        >
-          <AsyncState
-            isLoading={velocity.isLoading}
-            isError={velocity.isError}
-            isEmpty={!velocity.data?.distribution.some((d) => d.count > 0)}
-            skeleton="chart"
-          >
-            {velocity.data && (
-              <Chart option={velocityOption(velocity.data)} height={260} />
-            )}
-          </AsyncState>
-        </Card>
+      <section className="section">
+        <div className="section-head">
+          <div className="eyebrow">Market Activity</div>
+          <h2 className="section-title">How fast the market moves</h2>
+        </div>
 
-        <Card
-          title="Scam-rate trend"
-          sub={scam.data ? `avg ${scamPct} · SF-wide` : 'SF-wide'}
-          span={6}
-        >
-          <AsyncState
-            isLoading={scam.isLoading}
-            isError={scam.isError}
-            skeleton="chart"
-          >
-            {scam.data && (
-              <Chart option={scamRateOption(scam.data)} height={260} />
-            )}
-          </AsyncState>
-        </Card>
-
-        <Card
-          title="Price cuts & reposts"
-          sub={
-            avgCut != null
-              ? `avg cut ${avgCut.toFixed(1)}% · SF-wide`
-              : 'no cuts yet · SF-wide'
-          }
-          span={12}
-        >
-          <AsyncState
-            isLoading={priceCuts.isLoading}
-            isError={priceCuts.isError}
-            isEmpty={
-              !priceCuts.data?.events.some(
-                (e) => e.price_cuts > 0 || e.reposts > 0,
-              )
+        <div className="grid">
+          <Card
+            title="Market velocity"
+            sub={
+              medianDom == null
+                ? ''
+                : medianDom === 0
+                  ? 'median < 7d on market'
+                  : `median ${medianDom}d on market`
             }
-            skeleton="chart"
+            span={6}
           >
-            {priceCuts.data && (
-              <Chart option={priceCutsOption(priceCuts.data)} height={260} />
-            )}
-          </AsyncState>
-        </Card>
-      </div>
+            <AsyncState
+              isLoading={velocity.isLoading}
+              isError={velocity.isError}
+              isEmpty={!velocity.data?.distribution.some((d) => d.count > 0)}
+              skeleton="chart"
+            >
+              {velocity.data && (
+                <Chart option={velocityOption(velocity.data)} height={260} />
+              )}
+            </AsyncState>
+          </Card>
+
+          <Card
+            title="Scam-rate trend"
+            sub={scam.data ? `avg ${scamPct} · SF-wide` : 'SF-wide'}
+            span={6}
+          >
+            <AsyncState
+              isLoading={scam.isLoading}
+              isError={scam.isError}
+              skeleton="chart"
+            >
+              {scam.data && (
+                <Chart option={scamRateOption(scam.data)} height={260} />
+              )}
+            </AsyncState>
+          </Card>
+
+          <Card
+            title="Price cuts & reposts"
+            sub={
+              avgCut != null
+                ? `avg cut ${avgCut.toFixed(1)}% · SF-wide`
+                : 'no cuts yet · SF-wide'
+            }
+            span={12}
+          >
+            <AsyncState
+              isLoading={priceCuts.isLoading}
+              isError={priceCuts.isError}
+              isEmpty={
+                !priceCuts.data?.events.some(
+                  (e) => e.price_cuts > 0 || e.reposts > 0,
+                )
+              }
+              skeleton="chart"
+            >
+              {priceCuts.data && (
+                <Chart option={priceCutsOption(priceCuts.data)} height={260} />
+              )}
+            </AsyncState>
+          </Card>
+        </div>
+      </section>
     </div>
   );
 }
