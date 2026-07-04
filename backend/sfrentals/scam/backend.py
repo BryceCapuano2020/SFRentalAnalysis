@@ -106,24 +106,35 @@ def _strip_fences(text: str) -> str:
 
 
 class ClaudeCliBackend:
-    """Headless Claude Code CLI path — one batched invocation per cycle."""
+    """Headless Claude Code CLI path — ctxs split into chunks of
+    ``settings.claude_cli_chunk_size``, one `claude -p` invocation per chunk.
+    A chunk-level failure (timeout, is_error, bad JSON, count mismatch)
+    fail-opens only that chunk's slots — a bad call no longer blasts the
+    whole cycle."""
 
     def __init__(self, binary: str | None = None, model: str | None = None,
-                 timeout_s: float | None = None):
+                 timeout_s: float | None = None, chunk_size: int | None = None):
         self._bin = binary or settings.claude_cli_bin
         self._model = model or settings.llm_model
         self._timeout = timeout_s if timeout_s is not None else settings.claude_cli_timeout_s
+        self._chunk_size = chunk_size if chunk_size is not None else settings.claude_cli_chunk_size
 
     def classify(self, ctxs: list[ScamContext]) -> list[llm.LLMVerdict]:
-        failopen = [llm.FAILOPEN] * len(ctxs)
+        out: list[llm.LLMVerdict] = []
+        for start in range(0, len(ctxs), max(self._chunk_size, 1)):
+            out.extend(self._classify_chunk(ctxs[start:start + self._chunk_size]))
+        return out
+
+    def _classify_chunk(self, chunk: list[ScamContext]) -> list[llm.LLMVerdict]:
+        failopen = [llm.FAILOPEN] * len(chunk)
         try:
             proc = subprocess.run(
-                [self._bin, "-p", _batch_prompt(ctxs),
+                [self._bin, "-p", _batch_prompt(chunk),
                  "--model", self._model, "--output-format", "json"],
                 capture_output=True, text=True, timeout=self._timeout,
             )
         except subprocess.TimeoutExpired:
-            log.warning("cli_timeout", n=len(ctxs))
+            log.warning("cli_timeout", n=len(chunk))
             return failopen
         except OSError as exc:  # binary vanished mid-run, etc.
             log.warning("cli_spawn_error", err=str(exc))
@@ -132,7 +143,7 @@ class ClaudeCliBackend:
         if proc.returncode != 0:
             log.warning("cli_nonzero_exit", code=proc.returncode, err=proc.stderr[:500])
             return failopen
-        return self._parse(proc.stdout, len(ctxs))
+        return self._parse(proc.stdout, len(chunk))
 
     @staticmethod
     def _parse(stdout: str, n: int) -> list[llm.LLMVerdict]:

@@ -150,6 +150,98 @@ def test_count_mismatch_maps_present_failopen_rest(monkeypatch):
     assert out[1].verdict == "needs_review"  # missing slot fails open
 
 
+# --- chunking: one bad `claude -p` call fails open only its own chunk ---
+
+def _many(n):
+    return [ctx(mk(i, title=f"Listing {i}")) for i in range(n)]
+
+
+def _clean_envelope(n, start=0):
+    """A verdict array whose reason_code encodes the global index, so
+    concatenation order can be checked across chunk boundaries."""
+    arr = [{"verdict": "clean", "confidence": 0.9, "reason_code": f"ok_{start + i}"}
+           for i in range(n)]
+    return _envelope(json.dumps(arr))
+
+
+def test_chunking_splits_calls_at_chunk_boundaries(monkeypatch):
+    calls = []
+
+    def fake_run(cmd, **kw):
+        prompt = cmd[cmd.index("-p") + 1]
+        n = prompt.count("===== LISTING ")
+        calls.append(n)
+        return _proc(_clean_envelope(n))
+
+    monkeypatch.setattr(be.subprocess, "run", fake_run)
+    out = be.ClaudeCliBackend(binary="claude", chunk_size=20).classify(_many(45))
+    assert calls == [20, 20, 5]
+    assert len(out) == 45
+
+
+def test_middle_chunk_timeout_fails_open_only_that_chunk(monkeypatch):
+    call_n = 0
+
+    def fake_run(cmd, **kw):
+        nonlocal call_n
+        call_n += 1
+        if call_n == 2:  # the middle chunk (ctxs 20-39)
+            raise subprocess.TimeoutExpired(cmd="claude", timeout=1)
+        prompt = cmd[cmd.index("-p") + 1]
+        n = prompt.count("===== LISTING ")
+        start = 0 if call_n == 1 else 40
+        return _proc(_clean_envelope(n, start=start))
+
+    monkeypatch.setattr(be.subprocess, "run", fake_run)
+    out = be.ClaudeCliBackend(binary="claude", chunk_size=20).classify(_many(45))
+    assert call_n == 3
+    assert all(v.verdict == "clean" for v in out[0:20])
+    assert all(v.verdict == "needs_review" and v.reason_code == "llm_error"
+               for v in out[20:40])
+    assert all(v.verdict == "clean" for v in out[40:45])
+
+
+def test_chunking_preserves_order_across_chunks(monkeypatch):
+    seen_start = [0]  # sequential calls: track cursor across chunks ourselves
+
+    def fake_run(cmd, **kw):
+        prompt = cmd[cmd.index("-p") + 1]
+        n = prompt.count("===== LISTING ")
+        start = seen_start[0]
+        seen_start[0] += n
+        return _proc(_clean_envelope(n, start=start))
+
+    monkeypatch.setattr(be.subprocess, "run", fake_run)
+    out = be.ClaudeCliBackend(binary="claude", chunk_size=20).classify(_many(45))
+    assert [v.reason_code for v in out] == [f"ok_{i}" for i in range(45)]
+
+
+def test_single_chunk_path_unchanged_when_under_chunk_size(monkeypatch):
+    calls = []
+
+    def fake_run(*a, **k):
+        calls.append(1)
+        return _proc(_clean_envelope(2))
+
+    monkeypatch.setattr(be.subprocess, "run", fake_run)
+    out = be.ClaudeCliBackend(binary="claude", chunk_size=20).classify(REQS)
+    assert len(calls) == 1
+    assert len(out) == 2
+
+
+def test_chunk_size_one_makes_one_call_per_ctx(monkeypatch):
+    calls = []
+
+    def fake_run(cmd, **kw):
+        calls.append(1)
+        return _proc(_clean_envelope(1))
+
+    monkeypatch.setattr(be.subprocess, "run", fake_run)
+    out = be.ClaudeCliBackend(binary="claude", chunk_size=1).classify(_many(3))
+    assert len(calls) == 3
+    assert len(out) == 3
+
+
 # --- ApiBackend loops the SDK path per listing ---
 
 def test_api_backend_calls_sdk_per_listing():

@@ -74,6 +74,11 @@ class Settings:
     scam_llm_backend: str | None = None
     claude_cli_bin: str = "claude"
     claude_cli_timeout_s: float = 120.0
+    # Blast-radius cap: ambiguous listings batch into `claude -p` calls of at
+    # most this many each (own timeout per call), so one bad call fail-opens
+    # only its chunk instead of the whole cycle. See regate_batch_cap for the
+    # analogous cost-governor pattern.
+    claude_cli_chunk_size: int = 20
     # Vision budget (API backend only): at most this many photos attached per
     # listing, and at most this many image-bearing listings per batch.
     max_images_per_listing: int = 2
@@ -106,6 +111,7 @@ class Settings:
             cl_flag_lookback_days=_int_env("CL_FLAG_LOOKBACK_DAYS", 14),
             scam_lowconf_threshold=_float_env("SCAM_LOWCONF_THRESHOLD", 0.5),
             scam_llm_backend=os.environ.get("SCAM_LLM_BACKEND"),
+            claude_cli_chunk_size=_int_env("CLAUDE_CLI_CHUNK_SIZE", 20),
             max_images_per_listing=_int_env("MAX_IMAGES_PER_LISTING", 2),
             max_image_listings_per_batch=_int_env("MAX_IMAGE_LISTINGS_PER_BATCH", 10),
             api_docs_enabled=_bool_env("API_DOCS"),
