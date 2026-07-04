@@ -1,0 +1,20 @@
+# deploy/
+
+Infra for the current local/compose setup (`launchd/`, `backup/backup.sh` —
+live today) plus artifacts prepared ahead of moving Postgres + `api` + `web`
+to a cloud VPS with the Mac scraper writing to it remotely. The three below
+are **PROVISIONING-GATED — apply during VPS setup, not auto-run**: nothing in
+the running system references them yet. See `REVIEW.md` #5–#7 for the
+findings that motivated each.
+
+| Artifact | Closes | Apply when |
+|---|---|---|
+| [`tailscale/README.md`](tailscale/README.md) | Mac→cloud DB traffic is unencrypted/unrestricted | VPS exists; before pointing the scraper's `DATABASE_URL` at it |
+| [`db/roles.sql`](db/roles.sql) | one superuser role does DDL + writes + reads | Once, against the provisioned DB, after its first `runner migrate` |
+| [`backup/offsite.md`](backup/offsite.md) (+ optional `backup/offsite-sync.sh`) | nightly dumps live only on the same Mac they'd need to survive | Once an offsite remote/second host is chosen |
+
+Order of operations at provisioning: bring up Postgres on the VPS -> run
+`sfrentals.runner migrate` once (creates the schema) -> apply `db/roles.sql`
+-> wire the tailnet per `tailscale/README.md` -> flip `DATABASE_URL`s to the
+tailnet address + least-privilege roles -> point backups offsite per
+`backup/offsite.md`.
