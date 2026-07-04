@@ -23,6 +23,7 @@ export interface LastRun {
   parse_errors: number;
   llm_failopen: number;
   error: string | null;
+  stale?: boolean; // last run older than 2x the scrape interval — dead scraper
 }
 
 export interface TrendPoint {
@@ -61,6 +62,7 @@ export interface VelocityBucket {
 export interface VelocityResponse {
   median_dom: number | null;
   distribution: VelocityBucket[];
+  n?: number; // sample size backing median_dom
 }
 
 export interface HistogramBucket {
@@ -71,6 +73,7 @@ export interface HistogramBucket {
 
 export interface DistributionResponse {
   buckets: HistogramBucket[];
+  n?: number; // total listings backing the histogram
 }
 
 export interface InventoryCount {
@@ -163,6 +166,7 @@ export interface Listing {
   concessions: string[]; // canonical labels, e.g. ['month_free','no_deposit']
   vs_market: number | null; // price vs hood×beds comp median; -0.12 = 12% below
   comp_count: number | null; // size of that comp bucket (null when no comps)
+  comps_degenerate?: boolean; // comp bucket too thin/uniform to trust vs_market
   price_cut: PriceCut | null; // latest decrease; null when last change was a raise
   repost_count: number; // total listings in this row's repost group (1 = ungrouped)
   group_first_seen: string; // earliest first_seen in the group = true time on market

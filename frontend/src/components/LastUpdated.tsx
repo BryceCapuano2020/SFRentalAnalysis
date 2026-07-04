@@ -28,6 +28,16 @@ export function LastUpdated() {
             Updated <strong>{relativeTime(data.finished_at ?? data.started_at)}</strong>
           </span>
         )}
+        {data?.stale && (
+          <span
+            className="chip"
+            style={{ color: 'var(--neg)' }}
+            title="Last scrape run is more than 2x the usual interval old — data may be stale"
+          >
+            <span className="dot" style={{ background: 'var(--neg)' }} />
+            Stale
+          </span>
+        )}
         <span className="chip error">
           <span className="dot" />
           Unreachable
@@ -45,6 +55,16 @@ export function LastUpdated() {
       <span>
         Updated <strong>{relativeTime(stamp)}</strong>
       </span>
+      {data.stale && (
+        <span
+          className="chip"
+          style={{ color: 'var(--neg)' }}
+          title="Last scrape run is more than 2x the usual interval old — data may be stale"
+        >
+          <span className="dot" style={{ background: 'var(--neg)' }} />
+          Stale
+        </span>
+      )}
       <span className={`chip ${data.status}`}>
         <span className="dot" />
         {LABEL[data.status]}

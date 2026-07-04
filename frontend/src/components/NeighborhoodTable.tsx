@@ -110,7 +110,7 @@ export function NeighborhoodTable({
                 <td className="num">
                   {fmtInt(r.inventory)}
                   {thin && (
-                    <span style={{ color: 'var(--faint)' }}> · n</span>
+                    <span style={{ color: 'var(--faint)' }}> · n={r.inventory}</span>
                   )}
                 </td>
                 {showWow && (

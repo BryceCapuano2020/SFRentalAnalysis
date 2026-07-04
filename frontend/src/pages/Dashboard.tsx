@@ -57,11 +57,13 @@ export function Dashboard() {
   // True median of active prices under the current hood/beds filter.
   const medianRent = inventoryKpi.data?.median_rent ?? null;
   const medianDom = velocity.data?.median_dom ?? null;
+  const domN = velocity.data?.n;
   // Data is a couple days old, so 0d reads as broken; show the first bucket.
   const domLabel =
     medianDom == null ? '—' : medianDom === 0 ? '< 7d' : `${medianDom}d`;
   const domSub =
-    medianDom === 0 ? 'newest bucket (< 7d)' : 'median time to delist';
+    (medianDom === 0 ? 'newest bucket (< 7d)' : 'median time to delist') +
+    (domN != null ? ` · n=${domN}` : '');
   const avgCut = priceCuts.data?.avg_cut_pct ?? null;
   const kpiLoading = inventoryKpi.isLoading || velocity.isLoading || scam.isLoading;
 
