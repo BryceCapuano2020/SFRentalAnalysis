@@ -106,3 +106,31 @@ describe('Listings sortable headers', () => {
     expect(posted.getAttribute('aria-sort')).toBe('none');
   });
 });
+
+// Data-driven quick-filter chips (REVIEW.md P2): each toggles its own
+// ListingFilters boolean via the URL, independent of the others.
+describe('Listings quick-filter chips', () => {
+  beforeEach(() => {
+    useNeighborhoods.mockReturnValue({ data: [{ id: 1, name: 'Mission' }] });
+    useListings.mockReturnValue({ data, isLoading: false, isError: false });
+  });
+
+  it('toggles aria-pressed and re-queries with the matching filter key set', () => {
+    render(
+      <MemoryRouter initialEntries={['/listings']}>
+        <Listings />
+      </MemoryRouter>,
+    );
+    const chip = screen.getByRole('button', { name: 'Concessions' });
+    expect(chip.getAttribute('aria-pressed')).toBe('false');
+
+    fireEvent.click(chip);
+
+    expect(chip.getAttribute('aria-pressed')).toBe('true');
+    const lastCall = useListings.mock.calls.at(-1);
+    expect(lastCall?.[0]).toMatchObject({ has_concession: true });
+    // Unrelated chip stays untouched.
+    const value = screen.getByRole('button', { name: 'Good value' });
+    expect(value.getAttribute('aria-pressed')).toBe('false');
+  });
+});

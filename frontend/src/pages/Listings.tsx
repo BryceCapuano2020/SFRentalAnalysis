@@ -53,6 +53,32 @@ const HEADERS: { label: string; key?: SortKey; num?: boolean; title?: string }[]
   { label: 'Δ PRICE', key: 'price_cut', num: true },
 ];
 
+// Boolean quick-filter chips in the filterbar — data-driven so each is one
+// row instead of a hand-copied <button> block.
+type ChipKey =
+  | 'concession'
+  | 'value'
+  | 'drops'
+  | 'stale'
+  | 'reposted'
+  | 'pets'
+  | 'laundry'
+  | 'parking'
+  | 'new24'
+  | 'leverage';
+const CHIPS: { key: ChipKey; label: string }[] = [
+  { key: 'concession', label: 'Concessions' },
+  { key: 'value', label: 'Good value' },
+  { key: 'drops', label: 'Price drops' },
+  { key: 'stale', label: '30+ days' },
+  { key: 'reposted', label: 'Reposted' },
+  { key: 'pets', label: 'Pets OK' },
+  { key: 'laundry', label: 'In-unit W/D' },
+  { key: 'parking', label: 'Parking' },
+  { key: 'new24', label: 'New 24h' },
+  { key: 'leverage', label: 'Strong leverage' },
+];
+
 const LEVERAGE_LABELS = {
   strong: 'Strong',
   moderate: 'Moderate',
@@ -220,86 +246,17 @@ export function Listings() {
             onChange={(e) => update({ maxPrice: e.target.value })}
           />
         </div>
-        <button
-          type="button"
-          className={`filter-chip ${filters.concession ? 'active' : ''}`}
-          aria-pressed={filters.concession}
-          onClick={() => update({ concession: !filters.concession })}
-        >
-          Concessions
-        </button>
-        <button
-          type="button"
-          className={`filter-chip ${filters.value ? 'active' : ''}`}
-          aria-pressed={filters.value}
-          onClick={() => update({ value: !filters.value })}
-        >
-          Good value
-        </button>
-        <button
-          type="button"
-          className={`filter-chip ${filters.drops ? 'active' : ''}`}
-          aria-pressed={filters.drops}
-          onClick={() => update({ drops: !filters.drops })}
-        >
-          Price drops
-        </button>
-        <button
-          type="button"
-          className={`filter-chip ${filters.stale ? 'active' : ''}`}
-          aria-pressed={filters.stale}
-          onClick={() => update({ stale: !filters.stale })}
-        >
-          30+ days
-        </button>
-        <button
-          type="button"
-          className={`filter-chip ${filters.reposted ? 'active' : ''}`}
-          aria-pressed={filters.reposted}
-          onClick={() => update({ reposted: !filters.reposted })}
-        >
-          Reposted
-        </button>
-        <button
-          type="button"
-          className={`filter-chip ${filters.pets ? 'active' : ''}`}
-          aria-pressed={filters.pets}
-          onClick={() => update({ pets: !filters.pets })}
-        >
-          Pets OK
-        </button>
-        <button
-          type="button"
-          className={`filter-chip ${filters.laundry ? 'active' : ''}`}
-          aria-pressed={filters.laundry}
-          onClick={() => update({ laundry: !filters.laundry })}
-        >
-          In-unit W/D
-        </button>
-        <button
-          type="button"
-          className={`filter-chip ${filters.parking ? 'active' : ''}`}
-          aria-pressed={filters.parking}
-          onClick={() => update({ parking: !filters.parking })}
-        >
-          Parking
-        </button>
-        <button
-          type="button"
-          className={`filter-chip ${filters.new24 ? 'active' : ''}`}
-          aria-pressed={filters.new24}
-          onClick={() => update({ new24: !filters.new24 })}
-        >
-          New 24h
-        </button>
-        <button
-          type="button"
-          className={`filter-chip ${filters.leverage ? 'active' : ''}`}
-          aria-pressed={filters.leverage}
-          onClick={() => update({ leverage: !filters.leverage })}
-        >
-          Strong leverage
-        </button>
+        {CHIPS.map(({ key, label }) => (
+          <button
+            key={key}
+            type="button"
+            className={`filter-chip ${filters[key] ? 'active' : ''}`}
+            aria-pressed={filters[key]}
+            onClick={() => update({ [key]: !filters[key] })}
+          >
+            {label}
+          </button>
+        ))}
       </div>
 
       {guard ? (
