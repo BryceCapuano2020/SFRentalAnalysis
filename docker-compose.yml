@@ -28,8 +28,12 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  # Opt-in: on the host the launchd agent scrapes (host `claude` CLI, no API
+  # key needed). This container is only for prod / non-host envs; enable with
+  # `docker compose --profile scraper up` or `COMPOSE_PROFILES=scraper`.
   scraper:
     build: ./backend
+    profiles: ["scraper"]
     restart: unless-stopped
     depends_on:
       db:

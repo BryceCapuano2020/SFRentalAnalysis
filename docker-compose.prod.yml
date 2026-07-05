@@ -7,6 +7,14 @@
 # this — Compose concatenates list fields across files, so an empty list is a
 # no-op against the base file's "8000:8000". The `!override` tag forces
 # replace-not-merge semantics so the published port list ends up genuinely empty.
+#
+# Clears the scraper's `profiles` gate. Prod has no host launchd agent, so
+# the container is the sole scraper; the base file profile-gates it off by
+# default for host/dev, where the launchd agent scrapes instead. Plain
+# `profiles: []` would NOT do this for the same merge-vs-replace reason as
+# above, so `!override` is required here too.
 services:
   api:
     ports: !override []
+  scraper:
+    profiles: !override []

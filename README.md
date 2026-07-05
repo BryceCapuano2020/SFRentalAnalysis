@@ -12,17 +12,28 @@ for the hardening backlog (P0–P2 all shipped).
 | `db`      | Postgres 16 + PostGIS                 | localhost:5432        |
 | `api`     | Analytics API (read-only)             | http://localhost:8000 |
 | `web`     | Dashboard (nginx, proxies `/api`)     | http://localhost:8080 |
-| `scraper` | Scrape loop (every ~2h)               | —                     |
+| `scraper` | Scrape loop (every ~2h), opt-in on host | —                   |
 
 ## Quickstart
 
 ```sh
 cp .env.example .env          # set ANTHROPIC_API_KEY (only the scraper needs it)
 
-docker compose up -d --build  # or: make up
+docker compose up -d --build  # db + api + web only — or: make up
 docker compose run --rm api python -m sfrentals.runner migrate   # schema + neighborhoods
 make seed-demo ARGS=--wipe    # synthetic demo data (see below)
 ```
+
+`docker compose up` does not start `scraper` on the host — the `launchd`
+agent below is the scraper (see [Scheduling](#scheduling)). To run the
+container scraper instead, opt in explicitly:
+
+```sh
+docker compose --profile scraper up -d --build   # or COMPOSE_PROFILES=scraper
+```
+
+That requires `SCAM_LLM_BACKEND=api` and a real `ANTHROPIC_API_KEY` in `.env`
+— the container has no `claude` CLI.
 
 Then browse **http://localhost:8080**. Before any data is loaded the dashboard
 renders a graceful "no data yet" state rather than erroring.
@@ -104,7 +115,9 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 
 `docker-compose.prod.yml` drops `api`'s published `8000:8000` host port — in
 prod `api` is reachable only over the internal compose network (`web` proxies
-`/api` → `api:8000`). Containers run non-root with resource limits,
+`/api` → `api:8000`) — and re-enables `scraper` (there's no host launchd
+agent in prod, so the container is the sole scraper; needs `SCAM_LLM_BACKEND=api`
++ a real `ANTHROPIC_API_KEY`). Containers run non-root with resource limits,
 healthchecks, and digest-pinned images. Tune per env: `CORS_ORIGINS`
 (allow-list), `API_DOCS` (expose `/docs`, off by default). Schema changes need
 an explicit `runner migrate`; the per-cycle `runner once`/`serve` paths are
