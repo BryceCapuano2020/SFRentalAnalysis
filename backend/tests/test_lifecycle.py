@@ -156,11 +156,11 @@ def test_rejected_ledger_and_known_ids(db):
 
 def test_scrape_run_lifecycle(db):
     run_id = persist.start_run(db)
-    persist.finish_run(db, run_id, "ok", pages=3, new=5, rejected_rule=2)
+    persist.finish_run(db, run_id, "ok", pages=3, new=5, rejected_rule=2, rejected_regate=1)
     row = db.execute(
-        "SELECT status, pages_fetched, new_count, rejected_rule, finished_at "
+        "SELECT status, pages_fetched, new_count, rejected_rule, rejected_regate, finished_at "
         "FROM scrape_runs WHERE id=%s", (run_id,)).fetchone()
-    assert row[:4] == ("ok", 3, 5, 2) and row[4] is not None
+    assert row[:5] == ("ok", 3, 5, 2, 1) and row[5] is not None
 
 
 class _FailopenBackend:
@@ -795,6 +795,37 @@ def test_rule_reject_quarantined_persisted_hidden_and_ledgered(db, monkeypatch):
     assert db.execute(
         "SELECT stage, reason_code FROM rejected_listings WHERE cl_post_id=1"
     ).fetchone() == ("rule", "implausible_price")
+
+
+def test_ingest_reject_and_sweep_hide_land_in_separate_counters(db, monkeypatch):
+    # rejected_rule and rejected_regate must stay distinct: an ingest-time rule
+    # reject (this cycle's fetch) and a sweep regate-hide (a pre-existing
+    # extreme-below-market listing, caught by the same cycle's second-look
+    # sweep) are different events and must not be summed into one column.
+    for i, price in enumerate([3000, 3200, 2900, 3100]):  # mature hood_a comps
+        _persist(db, mk(pid=10 + i, price=price, beds=1))
+    _persist(db, mk(pid=99, price=700, beds=1))  # <= 25% of median -> auto-hidden
+    db.execute("UPDATE listings SET repost_group_id = NULL")  # keep comps ungrouped
+    db.commit()  # run_cycle opens its own connection; commit so it sees the comps
+
+    item = IndexItem(cl_post_id=1, subarea="sfc", url="u/1", price=500)
+    parsed = ParsedListing(cl_post_id=1, subarea="sfc", url="u/1", title="Cheap room",
+                           body="Great deal, contact for a tour.", price=500,
+                           beds=1, lat=37.7749, lng=-122.4194, image_count=2)
+    monkeypatch.setattr(index, "fetch", lambda client: [item])
+    monkeypatch.setattr(detail, "classify_removal", lambda code, html: detail.UNKNOWN)
+    monkeypatch.setattr(detail, "parse", lambda html, it: parsed)
+    monkeypatch.setattr(pipeline, "_capture_images", lambda *a, **k: ([], 0))
+
+    client = _FakeClient({"u/1": (200, "<html></html>")})
+    res = pipeline.run_cycle(client=client, backend=_CleanBackend())
+
+    assert res.rejected_rule == 1       # ingest rule reject (cl_post_id=1)
+    assert res.rejected_regate == 1     # sweep auto-hide (cl_post_id=99)
+    assert db.execute(
+        "SELECT rejected_rule, rejected_regate FROM scrape_runs WHERE id=%s",
+        (res.run_id,),
+    ).fetchone() == (1, 1)
 
 
 def test_llm_reject_never_stored(db, monkeypatch):

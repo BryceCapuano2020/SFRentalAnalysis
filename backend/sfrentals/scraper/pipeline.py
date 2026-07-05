@@ -464,7 +464,7 @@ def _persist_cycle(dsn: str | None, run_id: int, res: CycleResult, backend,
         persist.finish_run(
             conn, run_id, res.status, pages=res.pages, new=res.new,
             delisted=res.delisted,
-            rejected_rule=res.rejected_rule + res.rejected_regate,
+            rejected_rule=res.rejected_rule, rejected_regate=res.rejected_regate,
             rejected_llm=res.rejected_llm, parse_errors=res.parse_errors,
             llm_failopen=res.llm_failopen, null_rates=g.null_rates,
             cl_flagged_count=res.cl_flagged_count,
@@ -493,7 +493,7 @@ def _fail(dsn, run_id, res: CycleResult, error: str) -> None:
         persist.finish_run(
             conn, run_id, res.status, pages=res.pages, new=res.new,
             delisted=res.delisted,
-            rejected_rule=res.rejected_rule + res.rejected_regate,
+            rejected_rule=res.rejected_rule, rejected_regate=res.rejected_regate,
             rejected_llm=res.rejected_llm, parse_errors=res.parse_errors,
             llm_failopen=res.llm_failopen,
             image_hash_missing_count=res.image_hash_missing_count,

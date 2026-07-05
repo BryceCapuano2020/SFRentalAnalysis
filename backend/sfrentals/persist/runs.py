@@ -28,7 +28,8 @@ def start_run(conn: psycopg.Connection) -> int:
 
 def finish_run(conn: psycopg.Connection, run_id: int, status: str,
                *, pages: int = 0, new: int = 0, delisted: int = 0,
-               rejected_rule: int = 0, rejected_llm: int = 0,
+               rejected_rule: int = 0, rejected_regate: int = 0,
+               rejected_llm: int = 0,
                parse_errors: int = 0, llm_failopen: int = 0,
                cl_flagged_count: int = 0, hidden_rechecked_count: int = 0,
                image_hash_missing_count: int = 0, exonerated_count: int = 0,
@@ -36,11 +37,13 @@ def finish_run(conn: psycopg.Connection, run_id: int, status: str,
                error: str | None = None) -> None:
     conn.execute(
         "UPDATE scrape_runs SET finished_at = now(), status = %s, pages_fetched = %s, "
-        "new_count = %s, delisted_count = %s, rejected_rule = %s, rejected_llm = %s, "
+        "new_count = %s, delisted_count = %s, rejected_rule = %s, "
+        "rejected_regate = %s, rejected_llm = %s, "
         "parse_errors = %s, llm_failopen = %s, cl_flagged_count = %s, "
         "hidden_rechecked_count = %s, image_hash_missing_count = %s, "
         "exonerated_count = %s, null_rates = %s, error = %s WHERE id = %s",
-        (status, pages, new, delisted, rejected_rule, rejected_llm, parse_errors,
+        (status, pages, new, delisted, rejected_rule, rejected_regate,
+         rejected_llm, parse_errors,
          llm_failopen, cl_flagged_count, hidden_rechecked_count,
          image_hash_missing_count, exonerated_count,
          json.dumps(null_rates) if null_rates else None,

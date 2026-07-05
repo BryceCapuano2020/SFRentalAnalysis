@@ -197,7 +197,8 @@ class LastRun(BaseModel):
     pages_fetched: int
     new_count: int
     delisted_count: int
-    rejected_rule: int
+    rejected_rule: int      # ingest-time rule-stage hard rejects, this run
+    rejected_regate: int    # sweep re-review hides of previously-passed listings
     rejected_llm: int
     parse_errors: int
     llm_failopen: int

@@ -1460,16 +1460,16 @@ def last_run(conn: psycopg.Connection) -> dict | None:
     row = conn.execute(
         """
         SELECT id, started_at, finished_at, status, pages_fetched, new_count,
-               delisted_count, rejected_rule, rejected_llm, parse_errors,
-               llm_failopen, error
+               delisted_count, rejected_rule, rejected_regate, rejected_llm,
+               parse_errors, llm_failopen, error
         FROM scrape_runs ORDER BY started_at DESC, id DESC LIMIT 1
         """
     ).fetchone()
     if row is None:
         return None
     keys = ("id", "started_at", "finished_at", "status", "pages_fetched",
-            "new_count", "delisted_count", "rejected_rule", "rejected_llm",
-            "parse_errors", "llm_failopen", "error")
+            "new_count", "delisted_count", "rejected_rule", "rejected_regate",
+            "rejected_llm", "parse_errors", "llm_failopen", "error")
     out = dict(zip(keys, row))
     # Stale = a dead scraper: the run's reference time (finished_at, or
     # started_at while still 'running') is older than 2x the scheduled
