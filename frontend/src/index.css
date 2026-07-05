@@ -1380,7 +1380,9 @@ a.filter-chip.rss-link:hover {
   position: absolute;
   bottom: calc(100% + 7px);
   left: 50%;
-  transform: translateX(-50%);
+  /* --tip-shift is set by InfoTip.tsx to clamp the bubble inside the
+     viewport near screen edges; 0px keeps it centered on its trigger. */
+  transform: translateX(calc(-50% + var(--tip-shift, 0px)));
   width: max-content;
   max-width: 240px;
   padding: 8px 10px;
