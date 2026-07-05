@@ -129,6 +129,53 @@ a:hover {
   color: var(--ink);
 }
 
+/* Mobile nav toggle — hidden on desktop; shown + positioned in the ≤760px
+   breakpoint below, where it replaces the inline .nav row with a dropdown. */
+.nav-toggle {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.nav-toggle:hover {
+  border-color: var(--pine);
+}
+.nav-toggle-bars {
+  position: relative;
+  display: block;
+  width: 16px;
+  height: 12px;
+}
+.nav-toggle-bars span {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: currentColor;
+  border-radius: 1px;
+  transition: transform 0.15s ease, opacity 0.15s ease;
+}
+.nav-toggle-bars span:nth-child(1) { top: 0; }
+.nav-toggle-bars span:nth-child(2) { top: 5px; }
+.nav-toggle-bars span:nth-child(3) { top: 10px; }
+.nav-toggle[aria-expanded='true'] .nav-toggle-bars span:nth-child(1) {
+  transform: translateY(5px) rotate(45deg);
+}
+.nav-toggle[aria-expanded='true'] .nav-toggle-bars span:nth-child(2) {
+  opacity: 0;
+}
+.nav-toggle[aria-expanded='true'] .nav-toggle-bars span:nth-child(3) {
+  transform: translateY(-5px) rotate(-45deg);
+}
+
 .topbar-right {
   margin-left: auto;
 }
@@ -1123,8 +1170,11 @@ tbody tr:hover {
   }
 }
 
-/* Topbar wraps/collapses; keep only the status dot as the health signal. */
-@media (max-width: 600px) {
+/* Topbar collapses below the nav breakpoint: the six links move into a
+   toggleable dropdown (.nav-toggle above), and only the status dot remains
+   as the health signal. 760px clears the dead zone the old 600px cutoff left
+   behind — the inline nav needs ~753px to fit without wrapping/overflowing. */
+@media (max-width: 760px) {
   .topbar {
     flex-wrap: wrap;
     height: auto;
@@ -1132,11 +1182,50 @@ tbody tr:hover {
     gap: 14px;
     padding: 8px 14px;
   }
+  .topbar-right {
+    margin-left: 0;
+  }
+  .nav-toggle {
+    display: inline-flex;
+    margin-left: auto;
+  }
   .nav {
-    gap: 16px;
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    flex-direction: column;
+    height: auto;
+    gap: 0;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    box-shadow: var(--shadow);
+    z-index: 19;
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(-6px);
+    transition: opacity 0.15s ease, transform 0.15s ease, visibility 0.15s;
+    pointer-events: none;
+  }
+  .nav.nav-open {
+    opacity: 1;
+    visibility: visible;
+    transform: translateY(0);
+    pointer-events: auto;
   }
   .nav a {
-    font-size: 13px;
+    height: auto;
+    padding: 13px 18px;
+    margin-bottom: 0;
+    border-bottom: 1px solid var(--border);
+    border-left: 3px solid transparent;
+  }
+  .nav a:last-child {
+    border-bottom: none;
+  }
+  .nav a.active {
+    border-left-color: var(--pine);
+    background: var(--pine-wash);
   }
   .updated > span:first-child {
     display: none;
@@ -1156,6 +1245,14 @@ tbody tr:hover {
   .field > select,
   .field > input {
     min-width: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .nav {
+    transition: none;
+  }
+  .nav-toggle-bars span {
+    transition: none;
   }
 }
 

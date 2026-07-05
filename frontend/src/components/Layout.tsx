@@ -1,6 +1,6 @@
 // App chrome: top nav, freshness indicator, mock-mode banner.
 
-import { useEffect } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import { LastUpdated } from './LastUpdated';
 import { ErrorBoundary } from './ErrorBoundary';
@@ -18,11 +18,28 @@ const ROUTE_TITLES: Record<string, string> = {
 
 export function Layout() {
   const { pathname } = useLocation();
+  const [navOpen, setNavOpen] = useState(false);
+  const toggleRef = useRef<HTMLButtonElement>(null);
 
+  // Route change closes the mobile menu (also covers the title update).
   useEffect(() => {
     const section = ROUTE_TITLES[pathname];
     document.title = section ? `${section} · SF Rental Analytics` : 'SF Rental Analytics';
+    setNavOpen(false);
   }, [pathname]);
+
+  // Escape closes the menu and returns focus to the toggle.
+  useEffect(() => {
+    if (!navOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setNavOpen(false);
+        toggleRef.current?.focus();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [navOpen]);
 
   return (
     <div className="app">
@@ -33,7 +50,13 @@ export function Layout() {
         <div className="brand">
           SF Rental <span>Analytics</span>
         </div>
-        <nav className="nav">
+        <nav
+          id="primary-nav"
+          className={navOpen ? 'nav nav-open' : 'nav'}
+          onClick={(e) => {
+            if ((e.target as HTMLElement).closest('a')) setNavOpen(false);
+          }}
+        >
           <NavLink to="/" end>
             Dashboard
           </NavLink>
@@ -49,6 +72,21 @@ export function Layout() {
             <LastUpdated />
           </div>
         </div>
+        <button
+          ref={toggleRef}
+          type="button"
+          className="nav-toggle"
+          aria-expanded={navOpen}
+          aria-controls="primary-nav"
+          aria-label={navOpen ? 'Close navigation menu' : 'Open navigation menu'}
+          onClick={() => setNavOpen((open) => !open)}
+        >
+          <span className="nav-toggle-bars">
+            <span />
+            <span />
+            <span />
+          </span>
+        </button>
       </header>
       <main id="main-content" className="content">
         <ErrorBoundary resetKey={pathname}>
