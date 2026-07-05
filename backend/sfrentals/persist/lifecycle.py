@@ -167,6 +167,30 @@ def hide_listings(conn: psycopg.Connection, post_ids: list[int],
     return hidden
 
 
+def quarantine_listings(conn: psycopg.Connection, reasons: dict[int, str]) -> list[int]:
+    """Soft-hide rule-stage hard rejects immediately after ``upsert_listing``
+    persists them (DESIGN §6 bounded reversal): stamps ``hidden_reason =
+    'quarantine:<reason_code>'`` so the row is excluded from every read surface,
+    comp, and sweep pass exactly like any other hide, but is never served.
+    Unlike ``hide_listings``, writes no ledger row -- the caller already wrote
+    the ``stage='rule'`` row via ``record_rejected`` before calling this, and a
+    second (conflicting, no-op) 'retro' row would misrepresent the reject
+    stage. Purged after ``settings.quarantine_ttl_days`` by
+    ``maintenance.purge_expired_quarantine``. Idempotent; returns ids newly
+    quarantined."""
+    if not reasons:
+        return []
+    rows = conn.execute(
+        "UPDATE listings SET hidden_at = now(), "
+        "hidden_reason = 'quarantine:' || r.reason "
+        "FROM unnest(%s::bigint[], %s::text[]) AS r(cl_post_id, reason) "
+        "WHERE listings.cl_post_id = r.cl_post_id AND listings.hidden_at IS NULL "
+        "RETURNING listings.cl_post_id",
+        (list(reasons), list(reasons.values())),
+    ).fetchall()
+    return [r[0] for r in rows]
+
+
 def unhide_listings(conn: psycopg.Connection, post_ids: list[int]) -> int:
     """Inverse of hide_listings: clear hidden_at/hidden_reason so rows resurface.
     The 'retro' ledger row is left in place — the scam-rate stat is a historical
@@ -302,12 +326,15 @@ NEVER_EXONERATE_REASONS = ("cl_flagged", "scam_ring_cl", "scam_ring_group")
 def exoneration_candidates(conn: psycopg.Connection) -> list[tuple]:
     """Hidden, live, not-yet-exonerated rows eligible for sweep.exonerate_hidden
     to judge. Excludes NEVER_EXONERATE_REASONS, any row ever recheck-confirmed
-    'flagged' (ground truth, regardless of reason), and rows already exonerated
+    'flagged' (ground truth, regardless of reason), rows already exonerated
     once (``exonerated_at`` is a permanent flap guard: a later re-hide never
-    clears it, so that row can never re-enter this query). Oldest-hidden first;
-    the reason-specific criteria and the per-cycle cap are the caller's job.
-    Returns (cl_post_id, hidden_reason, hidden_at, hidden_recheck_outcome,
-    hidden_rechecked_at, neighborhood_id, beds, price)."""
+    clears it, so that row can never re-enter this query), and quarantine rows
+    (``hidden_reason LIKE 'quarantine:%'`` -- DESIGN §6 ingest-reject audit
+    copies, not a sweep hide to appeal; they self-resolve via TTL purge, not
+    exoneration). Oldest-hidden first; the reason-specific criteria and the
+    per-cycle cap are the caller's job. Returns (cl_post_id, hidden_reason,
+    hidden_at, hidden_recheck_outcome, hidden_rechecked_at, neighborhood_id,
+    beds, price)."""
     return conn.execute(
         """
         SELECT cl_post_id, hidden_reason, hidden_at, hidden_recheck_outcome,
@@ -316,6 +343,7 @@ def exoneration_candidates(conn: psycopg.Connection) -> list[tuple]:
         WHERE hidden_at IS NOT NULL AND delisted_at IS NULL
           AND exonerated_at IS NULL
           AND NOT (hidden_reason = ANY(%s))
+          AND hidden_reason NOT LIKE 'quarantine:%%'
           AND (hidden_recheck_outcome IS NULL OR hidden_recheck_outcome <> 'flagged')
         ORDER BY hidden_at ASC
         """,

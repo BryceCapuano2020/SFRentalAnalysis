@@ -10,7 +10,7 @@ import pytest
 from sfrentals import persist, sweep
 from sfrentals.api import queries
 from sfrentals.geo import neighborhoods
-from sfrentals.models import ParsedListing
+from sfrentals.models import ParsedListing, Verdict
 from sfrentals.scam import fingerprint, llm, rules
 from sfrentals.scraper import repost
 
@@ -586,3 +586,42 @@ def test_exoneration_keeps_gate_accuracy_and_scam_rate_consistent(db):
     # Exoneration deletes the retro ledger row, so this listing is counted
     # exactly once (accepted), never as both accepted and rejected.
     assert rate["overall_rate"] == 0.0
+
+
+# --- quarantine (DESIGN §6 bounded reversal for rule-stage hard rejects) ----
+
+def _quarantine(db, pid, reason="implausible_price"):
+    persist.record_rejected(db, pid, Verdict("reject", "rule", reason))
+    persist.quarantine_listings(db, {pid: reason})
+
+
+def test_quarantine_never_exoneration_eligible(db):
+    # Positive-innocence evidence that would clear the LLM/band bar for an
+    # ordinary hide must not spring a quarantine row -- it's ingest-reject
+    # audit data awaiting its TTL purge, not a sweep hide with an appeal path.
+    _persist(db, mk(pid=1, price=500))
+    _quarantine(db, 1)
+    _set_hidden_at(db, 1, 60)
+    _set_recheck(db, 1, "live", 39)
+    assert sweep.exonerate_hidden(db) == []
+    assert _hidden_at(db, 1) is not None
+    assert db.execute(
+        "SELECT hidden_reason FROM listings WHERE cl_post_id=1"
+    ).fetchone()[0] == "quarantine:implausible_price"
+
+
+def test_sweep_passes_skip_quarantined_rows(db):
+    # Comps mature enough that regate_below_market would ordinarily catch this
+    # price if the row were still visible -- it must stay untouched.
+    for i, price in enumerate([3000, 3200, 2900, 3100]):
+        _persist(db, mk(pid=i + 1, price=price, beds=1))
+    _persist(db, mk(pid=99, price=500, beds=1))
+    _quarantine(db, 99)
+    _ungroup(db)
+
+    res = sweep.run_sweep(db, FakeBackend({}))
+
+    assert res.auto_hidden == 0 and res.ring_hidden == 0 and res.llm_reviewed == 0
+    assert db.execute(
+        "SELECT hidden_reason FROM listings WHERE cl_post_id=99"
+    ).fetchone()[0] == "quarantine:implausible_price"

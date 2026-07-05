@@ -222,19 +222,80 @@ still gets a second look; both sources share one TTL/cap/ordering governor.
 
 ## 6. Scam persistence tradeoff (explicit)
 
-Scam listings are **never** stored. Rejected at ingest. We keep only a minimal
-ledger to (a) keep the pipeline idempotent and (b) power the scam-rate metric.
+Scam listings are never *served*. Ingest rejects are gated at two stages
+(`rule`, `llm`); a content-free ledger always survives them for audit and
+idempotency. What differs, since the bounded quarantine below, is whether the
+listing *content* also survives, and for how long.
 
 `rejected_listings`: `cl_post_id`, `stage` (`rule`|`llm`|`retro`), `reason_code`,
-`rejected_at`. **No listing content.** `rule`/`llm` reject at ingest (listing
-never stored); `retro` is the post-ingest second-look sweep that re-gates an
-already-accepted, already-stored listing and soft-hides it (row kept,
-`hidden_at` set) if later judged scam/invalid.
+`rejected_at`. **No listing content, ever, in this table.** `retro` is the
+post-ingest second-look sweep that re-gates an already-accepted, already-stored
+listing and soft-hides it (row kept, `hidden_at` set) if later judged
+scam/invalid — that row was always kept in full; unaffected by this section.
 
-**Accepted tradeoff:** false positives are unrecoverable — no audit trail of
-content to review a wrongful rejection. **Mitigation:** stage-1 rules auto-reject
-only on high-precision signals; all ambiguity is deferred to the LLM rather than
-rule-rejected.
+**`llm` rejects: never stored**, exactly as originally designed. The stage-2
+LLM adjudicates the ambiguous middle where a wrongful call is more likely and
+harder to characterize in one reason code, so its rejects stay maximally
+conservative — content-free ledger row only.
+
+**`rule` rejects: quarantined, not discarded.** The largest single reject
+bucket (`implausible_price`, the majority of stage-1 hard rejects) was, before
+this change, unrecoverable by construction — no audit trail existed to measure
+or reverse a wrongful rule-reject, even though rules are deliberately the
+highest-precision, most mechanically-checkable stage. That's now fixed:
+a `rule`-stage reject is persisted via the normal `upsert_listing` path, then
+immediately soft-hidden with `hidden_reason = 'quarantine:<reason_code>'`
+(`scraper/pipeline.py::_persist_cycle`, before that cycle's sweep runs) —
+same connection/transaction as the rest of the cycle's writes. The
+`rejected_listings` row is still written exactly as before (`stage='rule'`),
+so nothing about the permanent ledger or the metrics built on it changes.
+
+A quarantined row is hidden by the same mechanism as any other hide
+(`hidden_at`/`hidden_reason`), so it inherits every existing hidden-row
+guarantee for free: excluded from every read surface, every comp/median
+calculation, and every matview — renters never see it, exactly as §6
+originally promised. It differs from an ordinary hide only in being purged
+outright, not indefinitely retained or exoneration-eligible (below).
+
+**TTL and purge:** `settings.quarantine_ttl_days` (default 30) — chosen to
+match the original "content lives at most 30d" spirit of a *live* Craigslist
+posting's own natural lifetime, not an arbitrary number. Past the TTL, the
+listing row and its `price_history` are hard-deleted (child row first, FK) by
+`maintenance.purge_expired_quarantine` — run automatically every scrape cycle
+(cheap, bounded `DELETE`) and also exposed for manual/cron use
+(`python -m sfrentals.maintenance --purge-quarantine`). The `rejected_listings`
+ledger row is never touched by the purge — it's the one thing about a rule
+reject that's still permanent, matching the original design.
+
+**Metrics integrity** (the reason this is safe to ship): quarantining a row
+must not shift what any existing metric measures.
+- `scam_rate`: unaffected. Its `accepted` CTE already selects `hidden_at IS
+  NULL`; its `rej` CTE reads `rejected_listings` directly, not `listings` — so
+  a quarantine row was never at risk of being double-counted as accepted, and
+  its `stage='rule'` ledger row counts exactly as it always did.
+- `gate_accuracy` M1 (escape rate): unaffected for the same reason — its
+  "accepted" cohort is `hidden_at IS NULL`.
+- `gate_accuracy` M2 (wrongful-hide rate): **excludes** quarantine rows
+  (`hidden_reason NOT LIKE 'quarantine:%'` in `api/queries.gate_accuracy`). M2
+  measures false positives from the second-look *sweep*'s own hides; folding
+  in ingest-time rule rejects — a different population, audited for a
+  different reason — would muddy that read.
+- **Auto-exoneration**: quarantine rows are excluded from
+  `exoneration_candidates` (`hidden_reason NOT LIKE 'quarantine:%'`). They are
+  audit data awaiting their TTL, not a sweep hide with a self-heal path to
+  appeal.
+- **Hidden-recheck pass**: quarantine rows are *not* excluded here
+  (`persist.hidden_needing_recheck` has no `hidden_reason` filter at all) —
+  their recheck outcomes (did Craigslist itself flag it? did it delist
+  organically?) are exactly the wrongful-rule-reject evidence this whole
+  change exists to collect, so they're allowed into that pass under its
+  existing cap like any other hidden row.
+
+**Accepted tradeoff (residual):** a wrongful `llm`-stage reject is still
+unrecoverable, same as before — that stage's ambiguity makes a bounded
+quarantine less clean to reason about, so it's out of scope here.
+**Mitigation:** stage-1 rules auto-reject only on high-precision signals; all
+ambiguity is deferred to the LLM rather than rule-rejected.
 
 **Gate-accuracy instrumentation** quantifies this tradeoff instead of leaving it
 anecdotal. Two ground-truth-harvesting passes run each cycle (`scraper/pipeline.py`,

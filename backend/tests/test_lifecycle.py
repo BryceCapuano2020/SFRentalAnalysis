@@ -750,3 +750,71 @@ def test_recheck_hidden_honors_cap(db, monkeypatch):
     assert db.execute(
         "SELECT count(*) FROM listings WHERE hidden_rechecked_at IS NOT NULL"
     ).fetchone()[0] == 2
+
+
+def test_hidden_needing_recheck_includes_quarantine_rows(db):
+    # Quarantine rows' recheck outcomes ARE the future hard-reject FP audit
+    # data (DESIGN §6) -- persist.hidden_needing_recheck has no hidden_reason
+    # filter, so they ride the same per-cycle cap as any other hidden row.
+    _persist(db, mk(pid=1))
+    persist.quarantine_listings(db, {1: "implausible_price"})
+    ids = [pid for pid, _ in persist.hidden_needing_recheck(db, 20)]
+    assert ids == [1]
+
+
+# --- quarantine ingest (DESIGN §6 bounded reversal) -------------------------
+
+class _ScamBackend:
+    """Stage-2 Backend that verdicts every ambiguous listing scam (drives an
+    llm-stage reject)."""
+
+    def classify(self, ctxs):
+        return [llm.LLMVerdict("scam", 0.9, "wire_transfer_signal")] * len(ctxs)
+
+
+def test_rule_reject_quarantined_persisted_hidden_and_ledgered(db, monkeypatch):
+    # Price below the hard floor (GATE_PRICE_MIN=1000) is a rule-stage hard
+    # reject -- must now persist + immediately soft-hide, not vanish.
+    item = IndexItem(cl_post_id=1, subarea="sfc", url="u/1", price=500)
+    parsed = ParsedListing(cl_post_id=1, subarea="sfc", url="u/1", title="Cheap room",
+                           body="Great deal, contact for a tour.", price=500,
+                           beds=1, lat=37.7749, lng=-122.4194, image_count=2)
+    monkeypatch.setattr(index, "fetch", lambda client: [item])
+    monkeypatch.setattr(detail, "classify_removal", lambda code, html: detail.UNKNOWN)
+    monkeypatch.setattr(detail, "parse", lambda html, it: parsed)
+    monkeypatch.setattr(pipeline, "_capture_images", lambda *a, **k: ([], 0))
+
+    client = _FakeClient({"u/1": (200, "<html></html>")})
+    res = pipeline.run_cycle(client=client, backend=_CleanBackend())
+
+    assert res.rejected_rule == 1 and res.new == 0
+    row = db.execute(
+        "SELECT hidden_at IS NOT NULL, hidden_reason, title FROM listings WHERE cl_post_id=1"
+    ).fetchone()
+    assert row == (True, "quarantine:implausible_price", "Cheap room")
+    assert db.execute(
+        "SELECT stage, reason_code FROM rejected_listings WHERE cl_post_id=1"
+    ).fetchone() == ("rule", "implausible_price")
+
+
+def test_llm_reject_never_stored(db, monkeypatch):
+    # An ambiguous listing (phone number + photos dodges the no-photos rule
+    # reject) that the LLM verdicts scam -- an llm-stage reject, unaffected by
+    # the quarantine change: still never persisted, ledger-only.
+    item = IndexItem(cl_post_id=1, subarea="sfc", url="u/1", price=2200)
+    parsed = ParsedListing(cl_post_id=1, subarea="sfc", url="u/1", title="Cozy studio",
+                           body="Text me at 415-555-1212 for a tour.", price=2200,
+                           beds=0, lat=37.7749, lng=-122.4194, image_count=3)
+    monkeypatch.setattr(index, "fetch", lambda client: [item])
+    monkeypatch.setattr(detail, "classify_removal", lambda code, html: detail.UNKNOWN)
+    monkeypatch.setattr(detail, "parse", lambda html, it: parsed)
+    monkeypatch.setattr(pipeline, "_capture_images", lambda *a, **k: ([], 0))
+
+    client = _FakeClient({"u/1": (200, "<html></html>")})
+    res = pipeline.run_cycle(client=client, backend=_ScamBackend())
+
+    assert res.rejected_llm == 1 and res.new == 0
+    assert db.execute("SELECT count(*) FROM listings WHERE cl_post_id=1").fetchone()[0] == 0
+    assert db.execute(
+        "SELECT stage, reason_code FROM rejected_listings WHERE cl_post_id=1"
+    ).fetchone() == ("llm", "wire_transfer_signal")

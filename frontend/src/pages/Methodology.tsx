@@ -219,12 +219,15 @@ function StaticNotes() {
 
       <Note title="Scam gate" id="scam">
         Listings pass a <b>two-stage gate</b> before storage: high-precision
-        rules first, then an LLM adjudicates the ambiguous middle. Rejected
-        listings are <b>never stored or shown</b> — only a{' '}
-        <b>content-free rejection ledger</b> (id + reason code, no listing
-        content) is kept for audit — so if a listing has no intelligence page,
-        it was filtered at ingest. On Craigslist a far-below-market price is a
-        scam signal, not a deal.
+        rules first, then an LLM adjudicates the ambiguous middle. Either way,
+        a rejected listing is <b>never shown</b> — so if a listing has no
+        intelligence page, it was filtered at ingest. LLM-stage rejects are
+        never stored at all, just a content-free ledger row (id + reason
+        code). Rule-stage hard rejects (e.g. an implausible price) are kept
+        <b> unpublished for 30 days</b> for accuracy auditing — so a wrongful
+        reject can be measured and reversed — then permanently deleted; only
+        the content-free ledger entry survives long-term. On Craigslist a
+        far-below-market price is a scam signal, not a deal.
       </Note>
 
       <Note title="Honest-data policy">

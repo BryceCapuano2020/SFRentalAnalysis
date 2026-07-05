@@ -9,7 +9,7 @@ import pytest
 
 from sfrentals import maintenance, persist
 from sfrentals.geo import neighborhoods
-from sfrentals.models import ParsedListing
+from sfrentals.models import ParsedListing, Verdict
 
 pytestmark = pytest.mark.db
 
@@ -70,3 +70,62 @@ def test_apply_moves_old_listing_and_history_leaves_recent(db):
     assert db.execute(
         "SELECT count(*) FROM price_history WHERE cl_post_id = 2"
     ).fetchone()[0] == 1
+
+
+# --- quarantine purge (DESIGN §6 bounded reversal) --------------------------
+
+def _quarantine(db, pid: int, days_ago: int, reason: str = "implausible_price") -> None:
+    persist.record_rejected(db, pid, Verdict("reject", "rule", reason))
+    persist.quarantine_listings(db, {pid: reason})
+    db.execute(
+        "UPDATE listings SET hidden_at = now() - %s * interval '1 day' "
+        "WHERE cl_post_id = %s", (days_ago, pid),
+    )
+
+
+def test_purge_expired_quarantine_deletes_row_and_history_keeps_ledger(db):
+    _persist(db, 1)
+    db.execute("INSERT INTO price_history (cl_post_id, price) VALUES (%s, %s)", (1, 2900))
+    _quarantine(db, 1, days_ago=40)
+
+    assert maintenance.purge_expired_quarantine(db, days=30) == 1
+    assert db.execute("SELECT count(*) FROM listings WHERE cl_post_id=1").fetchone()[0] == 0
+    assert db.execute(
+        "SELECT count(*) FROM price_history WHERE cl_post_id=1"
+    ).fetchone()[0] == 0
+    # Content-free ledger row is the one thing that survives, permanently.
+    assert db.execute(
+        "SELECT stage, reason_code FROM rejected_listings WHERE cl_post_id=1"
+    ).fetchone() == ("rule", "implausible_price")
+
+
+def test_purge_expired_quarantine_leaves_recent_row(db):
+    _persist(db, 1)
+    _quarantine(db, 1, days_ago=5)  # under the 30d TTL
+    assert maintenance.purge_expired_quarantine(db, days=30) == 0
+    assert db.execute("SELECT count(*) FROM listings").fetchone()[0] == 1
+
+
+def test_purge_expired_quarantine_leaves_non_quarantine_hidden_rows(db):
+    _persist(db, 1)
+    db.execute(
+        "UPDATE listings SET hidden_at = now() - interval '40 days', "
+        "hidden_reason = 'cl_flagged' WHERE cl_post_id = 1"
+    )
+    assert maintenance.purge_expired_quarantine(db, days=30) == 0
+    assert db.execute("SELECT count(*) FROM listings").fetchone()[0] == 1
+
+
+def test_archive_old_delisted_skips_quarantine_rows(db):
+    # Belt-and-suspenders: even if a quarantine row somehow got delisted (edge
+    # case -- ordinarily hidden_at is set, not delisted_at), the archive tool
+    # must never sweep it in. The purge, not this tool, owns quarantine rows.
+    _persist(db, 1)
+    _backdate_delist(db, 1, 400)
+    db.execute(
+        "UPDATE listings SET hidden_reason = 'quarantine:implausible_price' "
+        "WHERE cl_post_id = 1"
+    )
+    assert maintenance.count_old_delisted(db, days=365) == 0
+    assert maintenance.archive_old_delisted(db, days=365, dry_run=False) == 0
+    assert db.execute("SELECT count(*) FROM listings").fetchone()[0] == 1

@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 
 import structlog
 
-from .. import persist, sweep
+from .. import maintenance, persist, sweep
 from ..config import settings
 from ..db import connect
 from ..geo import neighborhoods
@@ -293,8 +293,10 @@ def _gather(client: PoliteClient, backend, dsn: str | None,
         # Capture image dhashes up front for every non-rule-rejected listing:
         # build_scam_context's image-dup signal now runs for pass AND ambiguous
         # rows (a farm-shaped PASS demotes to ambiguous), and persisted rows
-        # reuse the hashes (no re-download). Rule-rejected rows never persist
-        # and aren't gated, so they don't spend the budget.
+        # reuse the hashes (no re-download). Rule-rejected rows are quarantined
+        # (persisted, immediately hidden — DESIGN §6) rather than gated further,
+        # so they still don't spend the image budget; their stored fingerprint
+        # is body simhash/signature only, no image hashes.
         img_budget = settings.image_fetch_budget  # per-cycle image-download allowance
         img_hashes: dict[int, list[int]] = {}
         for p in parsed_list:
@@ -356,11 +358,26 @@ def _persist_cycle(dsn: str | None, run_id: int, res: CycleResult, backend,
                                   if it.cl_post_id in g.listing_ids])
 
         persisted_ids: list[int] = []
+        quarantine_reasons: dict[int, str] = {}  # id -> rule reason_code, this cycle's rule-rejects
         for parsed, verdict in zip(g.parsed_list, g.verdicts):
             if verdict.decision == "reject":
                 persist.record_rejected(conn, parsed.cl_post_id, verdict)
                 if verdict.stage == "rule":
                     res.rejected_rule += 1
+                    # Bounded reversal of DESIGN §6: a rule-stage hard reject is
+                    # persisted (not discarded) and, right below, immediately
+                    # soft-hidden 'quarantine:<reason_code>' — auditable/
+                    # recoverable for quarantine_ttl_days, then hard-deleted
+                    # (maintenance.purge_expired_quarantine). LLM-stage rejects
+                    # are unaffected: never stored, as before.
+                    body_simhash = fingerprint.simhash64(parsed.body or "")
+                    hood_id = g.hoods[parsed.cl_post_id]
+                    sig = g.sigs[parsed.cl_post_id]
+                    group_id = persist.match_repost_group(conn, sig)
+                    persist.upsert_listing(conn, parsed, hood_id, sig, group_id,
+                                           body_simhash, [])  # no image budget spent
+                    persisted_ids.append(parsed.cl_post_id)  # present this cycle
+                    quarantine_reasons[parsed.cl_post_id] = verdict.reason_code
                 else:
                     res.rejected_llm += 1
                 continue
@@ -378,6 +395,12 @@ def _persist_cycle(dsn: str | None, run_id: int, res: CycleResult, backend,
                                    g.img_hashes.get(parsed.cl_post_id, []))
             persisted_ids.append(parsed.cl_post_id)
             res.new += 1
+
+        # Quarantine-hide before lifecycle/sweep run below: every sweep pass
+        # already filters hidden_at IS NULL, so hiding first (rather than after)
+        # keeps a freshly persisted rule-reject from being momentarily visible
+        # to this same cycle's regate/ring/band passes.
+        persist.quarantine_listings(conn, quarantine_reasons)
 
         # Lifecycle: delist removed listings outright (reason in hand); sweep
         # absent actives, then persist the delist-reason recheck gathered
@@ -412,6 +435,12 @@ def _persist_cycle(dsn: str | None, run_id: int, res: CycleResult, backend,
         res.rejected_regate = sr.auto_hidden + sr.ring_hidden + sr.llm_hidden
         res.llm_failopen += sr.llm_failopen
         res.exonerated_count = sr.exonerated
+
+        # Quarantine TTL purge (DESIGN §6): cheap, bounded DELETE of quarantine
+        # rows past quarantine_ttl_days. Same connection/transaction as
+        # everything else this cycle — also exposed manually via
+        # `python -m sfrentals.maintenance --purge-quarantine` (maintenance.py).
+        maintenance.purge_expired_quarantine(conn)
 
         res.image_hash_missing_count = g.image_hash_missing_count
 

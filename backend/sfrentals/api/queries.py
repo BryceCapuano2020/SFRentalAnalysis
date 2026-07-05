@@ -415,6 +415,14 @@ def gate_accuracy(conn: psycopg.Connection, days: int = 30) -> dict:
     legit -- delisted organically (expired/deleted, never flagged) or still
     live WRONGFUL_HIDE_PROOF_DAYS+ after the hide (long enough that "CL just
     hasn't gotten to it yet" stops being a plausible excuse)?
+
+    Quarantine rows (``hidden_reason LIKE 'quarantine:%'`` -- DESIGN §6
+    ingest-reject audit copies) are excluded from M2's cohort: M2 measures
+    false positives from the SWEEP's own hides, and mixing in ingest-time rule
+    rejects would muddy that read. Their recheck outcomes still feed the
+    hidden-recheck pass itself (persist.hidden_needing_recheck has no reason
+    filter) -- this is that data's future hard-reject FP audit, just not
+    folded into M2.
     """
     since = datetime.now(timezone.utc) - timedelta(days=days)
     m1_num, m1_den = conn.execute(
@@ -434,6 +442,7 @@ def gate_accuracy(conn: psycopg.Connection, days: int = 30) -> dict:
           FROM listings
           WHERE hidden_at >= %(since)s
             AND hidden_reason IS DISTINCT FROM 'cl_flagged'
+            AND hidden_reason NOT LIKE 'quarantine:%%'
         )
         SELECT count(*),
                count(*) FILTER (

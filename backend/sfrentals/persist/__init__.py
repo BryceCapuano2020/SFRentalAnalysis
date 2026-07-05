@@ -9,9 +9,9 @@ from __future__ import annotations
 from ..config import settings
 from .lifecycle import (delist, delists_needing_reason, exonerate,
                         exoneration_candidates, hide_listings,
-                        hidden_needing_recheck, known_ids, record_hidden_recheck,
-                        record_rejected, set_delist_reason, sweep_absent,
-                        touch_seen, unhide_listings, upsert_listing)
+                        hidden_needing_recheck, known_ids, quarantine_listings,
+                        record_hidden_recheck, record_rejected, set_delist_reason,
+                        sweep_absent, touch_seen, unhide_listings, upsert_listing)
 from .matviews import refresh_matviews
 from .regate import comp_median, regate_below_market
 from .runs import (finish_run, previous_null_rates, reconcile_orphaned_runs,
@@ -26,7 +26,8 @@ __all__ = [
     "settings",
     # lifecycle
     "known_ids", "touch_seen", "record_rejected", "upsert_listing",
-    "hide_listings", "unhide_listings", "delist", "sweep_absent",
+    "hide_listings", "unhide_listings", "quarantine_listings",
+    "delist", "sweep_absent",
     "delists_needing_reason", "set_delist_reason",
     "hidden_needing_recheck", "record_hidden_recheck",
     "exoneration_candidates", "exonerate",

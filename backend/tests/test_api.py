@@ -370,6 +370,37 @@ def test_gate_accuracy_days_param_scopes_window(db):
         "/api/stats/gate-accuracy", params={"days": 60}).json()["m2_hidden_non_flagged"] == 1
 
 
+# --- quarantine (DESIGN §6 bounded reversal) --------------------------------
+
+def test_scam_rate_counts_quarantine_as_rejected_not_accepted(db):
+    h = hoods(db)[0]
+    ins(db, 1, h, seen=1)
+    db.execute(
+        "UPDATE listings SET hidden_at = now(), "
+        "hidden_reason = 'quarantine:implausible_price' WHERE cl_post_id = 1")
+    db.execute(
+        "INSERT INTO rejected_listings (cl_post_id, stage, reason_code) "
+        "VALUES (1, 'rule', 'implausible_price')")
+    db.commit()
+    r = client.get("/api/stats/scam-rate").json()
+    # accepted's hidden_at IS NULL predicate already excludes it; the ledger
+    # row (written exactly as any rule reject's) is the only place it counts.
+    assert r["overall_rate"] == 1.0
+
+
+def test_gate_accuracy_m2_excludes_quarantine_rows(db):
+    h = hoods(db)[0]
+    ins(db, 1, h, seen=1)
+    db.execute(
+        "UPDATE listings SET hidden_at = now() - interval '1 day', "
+        "hidden_reason = 'quarantine:implausible_price' WHERE cl_post_id = 1")
+    db.commit()
+    r = client.get("/api/stats/gate-accuracy", params={"days": 100}).json()
+    # Ingest-reject audit data must not muddy M2's sweep-hide FP read.
+    assert r["m2_hidden_non_flagged"] == 0
+    assert r["m2_proven_legit"] == 0
+
+
 # --- price-cuts -----------------------------------------------------------
 
 def test_price_cuts_reposts_and_avg(db):
