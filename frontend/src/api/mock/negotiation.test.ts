@@ -2,14 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { mockNegotiation } from './client';
 
 describe('mockNegotiation', () => {
-  it('exercises the full-data state (non-empty cuts + leverage)', async () => {
+  it('exercises the full-data state (non-empty cuts)', async () => {
     const d = await mockNegotiation({});
-    const total =
-      d.leverage_mix.strong +
-      d.leverage_mix.moderate +
-      d.leverage_mix.limited +
-      d.leverage_mix.insufficient;
-    expect(total).toBeGreaterThan(0);
     expect(d.biggest_active_cuts.length).toBeGreaterThan(0);
     expect(d.cut_depth.reduce((s, b) => s + b.count, 0)).toBeGreaterThan(0);
     expect(d.days_to_first_cut.n).toBeGreaterThan(0);

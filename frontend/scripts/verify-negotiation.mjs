@@ -39,14 +39,11 @@ await section().scrollIntoViewIfNeeded();
 await page.waitForTimeout(600);
 await section().screenshot({ path: `${OUT}/live-section.png` });
 
-const leverage = await page.locator('.lev-bar .lev-seg').count();
 const cutEmpty = await page.locator('.cut-empty').count();
 const barsRendered = await page
   .locator('section.neg canvas, section.neg .neg-fill')
   .count();
-console.log(
-  `live: leverage segments=${leverage} cutEmpty=${cutEmpty} bars=${barsRendered}`,
-);
+console.log(`live: cutEmpty=${cutEmpty} bars=${barsRendered}`);
 
 // --- filter propagation (beds=1) -------------------------------------------
 await page.goto(`${BASE}/?beds=1`, { waitUntil: 'networkidle' });

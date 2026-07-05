@@ -191,10 +191,6 @@ def test_negotiation_stats(db):
     assert top[0]["cl_post_id"] == 100 and top[0]["initial_price"] == 3200
     assert top[0]["cut_pct"] < -0.09
 
-    mix = r["leverage_mix"]
-    assert mix["strong"] == 1              # only active is the stale, cut listing
-    assert sum(mix.values()) == 1
-
 
 def test_negotiation_hood_filter(db):
     a, b = hoods(db)[:2]

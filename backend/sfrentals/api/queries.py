@@ -691,28 +691,11 @@ def negotiation(conn: psycopg.Connection, hood: int | None,
             """, p).fetchall()
     ]
 
-    mix = {"strong": 0, "moderate": 0, "limited": 0, "insufficient": 0}
-    rows = conn.execute(
-        f"""
-        {_CTES}
-        SELECT ({_LEV_TIER_SQL}) AS tier, count(*)
-        {_ROW_JOINS}
-        WHERE l.delisted_at IS NULL AND l.hidden_at IS NULL
-          AND (%(hood)s::int IS NULL OR l.neighborhood_id = %(hood)s)
-          AND (%(beds)s::int IS NULL OR l.beds = %(beds)s)
-        GROUP BY 1
-        """,
-        {**p, "comp_min": COMP_MIN_SAMPLE, **_lev_params()},
-    ).fetchall()
-    for tier, count in rows:
-        mix["insufficient" if tier is None else tier] = count
-
     return {
         "time_to_delist": {"by_beds": by_beds, "by_hood": by_hood},
         "days_to_first_cut": days_to_first_cut,
         "cut_depth": cut_depth,
         "biggest_active_cuts": biggest_active_cuts,
-        "leverage_mix": mix,
     }
 
 
@@ -868,8 +851,8 @@ _ROW_SELECT = f"""
 
 
 # SQL rendering of leverage.assess()'s tier, parameterized by the leverage
-# module's constants (bound via _lev_params) — used ONLY for the WHERE filter and
-# the leverage_mix rollup, so list/detail display stay Python-sourced. A test
+# module's constants (bound via _lev_params) — used ONLY for the list WHERE
+# filter and sort order, so list/detail display stay Python-sourced. A test
 # asserts this agrees with leverage.assess() over seeded rows.
 _LEV_PCTILE = f"CASE WHEN c.n >= %(comp_min)s THEN pos.pctile END"
 _LEV_NORM = ("CASE WHEN dnh.n >= %(lev_norm_min)s "

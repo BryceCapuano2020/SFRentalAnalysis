@@ -480,9 +480,9 @@ export interface GoneFilter {
 }
 
 // --- negotiation climate (GET /api/stats/negotiation) ----------------------
-// Renter-leverage view: how fast listings clear, how soon/deep landlords cut,
-// and the active leverage mix. Metrics are honestly sparse early — buckets
-// carry an `n` and light up automatically as the tracker accrues history.
+// Market movement: how fast listings clear, and how soon/deep landlords cut.
+// Metrics are honestly sparse early — buckets carry an `n` and light up
+// automatically as the tracker accrues history.
 
 export type NegotiationFilter = Pick<StatsFilter, 'hood' | 'beds'>;
 
@@ -517,13 +517,6 @@ export interface NegotiationActiveCut {
   days_on_market: number;
 }
 
-export interface NegotiationLeverageMix {
-  strong: number;
-  moderate: number;
-  limited: number;
-  insufficient: number;
-}
-
 export interface NegotiationResponse {
   time_to_delist: {
     by_beds: NegotiationBedsBucket[];
@@ -532,7 +525,6 @@ export interface NegotiationResponse {
   days_to_first_cut: { median_days: number | null; n: number };
   cut_depth: NegotiationCutBin[];
   biggest_active_cuts: NegotiationActiveCut[];
-  leverage_mix: NegotiationLeverageMix; // active listings
 }
 
 // --- methodology (GET /api/meta/methodology) -------------------------------

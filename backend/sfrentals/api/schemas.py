@@ -421,16 +421,8 @@ class BiggestCut(BaseModel):
     days_on_market: int | None
 
 
-class LeverageMix(BaseModel):
-    strong: int
-    moderate: int
-    limited: int
-    insufficient: int
-
-
 class NegotiationResponse(BaseModel):
     time_to_delist: TimeToDelist
     days_to_first_cut: FirstCut
     cut_depth: list[CutDepthBucket]
     biggest_active_cuts: list[BiggestCut]
-    leverage_mix: LeverageMix

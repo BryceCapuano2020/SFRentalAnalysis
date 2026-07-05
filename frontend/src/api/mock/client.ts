@@ -1033,18 +1033,6 @@ export function mockNegotiation(
       days_on_market: l.days_on_market ?? 0,
     }));
 
-  // Leverage mix: stale + cut = strong; stale or cut = moderate; fresh = limited;
-  // never-priced = insufficient.
-  const mix = { strong: 0, moderate: 0, limited: 0, insufficient: 0 };
-  for (const l of active) {
-    const stale = (l.days_on_market ?? 0) >= 30;
-    const cut = l.price_cut != null;
-    if (l.price == null) mix.insufficient++;
-    else if (stale && cut) mix.strong++;
-    else if (stale || cut) mix.moderate++;
-    else mix.limited++;
-  }
-
   return delay({
     time_to_delist: { by_beds, by_hood },
     days_to_first_cut: {
@@ -1053,6 +1041,5 @@ export function mockNegotiation(
     },
     cut_depth,
     biggest_active_cuts,
-    leverage_mix: mix,
   });
 }

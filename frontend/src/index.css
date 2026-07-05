@@ -965,6 +965,11 @@ tbody tr:hover {
   letter-spacing: -0.01em;
   margin: 3px 0 0;
 }
+.pulse-desc {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--dim);
+}
 .section .grid,
 .pulse .grid {
   margin-bottom: 16px;
@@ -1864,57 +1869,10 @@ select:focus-visible {
   color: var(--neg);
 }
 /* ── Negotiation Climate ──────────────────────────────────────────────────
-   Reuses .pulse / .pulse-strip / .grid; adds the leverage stacked bar, the
-   time-to-delist hood bars, and the cut-watch leaderboard. Paper + hairlines,
-   pine/copper/amber accents, mono numerals — no boxes on the metric strip. */
+   Reuses .pulse / .pulse-strip / .grid for the time-to-delist hood bars and
+   the cut-watch leaderboard. Paper + hairlines, pine/copper/amber accents,
+   mono numerals — no boxes on the metric strip. */
 .neg .card-body { min-height: auto; }
-
-/* Leverage mix — single horizontal stacked bar. */
-.lev { padding: 8px 4px 2px; }
-.lev-bar {
-  display: flex;
-  height: 34px;
-  border-radius: 2px;
-  overflow: hidden;
-  border: 1px solid var(--border);
-}
-.lev-seg {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 0;
-  font-size: 11px;
-  color: #fff;
-}
-.lev-seg.strong { background: var(--pine); }
-.lev-seg.moderate { background: var(--warn); }
-.lev-seg.limited { background: var(--faint); }
-.lev-seg.insufficient {
-  background: repeating-linear-gradient(
-    45deg,
-    #eef0ed,
-    #eef0ed 4px,
-    #e2e4e0 4px,
-    #e2e4e0 8px
-  );
-  color: var(--dim);
-}
-.lev-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 20px;
-  margin-top: 12px;
-  font-size: 12px;
-  color: var(--dim);
-}
-.lev-key { display: inline-flex; align-items: center; gap: 6px; }
-.lev-dot { width: 9px; height: 9px; border-radius: 2px; }
-.lev-dot.strong { background: var(--pine); }
-.lev-dot.moderate { background: var(--warn); }
-.lev-dot.limited { background: var(--faint); }
-.lev-dot.insufficient { background: var(--border-strong); }
-.lev-count { color: var(--ink); }
-.lev-note { margin: 12px 0 0; font-size: 12px; color: var(--faint); }
 
 /* Time-to-delist by neighborhood — horizontal hairline bars. */
 .neg-bars { display: flex; flex-direction: column; gap: 9px; padding: 12px 4px 4px; }
