@@ -13,6 +13,7 @@ import type {
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type { FeatureCollection } from 'geojson';
 import { useListingsGeo, useNeighborhoodsGeo } from '../api/queries';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { BED_OPTIONS } from '../state/filters';
 import { useUrlState } from '../state/useUrlState';
 import { bedsLabel, fmtUsd } from '../utils/format';
@@ -93,6 +94,24 @@ export function MapView() {
     [bedsRaw, minPrice, maxPrice],
   );
   const setParam = (k: keyof MapUrlFilters, v: string) => setUrlFilter({ [k]: v });
+
+  // Price inputs: draft state keeps the input responsive per keystroke; only
+  // the debounced value pushes to the URL (and re-queries). Resync the draft
+  // when the URL changes externally (filter reset, back/forward nav).
+  const [minDraft, setMinDraft] = useState(minPrice);
+  const [maxDraft, setMaxDraft] = useState(maxPrice);
+  useEffect(() => setMinDraft(minPrice), [minPrice]);
+  useEffect(() => setMaxDraft(maxPrice), [maxPrice]);
+  const debouncedMin = useDebouncedValue(minDraft, 300);
+  const debouncedMax = useDebouncedValue(maxDraft, 300);
+  useEffect(() => {
+    if (debouncedMin !== minPrice) setParam('min_price', debouncedMin);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debouncedMin]);
+  useEffect(() => {
+    if (debouncedMax !== maxPrice) setParam('max_price', debouncedMax);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debouncedMax]);
 
   const { data: listings, isLoading, isError } = useListingsGeo(filter);
   const { data: hoods } = useNeighborhoodsGeo();
@@ -296,8 +315,8 @@ export function MapView() {
             id="m-min"
             type="number"
             placeholder="0"
-            value={minPrice}
-            onChange={(e) => setParam('min_price', e.target.value)}
+            value={minDraft}
+            onChange={(e) => setMinDraft(e.target.value)}
           />
         </div>
         <div className="field">
@@ -306,8 +325,8 @@ export function MapView() {
             id="m-max"
             type="number"
             placeholder="Any"
-            value={maxPrice}
-            onChange={(e) => setParam('max_price', e.target.value)}
+            value={maxDraft}
+            onChange={(e) => setMaxDraft(e.target.value)}
           />
         </div>
         <button

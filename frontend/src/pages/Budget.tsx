@@ -8,6 +8,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import type { ECElementEvent } from 'echarts';
 import { Chart } from '../components/Chart';
 import { AsyncState, Card } from '../components/ui';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import {
   budgetBedsOption,
   budgetHoodOption,
@@ -37,12 +38,12 @@ export function Budget() {
   }, [params, state.maxPrice, update]);
 
   // debounce free typing into the URL/query so we don't refetch per keystroke.
+  const debouncedDraft = useDebouncedValue(draft, 350);
   useEffect(() => {
-    const n = Number(draft);
-    if (!draft || !Number.isFinite(n) || n <= 0 || n === state.maxPrice) return;
-    const t = setTimeout(() => update({ maxPrice: Math.round(n) }), 350);
-    return () => clearTimeout(t);
-  }, [draft, state.maxPrice, update]);
+    const n = Number(debouncedDraft);
+    if (!debouncedDraft || !Number.isFinite(n) || n <= 0 || n === state.maxPrice) return;
+    update({ maxPrice: Math.round(n) });
+  }, [debouncedDraft, state.maxPrice, update]);
 
   const { data, isLoading, isError } = useBudget({
     max_price: state.maxPrice,

@@ -3,10 +3,11 @@
 // filter state lives in the URL (see state/listingsFilters) so reloads and deep
 // links restore every chip/dropdown/price/sort/page.
 
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useListings, useNeighborhoods } from '../api/queries';
 import { AsyncState } from '../components/ui';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { BED_OPTIONS } from '../state/filters';
 import {
   HOUSING_TYPES,
@@ -140,6 +141,24 @@ export function Listings() {
   const { data: hoods } = useNeighborhoods();
   const { filters, update } = useListingFilters();
 
+  // Price inputs: draft state keeps the input responsive per keystroke; only
+  // the debounced value pushes to the URL filter (and re-queries). Resync the
+  // draft when the URL changes externally (filter reset, back/forward nav).
+  const [minDraft, setMinDraft] = useState(filters.minPrice);
+  const [maxDraft, setMaxDraft] = useState(filters.maxPrice);
+  useEffect(() => setMinDraft(filters.minPrice), [filters.minPrice]);
+  useEffect(() => setMaxDraft(filters.maxPrice), [filters.maxPrice]);
+  const debouncedMin = useDebouncedValue(minDraft, 300);
+  const debouncedMax = useDebouncedValue(maxDraft, 300);
+  useEffect(() => {
+    if (debouncedMin !== filters.minPrice) update({ minPrice: debouncedMin });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debouncedMin]);
+  useEffect(() => {
+    if (debouncedMax !== filters.maxPrice) update({ maxPrice: debouncedMax });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debouncedMax]);
+
   const guard = filterGuard(filters);
   const apiFilter = useMemo(() => toApiFilter(filters), [filters]);
   // Skip the request entirely for contradictory selections.
@@ -232,8 +251,8 @@ export function Listings() {
             id="l-min"
             type="number"
             placeholder="0"
-            value={filters.minPrice}
-            onChange={(e) => update({ minPrice: e.target.value })}
+            value={minDraft}
+            onChange={(e) => setMinDraft(e.target.value)}
           />
         </div>
         <div className="field">
@@ -242,8 +261,8 @@ export function Listings() {
             id="l-max"
             type="number"
             placeholder="Any"
-            value={filters.maxPrice}
-            onChange={(e) => update({ maxPrice: e.target.value })}
+            value={maxDraft}
+            onChange={(e) => setMaxDraft(e.target.value)}
           />
         </div>
         {CHIPS.map(({ key, label }) => (
