@@ -204,6 +204,9 @@ export function MapView() {
       map.on('click', 'hood-fill', (e: MapLayerMouseEvent) => {
         const p = e.features?.[0]?.properties as Record<string, unknown> | undefined;
         if (!p) return;
+        // A dot sits on top of its hood — MapLibre fires both handlers on
+        // click, so bail here and let the dot's popup take precedence.
+        if (map.queryRenderedFeatures(e.point, { layers: ['listing-dots'] }).length) return;
         const qs = new URLSearchParams({ hood: String(p.id) });
         const beds = filterRef.current.beds;
         if (beds !== undefined) qs.set('beds', String(beds));
