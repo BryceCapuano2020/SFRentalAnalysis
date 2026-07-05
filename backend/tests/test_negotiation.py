@@ -1,10 +1,9 @@
-"""API tests for /stats/negotiation and /meta/methodology. Reuses the seeding
-helpers from test_api (shared compose `db`, auto-skips if down)."""
+"""API tests for /stats/negotiation. Reuses the seeding helpers from test_api
+(shared compose `db`, auto-skips if down)."""
 from __future__ import annotations
 
 import pytest
 
-from sfrentals import leverage as L
 from tests.test_api import client, hoods, ins, ph, refresh_matviews
 
 pytestmark = pytest.mark.db
@@ -54,14 +53,3 @@ def test_negotiation_hood_filter(db):
     r = client.get("/api/stats/negotiation", params={"hood": a}).json()
     hoods_out = {h["neighborhood_id"] for h in r["time_to_delist"]["by_hood"]}
     assert hoods_out == {a}                # other hood excluded by the filter
-
-
-# --- /meta/methodology -----------------------------------------------------
-
-def test_methodology_endpoint(db):
-    m = client.get("/api/meta/methodology").json()
-    assert {c["name"] for c in m["components"]} == {
-        "price_position", "market_time", "cuts", "repost_persistence", "competition"}
-    assert m["tiers"]["strong_min_points"] == L.STRONG_MIN_POINTS
-    assert m["components"][1]["thresholds"]["stale_ratio"] == L.STALE_RATIO
-    assert "insufficient_data" in m["tiers"]

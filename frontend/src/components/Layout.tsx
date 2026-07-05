@@ -1,7 +1,7 @@
 // App chrome: top nav, freshness indicator, mock-mode banner.
 
 import { useEffect, useRef, useState } from 'react';
-import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
+import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { LastUpdated } from './LastUpdated';
 import { ErrorBoundary } from './ErrorBoundary';
 import { USE_MOCK } from '../api';
@@ -13,7 +13,6 @@ const ROUTE_TITLES: Record<string, string> = {
   '/listings': 'Listings',
   '/gone': 'Gone',
   '/map': 'Map',
-  '/methodology': 'Methodology',
 };
 
 export function Layout() {
@@ -64,7 +63,6 @@ export function Layout() {
           <NavLink to="/listings">Listings</NavLink>
           <NavLink to="/gone">Gone</NavLink>
           <NavLink to="/map">Map</NavLink>
-          <NavLink to="/methodology">Methodology</NavLink>
         </nav>
         <div className="topbar-right">
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -95,8 +93,6 @@ export function Layout() {
       </main>
       <footer className="footer">
         <div className="footer-meta">
-          <Link to="/methodology">Methodology</Link>
-          <span className="footer-dot">·</span>
           <span>data refreshed every 2h</span>
           <span className="footer-dot">·</span>
           <span>listings from Craigslist, analysis ours</span>

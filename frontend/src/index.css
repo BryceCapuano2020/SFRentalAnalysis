@@ -1586,32 +1586,6 @@ select:focus-visible {
   margin-bottom: 0;
 }
 
-/* Leverage panel + tier chip */
-.ld-tier {
-  flex-shrink: 0;
-  padding: 4px 11px;
-  border-radius: var(--radius);
-  font-size: 12px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  white-space: nowrap;
-}
-.ld-tier.tier-strong {
-  background: var(--pine);
-  color: #fff;
-}
-.ld-tier.tier-moderate {
-  background: #9a6a1b1a;
-  color: var(--warn);
-  border: 1px solid var(--warn);
-}
-.ld-tier.tier-limited,
-.ld-tier.tier-null {
-  background: transparent;
-  color: var(--faint);
-  border: 1px solid var(--border-strong);
-}
 .ld-insufficient {
   color: var(--dim);
   font-size: 13px;
@@ -1951,7 +1925,7 @@ select:focus-visible {
 }
 .meth-head {
   margin-bottom: 36px;
-  scroll-margin-top: 72px; /* clears the sticky topbar for #leverage deep links */
+  scroll-margin-top: 72px;
 }
 .meth-title {
   font-size: 30px;
