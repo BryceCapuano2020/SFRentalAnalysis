@@ -3,6 +3,7 @@
 
 import { useEffect, useRef } from 'react';
 import {
+  keepPreviousData,
   useQuery,
   useQueryClient,
   type UseQueryResult,
@@ -96,6 +97,7 @@ export function useTrends(f: StatsFilter): UseQueryResult<TrendsResponse> {
     queryKey: ['trends', f],
     queryFn: () => api.trends(f),
     staleTime: STALE,
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -112,6 +114,7 @@ export function useVelocity(f: StatsFilter): UseQueryResult<VelocityResponse> {
     queryKey: ['velocity', f],
     queryFn: () => api.velocity(f),
     staleTime: STALE,
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -122,6 +125,7 @@ export function useDistribution(
     queryKey: ['distribution', f],
     queryFn: () => api.distribution(f),
     staleTime: STALE,
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -132,6 +136,7 @@ export function useInventory(
     queryKey: ['inventory', f],
     queryFn: () => api.inventory(f),
     staleTime: STALE,
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -140,6 +145,7 @@ export function useMarketStats(): UseQueryResult<MarketResponse> {
     queryKey: ['market'],
     queryFn: () => api.market(),
     staleTime: STALE,
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -148,6 +154,7 @@ export function useBudget(f: BudgetFilter): UseQueryResult<BudgetResponse> {
     queryKey: ['budget', f],
     queryFn: () => api.budget(f),
     staleTime: STALE,
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -156,6 +163,7 @@ export function useScamRate(window: Window): UseQueryResult<ScamRateResponse> {
     queryKey: ['scam-rate', window],
     queryFn: () => api.scamRate({ window }),
     staleTime: STALE,
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -172,6 +180,7 @@ export function usePriceCuts(window: Window): UseQueryResult<PriceCutsResponse> 
     queryKey: ['price-cuts', window],
     queryFn: () => api.priceCuts({ window }),
     staleTime: STALE,
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -184,6 +193,7 @@ export function useListings(
     queryFn: () => api.listings(f),
     staleTime: STALE,
     enabled,
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -192,6 +202,7 @@ export function useListingsGeo(f: GeoFilter): UseQueryResult<GeoListing[]> {
     queryKey: ['listings-geo', f],
     queryFn: () => api.listingsGeo(f),
     staleTime: STALE,
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -241,6 +252,7 @@ export function useDelistedListings(
         Paginated<DelistedListing>
       >,
     staleTime: STALE,
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -266,6 +278,7 @@ export function useNegotiation(
         ? import('./mock/client').then((m) => m.mockNegotiation(f))
         : get<NegotiationResponse>('/stats/negotiation', f),
     staleTime: STALE,
+    placeholderData: keepPreviousData,
   });
 }
 
