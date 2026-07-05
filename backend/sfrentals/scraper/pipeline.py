@@ -171,6 +171,7 @@ class CycleResult:
     delist_reasons: dict[str, int] = field(default_factory=dict)
     cl_flagged_count: int = 0       # gate-accuracy M1: retro-hidden as cl_flagged this cycle
     hidden_rechecked_count: int = 0  # gate-accuracy M2: hidden-recheck outcomes recorded
+    exonerated_count: int = 0        # wrongly hidden listings self-healed this cycle
 
 
 @dataclass
@@ -410,6 +411,7 @@ def _persist_cycle(dsn: str | None, run_id: int, res: CycleResult, backend,
         res.regate_llm_hidden = sr.llm_hidden
         res.rejected_regate = sr.auto_hidden + sr.ring_hidden + sr.llm_hidden
         res.llm_failopen += sr.llm_failopen
+        res.exonerated_count = sr.exonerated
 
         res.image_hash_missing_count = g.image_hash_missing_count
 
@@ -439,6 +441,7 @@ def _persist_cycle(dsn: str | None, run_id: int, res: CycleResult, backend,
             cl_flagged_count=res.cl_flagged_count,
             hidden_rechecked_count=res.hidden_rechecked_count,
             image_hash_missing_count=res.image_hash_missing_count,
+            exonerated_count=res.exonerated_count,
         )
 
 

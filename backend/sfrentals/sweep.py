@@ -18,6 +18,11 @@ cheapest-first so the expensive LLM never re-reviews a row a cheaper pass hid:
    listings whose stored fingerprint is farm-shaped-duplicated regardless of
    price, one batched call, rate-limited by a 7-day per-listing TTL and a
    per-cycle cap.
+4. Auto-exoneration        — reason-aware self-heal for wrongly hidden
+   listings (below-market prices that recompute clean, or LLM/band hides with
+   positive innocence evidence). Runs last: it only ever un-hides, so pass
+   order with 1-3 doesn't matter for correctness, but it's placed after them so
+   a row re-hidden by fresh evidence this same cycle is never also exonerated.
 
 Orchestration lives here (pipeline.py just calls ``run_sweep``); the pure DB
 primitives it composes live in persist.py.
@@ -73,6 +78,7 @@ class SweepResult:
     llm_reviewed: int = 0      # band candidates sent to the LLM this cycle
     llm_hidden: int = 0        # of those, verdicted scam and hidden
     llm_failopen: int = 0      # of those, fail-opened (gate was blind → degraded)
+    exonerated: int = 0        # wrongly hidden listings self-healed this cycle
 
 
 # --- Pass 2: scam-ring condemnation from CL ground truth --------------------
@@ -316,14 +322,73 @@ def llm_band_review(conn: psycopg.Connection, backend) -> tuple[int, int, int]:
     return len(reviewed_ids), hidden, failopen
 
 
+# --- Pass 4: auto-exoneration -----------------------------------------------
+
+# LLM/band exoneration bar: a 'live' recheck outcome must hold this long past
+# hidden_at to count as positive innocence evidence. Deliberately shorter than
+# api.queries.WRONGFUL_HIDE_PROOF_DAYS (30) -- this is a proactive self-heal,
+# not the stricter audit-metric proof bar (DESIGN §6): the two needn't agree.
+EXONERATION_INNOCENCE_DAYS = 21
+
+
+def exonerate_hidden(conn: psycopg.Connection) -> list[int]:
+    """Reason-aware self-heal for wrongly hidden listings (DESIGN §6): blocking
+    a real listing is as bad as missing a scam, but a scammer's post also stays
+    live until flagged, so this only ever acts on POSITIVE proof the hide's own
+    basis is gone -- never on absence of evidence:
+      - 'below_market_scam' (the extreme-tier auto-hide): the hide's basis IS
+        the price fact, so recompute it against the current mature, deduped
+        comp median (persist.comp_median -- same helper regate_below_market
+        and ingest use, so the threshold can't drift). Gone the moment the ask
+        is no longer <= BELOW_MARKET_REJECT_FACTOR x a trustworthy hood
+        median; a bucket gone thin or citywide-fallback counts as gone too
+        (neither ever auto-hides in the first place).
+      - everything else (LLM/band hides): positive innocence only -- a 'live'
+        hidden-recheck outcome held for >= EXONERATION_INNOCENCE_DAYS past
+        hidden_at. An 'expired'/'gone_404' outcome, or none yet, is the
+        ABSENCE of evidence (a patient scammer just never got flagged) and
+        never unhides.
+    persist.exoneration_candidates already excludes cl_flagged/scam_ring_*
+    (ground truth) and any row ever recheck-confirmed 'flagged', regardless of
+    reason. Capped at settings.exoneration_cap/cycle (a misconfigured criterion
+    must not mass-resurrect); persist.exonerate's exonerated_at is a permanent
+    flap guard, so a row is auto-exonerated at most once ever -- if new
+    evidence re-hides it later, it stays hidden. Returns exonerated ids."""
+    winners: list[int] = []
+    for pid, reason, hidden_at, outcome, rechecked_at, nid, beds, price \
+            in persist.exoneration_candidates(conn):
+        if reason == "below_market_scam":
+            if price is None or beds is None:
+                continue  # can't recompute without both; leave hidden
+            comp = persist.comp_median(conn, nid, beds, COMP_MIN_SAMPLE,
+                                       COMP_CITYWIDE_MIN_SAMPLE)
+            cleared = (comp is None or comp.is_citywide
+                      or price > BELOW_MARKET_REJECT_FACTOR * comp.median)
+        else:
+            cleared = (outcome == "live" and rechecked_at is not None
+                      and rechecked_at >= hidden_at
+                          + timedelta(days=EXONERATION_INNOCENCE_DAYS))
+        if not cleared:
+            continue
+        winners.append(pid)
+        if len(winners) >= settings.exoneration_cap:
+            break
+    persist.exonerate(conn, winners)
+    for pid in winners:
+        log.info("exonerated", post_id=pid)
+    return winners
+
+
 # --- Orchestrator ----------------------------------------------------------
 
 def run_sweep(conn: psycopg.Connection, backend) -> SweepResult:
     """Cheapest-first: extreme-tier auto-hide, then ring condemnation, then the
-    LLM band review — so the LLM never re-reviews a row the free passes hid."""
+    LLM band review — so the LLM never re-reviews a row the free passes hid.
+    Auto-exoneration runs last (see module docstring for why order is safe)."""
     auto = persist.regate_below_market(conn)
     ring = condemn_scam_rings(conn)
     reviewed, llm_hidden, llm_failopen = llm_band_review(conn, backend)
+    exonerated = exonerate_hidden(conn)
     return SweepResult(auto_hidden=len(auto), ring_hidden=len(ring),
                        llm_reviewed=reviewed, llm_hidden=llm_hidden,
-                       llm_failopen=llm_failopen)
+                       llm_failopen=llm_failopen, exonerated=len(exonerated))

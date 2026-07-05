@@ -216,6 +216,7 @@ below-market ambiguous band, PLUS any active listing whose own stored
 fingerprint is farm-shaped-duplicated (tagged `dup_corroborated_review`)
 regardless of price, so a template-farm listing sitting at a plausible price
 still gets a second look; both sources share one TTL/cap/ordering governor.
+(4) Auto-exoneration — see §6.
 
 ---
 
@@ -250,6 +251,52 @@ capped for politeness — `max_delist_rechecks`/`max_hidden_rechecks`):
 **M2 wrongful-hide rate** = our hides later proven legit — live 30d+ after
 hiding, or delisted organically (false positives). Surfaced on the Dashboard
 next to the volume-only scam-rate tile.
+
+**Auto-exoneration** (`sweep.exonerate_hidden`, pass 4 of the second-look
+sweep) closes the loop: a *hidden* listing is stored, not discarded (unlike a
+rule/LLM reject), so unlike §6's "unrecoverable" tradeoff, a wrongful hide has
+a bounded self-heal path. Conservative and reason-aware, since blocking a real
+listing is as bad as missing a scam — but a scammer's post also stays live
+until flagged, so this only ever acts on POSITIVE proof the hide's basis is
+gone, never on absence of evidence:
+- **`cl_flagged` / `scam_ring_cl` / `scam_ring_group`, or any row ever
+  recheck-confirmed `flagged`** — CL's own ground truth (or a content tie to
+  it). Never exonerated, full stop.
+- **`below_market_scam`** (the extreme-tier auto-hide) — the hide's basis IS
+  the price fact, so it's re-checked directly: recompute the current mature,
+  deduped comp median (`persist.comp_median`, the same helper `regate_below_
+  market` and ingest use). Exonerate once the ask is no longer
+  `<= BELOW_MARKET_REJECT_FACTOR` × a trustworthy hood median — including if
+  the bucket has since gone thin or fallen back to citywide, since neither of
+  those ever auto-hides in the first place.
+- **everything else** (LLM/band hides) — positive innocence only: a `live`
+  hidden-recheck outcome held `>= EXONERATION_INNOCENCE_DAYS` (21d) past
+  `hidden_at`. An `expired`/`gone_404` outcome, or none yet, is the *absence*
+  of evidence (a patient scammer that just never got flagged) and never
+  unhides on its own. 21d is deliberately short of `WRONGFUL_HIDE_PROOF_DAYS`
+  (30, M2's audit-metric bar) — this is a proactive self-heal, not the
+  stricter metric, and the two are allowed to disagree.
+
+**Safety rails:** capped at `exoneration_cap` (default 5) reversals/cycle — a
+misconfigured criterion must not mass-resurrect. A row is exonerated at most
+once ever: `listings.exonerated_at` is a permanent flap guard, set on
+exoneration and never cleared, so a row re-hidden later by fresh evidence
+simply stays hidden (no unhide/re-hide flapping) — the simplest mechanism that
+satisfies it, reusing no new query shape beyond one more predicate.
+
+**Ledger/metrics on exoneration:** exoneration goes through `persist.unhide_
+listings` (clears `hidden_at`/`hidden_reason`) plus two more writes a plain
+unhide doesn't do, both to keep stats honest: (1) the `rejected_listings`
+`stage='retro'` row is **deleted**, not kept — `scam_rate` partitions listings
+into accepted (`hidden_at IS NULL`) XOR rejected (a ledger row exists) and
+would double-count a listing that's genuinely accepted again if its retro row
+lingered; a plain `unhide_listings` call elsewhere still keeps the ledger row
+for audit, since only exoneration's stricter, positive-evidence bar earns the
+cleanup. (2) `hidden_recheck_outcome`/`hidden_rechecked_at` are cleared so a
+future re-hide starts a fresh recheck cycle rather than inheriting a stale
+terminal outcome. `gate_accuracy`'s M1/M2 need no special-casing: both read
+`hidden_at`/`hidden_reason` directly off `listings`, so a cleared `hidden_at`
+correctly drops the row out of "currently hidden" cohorts on its own.
 
 ---
 

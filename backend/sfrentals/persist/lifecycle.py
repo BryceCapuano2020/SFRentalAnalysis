@@ -287,3 +287,61 @@ def record_hidden_recheck(conn: psycopg.Connection, outcomes: dict[int, str]) ->
         "WHERE l.cl_post_id = r.cl_post_id",
         (list(outcomes), list(outcomes.values())),
     )
+
+
+# --- AUTO-EXONERATION (§6: self-heal for wrongly hidden listings) ----------
+
+# Ground truth, never overturned: CL's own confirmation, or a content tie to
+# one (ring condemnation shares a CL-flagged seed's evidence). A recheck outcome
+# of 'flagged' is the same ground truth arriving late, and blocks exoneration
+# regardless of hidden_reason -- checked separately below, not folded into this
+# tuple, since it applies to every reason class including below_market_scam.
+NEVER_EXONERATE_REASONS = ("cl_flagged", "scam_ring_cl", "scam_ring_group")
+
+
+def exoneration_candidates(conn: psycopg.Connection) -> list[tuple]:
+    """Hidden, live, not-yet-exonerated rows eligible for sweep.exonerate_hidden
+    to judge. Excludes NEVER_EXONERATE_REASONS, any row ever recheck-confirmed
+    'flagged' (ground truth, regardless of reason), and rows already exonerated
+    once (``exonerated_at`` is a permanent flap guard: a later re-hide never
+    clears it, so that row can never re-enter this query). Oldest-hidden first;
+    the reason-specific criteria and the per-cycle cap are the caller's job.
+    Returns (cl_post_id, hidden_reason, hidden_at, hidden_recheck_outcome,
+    hidden_rechecked_at, neighborhood_id, beds, price)."""
+    return conn.execute(
+        """
+        SELECT cl_post_id, hidden_reason, hidden_at, hidden_recheck_outcome,
+               hidden_rechecked_at, neighborhood_id, beds, price
+        FROM listings
+        WHERE hidden_at IS NOT NULL AND delisted_at IS NULL
+          AND exonerated_at IS NULL
+          AND NOT (hidden_reason = ANY(%s))
+          AND (hidden_recheck_outcome IS NULL OR hidden_recheck_outcome <> 'flagged')
+        ORDER BY hidden_at ASC
+        """,
+        (list(NEVER_EXONERATE_REASONS),),
+    ).fetchall()
+
+
+def exonerate(conn: psycopg.Connection, post_ids: list[int]) -> int:
+    """Reverse proven-wrongful hides: unhide (visibility), stamp the permanent
+    exonerated_at flap guard, and reset the recheck fields so a future re-hide
+    of the same row starts a fresh recheck cycle instead of inheriting a stale
+    outcome. The 'retro' ledger row is deleted here (unlike a plain unhide,
+    which keeps it for audit) -- once a hide is reversed the listing is
+    genuinely accepted again, and scam_rate's accepted/rejected split assumes a
+    listing is never counted as both; leaving the ledger row would double-count
+    it (DESIGN §6)."""
+    if not post_ids:
+        return 0
+    n = unhide_listings(conn, post_ids)
+    conn.execute(
+        "UPDATE listings SET exonerated_at = now(), hidden_recheck_outcome = NULL, "
+        "hidden_rechecked_at = NULL WHERE cl_post_id = ANY(%s)",
+        (post_ids,),
+    )
+    conn.execute(
+        "DELETE FROM rejected_listings WHERE cl_post_id = ANY(%s) AND stage = 'retro'",
+        (post_ids,),
+    )
+    return n

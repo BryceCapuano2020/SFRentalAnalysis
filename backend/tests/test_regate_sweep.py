@@ -1,6 +1,6 @@
 """Second-look sweep tests (DESIGN §5): band candidate selection, LLM band
-re-review, scam-ring condemnation, and pipeline ordering. DB-marked + a fake
-Backend (no live LLM). Require the compose `db` service."""
+re-review, scam-ring condemnation, auto-exoneration, and pipeline ordering.
+DB-marked + a fake Backend (no live LLM). Require the compose `db` service."""
 from __future__ import annotations
 
 import dataclasses
@@ -8,6 +8,7 @@ import dataclasses
 import pytest
 
 from sfrentals import persist, sweep
+from sfrentals.api import queries
 from sfrentals.geo import neighborhoods
 from sfrentals.models import ParsedListing
 from sfrentals.scam import fingerprint, llm, rules
@@ -415,3 +416,173 @@ def test_sweep_orders_cheap_passes_before_llm(db):
         "SELECT hidden_reason FROM listings WHERE cl_post_id=61").fetchone()[0] == "scam_ring_cl"
     assert db.execute(
         "SELECT hidden_reason FROM listings WHERE cl_post_id=50").fetchone()[0] == "below_market_scam"
+
+
+# --- auto-exoneration (DESIGN §6) -------------------------------------------
+
+def _hidden_at(db, pid):
+    return db.execute(
+        "SELECT hidden_at FROM listings WHERE cl_post_id=%s", (pid,)).fetchone()[0]
+
+
+def _set_hidden_at(db, pid, days_ago):
+    db.execute(
+        "UPDATE listings SET hidden_at = now() - make_interval(days => %s) "
+        "WHERE cl_post_id = %s", (days_ago, pid))
+
+
+def _set_recheck(db, pid, outcome, days_ago):
+    db.execute(
+        "UPDATE listings SET hidden_recheck_outcome = %s, "
+        "hidden_rechecked_at = now() - make_interval(days => %s) "
+        "WHERE cl_post_id = %s", (outcome, days_ago, pid))
+
+
+@pytest.mark.parametrize("reason", ["cl_flagged", "scam_ring_cl", "scam_ring_group"])
+def test_exoneration_never_class_stays_hidden(db, reason):
+    _persist(db, mk(pid=1, price=3000))
+    persist.hide_listings(db, [1], reason)
+    _set_hidden_at(db, 1, 60)
+    _set_recheck(db, 1, "live", 39)  # would clear the LLM/band bar otherwise
+    assert sweep.exonerate_hidden(db) == []
+    assert _hidden_at(db, 1) is not None
+
+
+def test_exoneration_flagged_recheck_blocks_any_reason(db):
+    # A recheck-confirmed 'flagged' outcome is ground truth regardless of the
+    # ORIGINAL hidden_reason -- even an LLM/band hide stays hidden.
+    _persist(db, mk(pid=1, price=3000))
+    persist.hide_listings(db, [1], "below_market_generic")
+    _set_hidden_at(db, 1, 60)
+    _set_recheck(db, 1, "flagged", 39)
+    assert sweep.exonerate_hidden(db) == []
+    assert _hidden_at(db, 1) is not None
+
+
+def test_exoneration_below_market_scam_stays_when_still_extreme(db):
+    for i, price in enumerate([3000, 3200, 2900, 3100]):
+        _persist(db, mk(pid=i + 1, price=price, beds=1))
+    _persist(db, mk(pid=99, price=700, beds=1))  # <= 25% * 3000
+    _ungroup(db)
+    persist.hide_listings(db, [99], "below_market_scam")
+    assert sweep.exonerate_hidden(db) == []
+    assert _hidden_at(db, 99) is not None
+
+
+def test_exoneration_below_market_scam_unhidden_when_median_moves(db):
+    for i, price in enumerate([3000, 3200, 2900, 3100]):
+        _persist(db, mk(pid=i + 1, price=price, beds=1))
+    _persist(db, mk(pid=99, price=700, beds=1))  # <= 25% * 3000 at hide time
+    _ungroup(db)
+    persist.hide_listings(db, [99], "below_market_scam")
+    # Median falls to ~925 -- 700 is no longer <= 25% of it (231.25): the
+    # price fact the hide was based on is gone.
+    for pid, price in zip([1, 2, 3, 4], [900, 950, 850, 1000]):
+        db.execute("UPDATE listings SET price = %s WHERE cl_post_id = %s", (price, pid))
+    assert sweep.exonerate_hidden(db) == [99]
+    assert _hidden_at(db, 99) is None
+    assert db.execute(
+        "SELECT exonerated_at FROM listings WHERE cl_post_id=99"
+    ).fetchone()[0] is not None
+    # Ledger row deleted -- unlike a plain unhide, exoneration must not leave
+    # scam_rate double-counting this listing as both rejected and accepted.
+    assert db.execute(
+        "SELECT count(*) FROM rejected_listings WHERE cl_post_id=99"
+    ).fetchone()[0] == 0
+
+
+def test_exoneration_below_market_scam_unhidden_when_bucket_goes_thin(db):
+    for i, price in enumerate([3000, 3200, 2900, 3100]):
+        _persist(db, mk(pid=i + 1, price=price, beds=1))
+    _persist(db, mk(pid=99, price=700, beds=1))
+    _ungroup(db)
+    persist.hide_listings(db, [99], "below_market_scam")
+    # Bucket drops below COMP_MIN_SAMPLE (and no citywide fallback exists
+    # either) -- a thin/absent bucket never auto-hides, so the basis is gone.
+    persist.delist(db, {1: "expired", 2: "expired", 3: "expired"})
+    assert sweep.exonerate_hidden(db) == [99]
+    assert _hidden_at(db, 99) is None
+
+
+def test_exoneration_21d_live_unhides(db):
+    _persist(db, mk(pid=1, price=3000))
+    persist.hide_listings(db, [1], "below_market_generic")
+    _set_hidden_at(db, 1, 21)
+    _set_recheck(db, 1, "live", 0)
+    assert sweep.exonerate_hidden(db) == [1]
+    assert _hidden_at(db, 1) is None
+
+
+def test_exoneration_20d_live_does_not_unhide(db):
+    _persist(db, mk(pid=1, price=3000))
+    persist.hide_listings(db, [1], "below_market_generic")
+    _set_hidden_at(db, 1, 20)
+    _set_recheck(db, 1, "live", 0)
+    assert sweep.exonerate_hidden(db) == []
+    assert _hidden_at(db, 1) is not None
+
+
+def test_exoneration_expired_outcome_alone_does_not_unhide(db):
+    # Absence of evidence (a patient scammer that just never got flagged) is
+    # not proof of innocence, even long after hiding.
+    _persist(db, mk(pid=1, price=3000))
+    persist.hide_listings(db, [1], "below_market_generic")
+    _set_hidden_at(db, 1, 60)
+    _set_recheck(db, 1, "expired", 30)
+    assert sweep.exonerate_hidden(db) == []
+    assert _hidden_at(db, 1) is not None
+
+
+def test_exoneration_cap_enforced(db, monkeypatch):
+    monkeypatch.setattr(sweep, "settings",
+                        dataclasses.replace(sweep.settings, exoneration_cap=2))
+    for pid in (1, 2, 3):
+        _persist(db, mk(pid=pid, price=3000))
+        persist.hide_listings(db, [pid], "below_market_generic")
+        _set_hidden_at(db, pid, 21)
+        _set_recheck(db, pid, "live", 0)
+    winners = sweep.exonerate_hidden(db)
+    assert len(winners) == 2  # cap honored even though all 3 qualify
+    still_hidden = {1, 2, 3} - set(winners)
+    assert len(still_hidden) == 1
+    assert _hidden_at(db, next(iter(still_hidden))) is not None
+
+
+def test_exoneration_no_flapping_on_rehide(db):
+    _persist(db, mk(pid=1, price=3000))
+    persist.hide_listings(db, [1], "below_market_generic")
+    _set_hidden_at(db, 1, 21)
+    _set_recheck(db, 1, "live", 0)
+    assert sweep.exonerate_hidden(db) == [1]
+    assert _hidden_at(db, 1) is None
+
+    # New signal re-hides it; even with fresh 21d-live evidence again, the
+    # permanent exonerated_at marker keeps it from ever being auto-exonerated
+    # a second time.
+    persist.hide_listings(db, [1], "below_market_generic")
+    _set_hidden_at(db, 1, 21)
+    _set_recheck(db, 1, "live", 0)
+    assert sweep.exonerate_hidden(db) == []
+    assert _hidden_at(db, 1) is not None
+
+
+def test_exoneration_keeps_gate_accuracy_and_scam_rate_consistent(db):
+    _persist(db, mk(pid=1, price=3000))
+    persist.hide_listings(db, [1], "below_market_generic")
+    _set_hidden_at(db, 1, 21)
+    _set_recheck(db, 1, "live", 0)
+
+    before = queries.gate_accuracy(db, days=90)
+    assert before["m2_hidden_non_flagged"] == 1
+
+    assert sweep.exonerate_hidden(db) == [1]
+
+    after = queries.gate_accuracy(db, days=90)
+    # hidden_at is cleared -- the row drops out of the "currently hidden"
+    # cohort entirely rather than lingering as a phantom count.
+    assert after["m2_hidden_non_flagged"] == 0
+
+    rate = queries.scam_rate(db, since=None)
+    # Exoneration deletes the retro ledger row, so this listing is counted
+    # exactly once (accepted), never as both accepted and rejected.
+    assert rate["overall_rate"] == 0.0

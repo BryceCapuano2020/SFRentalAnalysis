@@ -65,6 +65,7 @@ class Settings:
     regate_review_ttl_days: int = 7   # re-review cooldown per listing
     cl_flag_lookback_days: int = 14   # scam-ring condemnation scan window
     ring_condemn_cap: int = 10        # fan-out cap: siblings condemned per flagged seed/cycle
+    exoneration_cap: int = 5          # safety rail: hides auto-reversed per cycle
     # Scam gate
     llm_model: str = "claude-haiku-4-5"
     # Confidence below this on an LLM verdict is tagged for audit (gate.py) and
@@ -111,6 +112,7 @@ class Settings:
             regate_review_ttl_days=_int_env("REGATE_REVIEW_TTL_DAYS", 7),
             cl_flag_lookback_days=_int_env("CL_FLAG_LOOKBACK_DAYS", 14),
             ring_condemn_cap=_int_env("RING_CONDEMN_CAP", 10),
+            exoneration_cap=_int_env("EXONERATION_CAP", 5),
             scam_lowconf_threshold=_float_env("SCAM_LOWCONF_THRESHOLD", 0.5),
             scam_llm_backend=os.environ.get("SCAM_LLM_BACKEND"),
             claude_cli_chunk_size=_int_env("CLAUDE_CLI_CHUNK_SIZE", 20),
