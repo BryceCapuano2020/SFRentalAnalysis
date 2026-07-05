@@ -32,16 +32,6 @@ describe('mockClient.listings', () => {
     expect([...prices].sort((a, b) => a - b)).toEqual(prices);
   });
 
-  it('sorts by leverage strong-first (sort=lev)', async () => {
-    const res = await mockClient.listings({ sort: 'lev', page: 1 });
-    const rank = { strong: 0, moderate: 1, limited: 2 } as const;
-    const ranks = res.data.map((l) =>
-      l.leverage_tier != null ? rank[l.leverage_tier] : 3,
-    );
-    // Non-decreasing rank ⇒ strong > moderate > limited > null ordering.
-    expect([...ranks].sort((a, b) => a - b)).toEqual(ranks);
-  });
-
   it('filters to pets-ok listings (pets=any)', async () => {
     const res = await mockClient.listings({ pets: 'any' });
     expect(res.total).toBeGreaterThan(0);
@@ -140,11 +130,6 @@ describe('mockClient.listingDetail', () => {
     const d = await mockClient.listingDetail(id);
     expect(d.listing.cl_post_id).toBe(id);
     expect(d.price_timeline.length).toBeGreaterThanOrEqual(1);
-    expect(d.leverage.components.market_time.dom).toBeGreaterThanOrEqual(0);
-    // Tier and its listing mirror agree.
-    expect(d.listing.leverage_tier).toBe(d.leverage.tier);
-    // Null tier ⇔ insufficient_data reason.
-    expect(d.leverage.tier == null).toBe(d.leverage.reason === 'insufficient_data');
   });
 
   it('keeps comps honest: stats null when the bucket is thin', async () => {

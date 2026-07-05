@@ -157,8 +157,8 @@ class Listing(BaseModel):
     vs_market: float | None  # price vs neighborhood x beds comp median; null if thin
     comp_count: int | None   # size of that comp bucket (for the tooltip)
     # True when the comp bucket is thin (< COMP_MIN_SAMPLE) or has zero price
-    # spread (all comps at one price) — vs_market/leverage_tier still compute
-    # but the UI should caveat them as low-confidence.
+    # spread (all comps at one price) — vs_market still computes but the UI
+    # should caveat it as low-confidence.
     comps_degenerate: bool = False
     price_cut: PriceCut | None  # latest decrease; null when last change was a raise
     repost_count: int        # total listings in this row's repost group (1 = ungrouped)
@@ -168,8 +168,6 @@ class Listing(BaseModel):
     delisted_at: datetime | None = None
     final_price: int | None = None     # == price for delisted rows
     total_cut_pct: float | None = None  # (last-first)/first over price_history; null if <2 obs
-    # Negotiation leverage tier (A2); null when thin data (insufficient_data).
-    leverage_tier: Literal["strong", "moderate", "limited"] | None = None
 
 
 class ListingsResponse(BaseModel):
@@ -326,50 +324,6 @@ class PostMortem(BaseModel):
     days_tracked: int                # whole days first_seen → delisted_at
 
 
-# --- leverage (A2) ---------------------------------------------------------
-# Each component carries its raw inputs so the UI can show the work.
-
-class LevPricePosition(BaseModel):
-    percentile: float | None  # price rank in the active comp bucket; null if thin
-    n: int                    # comp bucket size (>= COMP_MIN_SAMPLE, else 0)
-
-
-class LevMarketTime(BaseModel):
-    ratio: float | None       # dom / norm_median; null when both norm buckets thin
-    dom: int
-    norm_median: float | None  # median days-to-delist for the chosen scope
-    norm_n: int | None
-    scope: Literal["neighborhood", "citywide"] | None
-
-
-class LevCuts(BaseModel):
-    count: int                # number of downward price changes observed
-    cumulative_pct: float     # net (last-initial)/initial, clamped <= 0
-
-
-class LevRepost(BaseModel):
-    group_size: int           # repost group members (1 = ungrouped)
-    group_days: int | None    # days since the group's first sighting
-
-
-class LevCompetition(BaseModel):
-    active_comps: int         # active comps in the bucket = renter alternatives
-
-
-class LeverageComponents(BaseModel):
-    price_position: LevPricePosition
-    market_time: LevMarketTime
-    cuts: LevCuts
-    repost_persistence: LevRepost
-    competition: LevCompetition
-
-
-class Leverage(BaseModel):
-    tier: Literal["strong", "moderate", "limited"] | None
-    reason: str | None = None  # "insufficient_data" when tier is null
-    components: LeverageComponents
-
-
 class ListingDetailResponse(BaseModel):
     listing: Listing
     price_timeline: list[PriceTimelinePoint]  # ascending
@@ -377,7 +331,6 @@ class ListingDetailResponse(BaseModel):
     repost_group: RepostGroup | None          # null when ungrouped
     lifecycle: Lifecycle
     post_mortem: PostMortem | None            # null while active
-    leverage: Leverage
 
 
 # --- negotiation dashboard (A2) --------------------------------------------

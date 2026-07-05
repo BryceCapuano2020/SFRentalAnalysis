@@ -25,7 +25,7 @@ def listings_geo(
 Sort = Literal[
     "price", "-price", "beds", "-beds", "sqft", "-sqft",
     "posted", "-posted", "dom", "-dom", "vs_market", "-vs_market",
-    "price_cut", "-price_cut", "lev",
+    "price_cut", "-price_cut",
 ]
 
 HousingType = Literal[
@@ -51,7 +51,6 @@ def listings(
     parking: bool | None = None,
     housing_type: HousingType | None = None,
     status: Literal["active", "delisted", "all"] = "active",
-    leverage: Literal["strong", "moderate"] | None = None,
     sort: Sort | None = None,
     page: int = Query(1, ge=1, le=100_000),
     conn: psycopg.Connection = Depends(get_conn),
@@ -65,7 +64,7 @@ def listings(
         has_price_cut=has_price_cut, value=value,
         first_seen_hours=first_seen_hours, min_dom=min_dom, reposted=reposted,
         pets=pets, laundry_in_unit=laundry_in_unit, parking=parking,
-        housing_type=housing_type, status=status, leverage_tier=leverage,
+        housing_type=housing_type, status=status,
         sort=sort, page=page,
     )
 

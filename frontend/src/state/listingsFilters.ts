@@ -13,8 +13,7 @@ export type SortKey =
   | 'posted'
   | 'dom'
   | 'vs_market'
-  | 'price_cut'
-  | 'lev';
+  | 'price_cut';
 
 export const HOUSING_TYPES: HousingType[] = [
   'apartment',
@@ -35,13 +34,8 @@ const SORT_KEYS: SortKey[] = [
   'dom',
   'vs_market',
   'price_cut',
-  'lev',
 ];
 const DEFAULT_SORT: SortKey = 'posted';
-
-// Leverage sorts one way only (strong > moderate > limited > null) — the API
-// exposes `sort=lev` with no descending variant, so we pin direction for it.
-const isLev = (k: SortKey): boolean => k === 'lev';
 
 // Active listings on-market >= this many days read as stale (= negotiable).
 export const STALE_DOM = 30;
@@ -60,7 +54,6 @@ export interface ListingFilters {
   pets: boolean;
   laundry: boolean; // laundry === in_unit
   parking: boolean;
-  leverage: boolean; // strong negotiation leverage only
   housingType?: HousingType;
   sortKey: SortKey;
   sortDesc: boolean;
@@ -92,11 +85,9 @@ export function parseListingFilters(p: URLSearchParams): ListingFilters {
     pets: flag('pets'),
     laundry: flag('laundry'),
     parking: flag('parking'),
-    leverage: p.get('lev') === 'strong',
     housingType: htRaw && HOUSING_TYPES.includes(htRaw) ? htRaw : undefined,
     sortKey: sortRaw && SORT_KEYS.includes(sortRaw) ? sortRaw : DEFAULT_SORT,
-    // `dir` is meaningless for leverage — force its single strong-first order.
-    sortDesc: sortRaw === 'lev' ? true : p.get('dir') !== 'asc',
+    sortDesc: p.get('dir') !== 'asc',
     page: Math.max(1, num(p.get('page')) ?? 1),
   };
 }
@@ -123,10 +114,9 @@ export function serializeListingFilters(f: ListingFilters): URLSearchParams {
   flag('pets', f.pets);
   flag('laundry', f.laundry);
   flag('parking', f.parking);
-  if (f.leverage) p.set('lev', 'strong');
   set('htype', f.housingType);
   if (f.sortKey !== DEFAULT_SORT) set('sort', f.sortKey);
-  if (!f.sortDesc && !isLev(f.sortKey)) p.set('dir', 'asc');
+  if (!f.sortDesc) p.set('dir', 'asc');
   if (f.page > 1) set('page', f.page);
   return p;
 }
@@ -147,35 +137,10 @@ export function toApiFilter(f: ListingFilters): ListingsFilter {
     pets: f.pets ? 'any' : undefined,
     laundry_in_unit: f.laundry || undefined,
     parking: f.parking || undefined,
-    leverage: f.leverage ? 'strong' : undefined,
     housing_type: f.housingType,
-    // Leverage has no `-` variant server-side; every other key is directional.
-    sort: (isLev(f.sortKey)
-      ? 'lev'
-      : `${f.sortDesc ? '-' : ''}${f.sortKey}`) as ListingSort,
+    sort: `${f.sortDesc ? '-' : ''}${f.sortKey}` as ListingSort,
     page: f.page,
   };
-}
-
-// True when any filter OTHER than `leverage` is active — used to disclose that
-// an empty leverage result is also constrained by a stacked hood/beds/etc.
-export function hasNonLeverageFilter(f: ListingFilters): boolean {
-  return (
-    f.hood !== undefined ||
-    f.beds !== undefined ||
-    f.minPrice !== '' ||
-    f.maxPrice !== '' ||
-    f.housingType !== undefined ||
-    f.concession ||
-    f.value ||
-    f.drops ||
-    f.new24 ||
-    f.stale ||
-    f.reposted ||
-    f.pets ||
-    f.laundry ||
-    f.parking
-  );
 }
 
 // Contradictory selections we resolve client-side rather than query the API for.

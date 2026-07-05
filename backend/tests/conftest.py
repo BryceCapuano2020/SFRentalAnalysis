@@ -97,7 +97,7 @@ def db(_schema, _api_pool) -> psycopg.Connection:
     """A connection with the mutable tables truncated, and the derived matviews
     reset to match, before each test.
 
-    The matviews (mv_price_trends, mv_neighborhood_stats, mv_delist_norms) are
+    The matviews (mv_price_trends, mv_neighborhood_stats) are
     read-only projections of the mutable tables but aren't touched by TRUNCATE,
     so a prior test's REFRESH can otherwise leak stale rows into a later test
     that reads a matview without refreshing it itself. Committing the truncate

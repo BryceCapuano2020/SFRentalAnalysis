@@ -40,7 +40,6 @@ const listing: Listing = {
     parking: null,
     housing_type: null,
   },
-  leverage_tier: null,
   delisted_at: null,
   final_price: null,
   total_cut_pct: null,

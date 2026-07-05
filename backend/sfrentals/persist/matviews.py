@@ -5,7 +5,7 @@ import psycopg
 
 
 def refresh_matviews(conn: psycopg.Connection) -> None:
-    for mv in ("mv_price_trends", "mv_neighborhood_stats", "mv_delist_norms"):
+    for mv in ("mv_price_trends", "mv_neighborhood_stats"):
         try:
             conn.execute(f"REFRESH MATERIALIZED VIEW CONCURRENTLY {mv}")
         except psycopg.errors.ObjectNotInPrerequisiteState:

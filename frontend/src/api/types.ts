@@ -185,13 +185,10 @@ export interface Listing {
   repost_count: number; // total listings in this row's repost group (1 = ungrouped)
   group_first_seen: string; // earliest first_seen in the group = true time on market
   amenities: Amenities;
-  leverage_tier: LeverageTier | null; // negotiation-leverage bucket; null = insufficient data
   delisted_at: string | null; // ISO datetime the listing left the market; null = active
   final_price: number | null; // last observed price before delisting
   total_cut_pct: number | null; // signed cumulative cut over the tracked life, clamped <= 0
 }
-
-export type LeverageTier = 'strong' | 'moderate' | 'limited';
 
 // --- market overview (GET /api/stats/market) -------------------------------
 // Renter "market at a glance": price percentiles by size, 14-day supply flow,
@@ -301,8 +298,7 @@ export type ListingSort =
   | 'vs_market'
   | '-vs_market'
   | 'price_cut'
-  | '-price_cut'
-  | 'lev'; // negotiation leverage, strong-first (no descending variant)
+  | '-price_cut';
 
 export interface ListingsFilter {
   hood?: number;
@@ -342,20 +338,6 @@ export interface BudgetFilter {
   beds?: number;
 }
 
-// --- negotiation leverage (browser surfacing) -----------------------------
-// Per-listing leverage tier scored server-side from stale DOM, price cuts,
-// reposts, and vs-market. Merged (declaration merging) onto Listing/ListingsFilter
-// to keep the additions self-contained. null tier = insufficient data to score.
-// (LeverageTier itself is declared with the listing-detail types above.)
-export interface Listing {
-  leverage_tier: LeverageTier | null;
-}
-
-export interface ListingsFilter {
-  // strong → strong only; moderate → strong+moderate.
-  leverage?: 'strong' | 'moderate';
-}
-
 export interface ApiClient {
   trends(f: StatsFilter): Promise<TrendsResponse>;
   neighborhoodStats(): Promise<NeighborhoodStatsResponse>;
@@ -376,9 +358,9 @@ export interface ApiClient {
 }
 
 // --- per-listing detail (GET /api/listings/{cl_post_id}) -------------------
-// Negotiation-intelligence payload for one listing (active OR delisted). No
-// opaque scores: leverage is broken into five components, each carrying its raw
-// inputs + sample size so thin data renders honestly rather than faking rigor.
+// Negotiation-intelligence payload for one listing (active OR delisted): price
+// timeline, comp position, repost chain, lifecycle, and post-mortem — thin data
+// renders honestly rather than faking rigor.
 
 // Ascending price observations — usually a single point (no changes seen yet).
 export interface PricePoint {
@@ -427,27 +409,6 @@ export interface PostMortem {
   days_tracked: number;
 }
 
-// The five transparent leverage components — each pairs a signal with its inputs.
-export interface LeverageComponents {
-  price_position: { percentile: number | null; n: number };
-  market_time: {
-    ratio: number | null; // dom / bucket median dom
-    dom: number;
-    norm_median: number | null;
-    norm_n: number | null;
-    scope: 'neighborhood' | 'citywide' | null; // citywide = fallback (flag it)
-  };
-  cuts: { count: number; cumulative_pct: number }; // cumulative_pct signed, <= 0
-  repost_persistence: { group_size: number; group_days: number | null };
-  competition: { active_comps: number };
-}
-
-export interface Leverage {
-  tier: LeverageTier | null;
-  reason: 'insufficient_data' | null; // set when tier is null
-  components: LeverageComponents;
-}
-
 export interface ListingDetail {
   listing: Listing;
   price_timeline: PricePoint[]; // ascending
@@ -455,7 +416,6 @@ export interface ListingDetail {
   repost_group: RepostGroup | null;
   lifecycle: Lifecycle;
   post_mortem: PostMortem | null;
-  leverage: Leverage;
 }
 
 // --- Gone: recently-delisted archive feed ---------------------------------

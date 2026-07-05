@@ -61,7 +61,6 @@ const delisted: DelistedListing = {
     parking: null,
     housing_type: null,
   },
-  leverage_tier: null,
   delisted_at: '2026-06-13T00:00:00Z',
   final_price: 2750,
   total_cut_pct: null,

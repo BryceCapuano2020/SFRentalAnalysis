@@ -16,7 +16,6 @@ import type {
   LastRun,
   Listing,
   ListingDetail,
-  LeverageTier,
   ListingsFilter,
   MarketResponse,
   Neighborhood,
@@ -316,13 +315,6 @@ export const mockClient: ApiClient = {
       if (f.parking && !['garage', 'off_street', 'carport'].includes(am.parking ?? ''))
         return false;
       if (f.housing_type && am.housing_type !== f.housing_type) return false;
-      // strong → strong only; moderate → strong+moderate (see mockLeverageTier).
-      if (f.leverage === 'strong' && l.leverage_tier !== 'strong') return false;
-      if (
-        f.leverage === 'moderate' &&
-        !(l.leverage_tier === 'strong' || l.leverage_tier === 'moderate')
-      )
-        return false;
       return true;
     });
     rows = sortListings(rows, f.sort);
@@ -538,11 +530,6 @@ function sortListings(rows: Listing[], sort?: string): Listing[] {
         return l.vs_market ?? Infinity; // nulls last
       case 'price_cut':
         return l.price_cut?.pct ?? Infinity; // nulls last (biggest drop = most negative)
-      case 'lev': {
-        // Rank ascending so `sort=lev` yields strong > moderate > limited > null.
-        const rank = { strong: 0, moderate: 1, limited: 2 } as const;
-        return l.leverage_tier != null ? rank[l.leverage_tier] : 3;
-      }
       default:
         return 0;
     }
@@ -644,7 +631,6 @@ function buildListings(): Listing[] {
       repost_count: 1,
       group_first_seen: first_seen,
       amenities,
-      leverage_tier: null, // filled after comp buckets settle (see below)
       delisted_at: null,
       final_price: null,
       total_cut_pct: null,
@@ -687,8 +673,6 @@ function buildListings(): Listing[] {
       l.comp_count = group.length;
     }
   }
-  // Score leverage last — needs vs_market / repost signals populated above.
-  for (const l of rows) l.leverage_tier = mockLeverageTier(l);
   cache = rows;
   return rows;
 }
@@ -696,9 +680,7 @@ function buildListings(): Listing[] {
 // --- per-listing detail generator (mock parity with GET /listings/{id}) -----
 // Derives a full ListingDetail from an existing mock row so the detail page runs
 // standalone. Deterministic (row fields are seeded), honest about thin data:
-// comps/leverage stay null when the row's bucket is too small.
-
-const NORM_MEDIAN_DOM = 12; // mock citywide bucket-median DOM for the time signal
+// comps stay null when the row's bucket is too small.
 
 function buildDetail(id: number): ListingDetail | null {
   const l = buildListings().find((r) => r.cl_post_id === id);
@@ -734,40 +716,6 @@ function buildDetail(id: number): ListingDetail | null {
     status: 'active',
   };
 
-  const components: ListingDetail['leverage']['components'] = {
-    price_position: { percentile: comps.percentile, n: compN },
-    market_time: {
-      ratio: +(dom / NORM_MEDIAN_DOM).toFixed(2),
-      dom,
-      norm_median: NORM_MEDIAN_DOM,
-      norm_n: 41,
-      scope: 'citywide',
-    },
-    cuts: {
-      count: l.price_cut ? 1 : 0,
-      cumulative_pct: l.price_cut ? l.price_cut.pct : 0,
-    },
-    repost_persistence: {
-      group_size: l.repost_count,
-      group_days: daysSinceIso(first),
-    },
-    competition: { active_comps: compN },
-  };
-  // Tier from signal strength: stale + reposted + priced high ⇒ more leverage.
-  const strongSignals =
-    (dom >= 30 ? 1 : 0) +
-    (l.repost_count >= 2 ? 1 : 0) +
-    ((comps.percentile ?? 0) >= 0.6 ? 1 : 0) +
-    (l.price_cut ? 1 : 0);
-  const tier: LeverageTier | null =
-    compN === 0 && dom < 14 && l.repost_count < 2
-      ? null
-      : strongSignals >= 3
-      ? 'strong'
-      : strongSignals >= 1
-      ? 'moderate'
-      : 'limited';
-
   // Timeline: a single flat point unless the row carries a cut, in which case
   // synthesize initial→final so the multi-point chart branch is exercisable.
   const price_timeline =
@@ -779,17 +727,12 @@ function buildDetail(id: number): ListingDetail | null {
       : [{ price: l.price ?? 0, observed_at: l.first_seen }];
 
   return {
-    listing: { ...l, leverage_tier: tier },
+    listing: l,
     price_timeline,
     comps,
     repost_group,
     lifecycle,
     post_mortem: null,
-    leverage: {
-      tier,
-      reason: tier === null ? 'insufficient_data' : null,
-      components,
-    },
   };
 }
 
@@ -821,20 +764,6 @@ function daysSinceIso(iso: string): number {
   return Math.max(0, Math.round((now - new Date(iso).getTime()) / 86400000));
 }
 
-// Mock leverage score: count renter-favoring signals (stale on-market, a recent
-// cut, a repost chain, priced above comps), then bucket. Rows with no comp data
-// and no signals read as unscored (null) so the "—" state renders too.
-function mockLeverageTier(l: Listing): Listing['leverage_tier'] {
-  const signals =
-    ((l.days_on_market ?? 0) >= 30 ? 1 : 0) +
-    (l.price_cut != null ? 1 : 0) +
-    (l.repost_count >= 2 ? 1 : 0) +
-    (l.vs_market != null && l.vs_market >= 0.05 ? 1 : 0);
-  if (l.vs_market == null && signals === 0) return null;
-  if (signals >= 3) return 'strong';
-  if (signals === 2) return 'moderate';
-  return 'limited';
-}
 // --- Gone: recently-delisted archive feed ----------------------------------
 // Mirror the backend visibility contract: status defaults to 'active' (live
 // rows only, served by the inner handler above), 'delisted' browses the
@@ -856,7 +785,6 @@ function buildDelisted(): DelistedListing[] {
         delisted_at: isoDay(daysAgo) + 'T09:00:00Z',
         final_price: l.price,
         total_cut_pct: cut,
-        leverage_tier: 'moderate' as const,
       };
     })
     .sort((a, b) => b.delisted_at.localeCompare(a.delisted_at));

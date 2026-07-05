@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 import psycopg
 from psycopg.rows import dict_row
 
-from .. import comps, leverage
+from .. import comps
 from ..config import settings
 from ..scam.rules import COMP_MIN_SAMPLE
 from ..scraper.amenities import PARKING_HAS
@@ -540,7 +540,7 @@ def price_cuts(conn: psycopg.Connection, since: datetime | None) -> dict:
 
 # Group-aware market start + trailing-90d delisted set, shared by the
 # time-to-delist rollups. min(posted_at, first_seen) across a repost group =
-# true time on market (matches _START / mv_delist_norms).
+# true time on market (matches _START).
 _NEG_DTD_CTE = """
     WITH g AS (
       SELECT repost_group_id, min(LEAST(posted_at, first_seen)) AS gs
@@ -568,7 +568,7 @@ def negotiation(conn: psycopg.Connection, hood: int | None,
                 beds: int | None) -> dict:
     """Negotiation-intelligence dashboard, honoring optional hood/beds filters:
     time-to-delist by beds and by hood, days-to-first-cut, cut-depth histogram,
-    the biggest active cuts, and the active leverage-tier mix."""
+    and the biggest active cuts."""
     p = {"hood": hood, "beds": beds}
 
     by_beds = [
@@ -742,67 +742,12 @@ _CTES = f"""
              (array_agg(price ORDER BY observed_at DESC, id DESC))[1] AS last_price,
              count(*) AS n
       FROM price_history GROUP BY cl_post_id
-    ),
-    pos AS (
-      -- Each listing's (active OR delisted) price rank in the DEDUPED active
-      -- hood x beds comp bucket (comps.deduped_comps_sql — a repost farm's own
-      -- dupes must not inflate its own comp count any more than in the gate's
-      -- median): share of deduped comps priced at/below it — the SAME formula
-      -- as _listing_comps.percentile, so leverage.price_position is one
-      -- source of truth with the comps block. Convention: an active subject's
-      -- OWN repost group is one of the deduped comps it's ranked against
-      -- (== cume_dist); a delisted subject naturally isn't. Null-hood/beds/
-      -- price rows are excluded.
-      --
-      -- O(n log n): one sorted pass instead of the listings x listings
-      -- self-join this used to be. The comp population (`is_comp`=true) is
-      -- the deduped set, one row per physical unit; every listing (comp or
-      -- not) also gets its own row at its own raw price so it lands at the
-      -- right spot in the ORDER BY. A RANGE frame ordered by price groups
-      -- price ties into one peer group (so a tie counts exactly like the old
-      -- `a.price <= l.price`), and FILTER restricts the running count to comp
-      -- rows. This yields every listing's fraction — including a delisted
-      -- subject's rank against the active comps in its bucket — in a single
-      -- windowed scan.
-      SELECT cl_post_id, pctile FROM (
-        SELECT cl_post_id,
-               count(*) FILTER (WHERE is_comp) OVER (
-                 PARTITION BY neighborhood_id, beds ORDER BY price
-                 RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
-               )::float
-               / NULLIF(count(*) FILTER (WHERE is_comp)
-                          OVER (PARTITION BY neighborhood_id, beds), 0) AS pctile
-        FROM (
-          SELECT NULL::bigint AS cl_post_id, neighborhood_id, beds, price,
-                 TRUE AS is_comp
-          FROM ({comps.deduped_comps_sql()}) dedup
-          UNION ALL
-          SELECT cl_post_id, neighborhood_id, beds, price, FALSE AS is_comp
-          FROM listings
-          WHERE hidden_at IS NULL AND price IS NOT NULL
-            AND neighborhood_id IS NOT NULL AND beds IS NOT NULL
-        ) u
-      ) windowed
-      WHERE cl_post_id IS NOT NULL
-    ),
-    cutcnt AS (
-      -- Count of downward price changes over each listing's history (leverage.cuts).
-      SELECT cl_post_id, count(*) FILTER (WHERE price < prev) AS n_cuts
-      FROM (
-        SELECT cl_post_id, price,
-               lag(price) OVER (PARTITION BY cl_post_id
-                                ORDER BY observed_at, id) AS prev
-        FROM price_history
-      ) t
-      GROUP BY cl_post_id
     )
 """
 
 
-# Shared joins for the list/detail row projection AND the count query (so the
-# leverage filter/tier expression resolves everywhere). Requires the _CTES.
-# dnh = the hood x beds delist-norm row; dnc = the citywide (NULL-hood) per-beds
-# fallback row — both from the mv_delist_norms matview.
+# Shared joins for the list/detail row projection AND the count query. Requires
+# the _CTES.
 _ROW_JOINS = """
     FROM listings l
     LEFT JOIN neighborhoods n ON n.id = l.neighborhood_id
@@ -810,24 +755,15 @@ _ROW_JOINS = """
     LEFT JOIN cuts cu ON cu.cl_post_id = l.cl_post_id
     LEFT JOIN groups g ON g.repost_group_id = l.repost_group_id
     LEFT JOIN ph ON ph.cl_post_id = l.cl_post_id
-    LEFT JOIN pos ON pos.cl_post_id = l.cl_post_id
-    LEFT JOIN cutcnt cc ON cc.cl_post_id = l.cl_post_id
-    LEFT JOIN mv_delist_norms dnh
-      ON dnh.neighborhood_id = l.neighborhood_id AND dnh.beds = l.beds
-    LEFT JOIN mv_delist_norms dnc
-      ON dnc.neighborhood_id IS NULL AND dnc.beds = l.beds
 """
 
-# Whole-lifecycle net price change, rounded — mirrored by leverage.cuts and the
-# tier's cut-depth point so the SQL filter and the Python block never diverge.
+# Whole-lifecycle net price change, rounded — the Listing.total_cut_pct value.
 _TOTAL_CUT_PCT = ("CASE WHEN ph.n >= 2 THEN round((ph.last_price - ph.first_price)"
                   "::numeric / ph.first_price, 4)::float END")
 
 
-# Shared row projection (list + detail): the Listing columns (r[0..21]) followed
-# by the raw leverage inputs (r[22..27]) that _leverage() feeds to
-# leverage.assess() for the tier + detail block, then r[28] the comps_degenerate
-# sample-honesty flag. Requires _ROW_JOINS.
+# Shared row projection (list + detail): the Listing columns (r[0..21]) then
+# r[22] the comps_degenerate sample-honesty flag. Requires _ROW_JOINS.
 _ROW_SELECT = f"""
     SELECT l.cl_post_id, l.title, l.price, l.beds, l.baths::float, l.sqft,
            n.name AS neighborhood, l.posted_at, l.first_seen,
@@ -841,75 +777,9 @@ _ROW_SELECT = f"""
            {_START} AS group_first_seen,
            l.attrs, l.delisted_at,
            {_TOTAL_CUT_PCT} AS total_cut_pct,
-           pos.pctile AS lev_pctile,
-           COALESCE(cc.n_cuts, 0)::int AS lev_cut_count,
-           dnh.median_days AS lev_hood_median, dnh.n::int AS lev_hood_n,
-           dnc.median_days AS lev_city_median, dnc.n::int AS lev_city_n,
            (c.n IS NULL OR c.min_price = c.max_price) AS comps_degenerate
     {_ROW_JOINS}
 """
-
-
-# SQL rendering of leverage.assess()'s tier, parameterized by the leverage
-# module's constants (bound via _lev_params) — used ONLY for the list WHERE
-# filter and sort order, so list/detail display stay Python-sourced. A test
-# asserts this agrees with leverage.assess() over seeded rows.
-_LEV_PCTILE = f"CASE WHEN c.n >= %(comp_min)s THEN pos.pctile END"
-_LEV_NORM = ("CASE WHEN dnh.n >= %(lev_norm_min)s "
-             "AND dnh.median_days >= %(lev_min_credible_norm)s THEN dnh.median_days "
-             "WHEN dnc.n >= %(lev_norm_min)s "
-             "AND dnc.median_days >= %(lev_min_credible_norm)s THEN dnc.median_days END")
-_LEV_POINTS = f"""(
-    (CASE WHEN round({_DOM}) / NULLIF({_LEV_NORM}, 0) > %(lev_stale_ratio)s
-          THEN 1 ELSE 0 END)
-  + (CASE WHEN COALESCE(cc.n_cuts, 0) >= 1 THEN 1 ELSE 0 END)
-  + (CASE WHEN {_TOTAL_CUT_PCT} <= -%(lev_cut_depth)s THEN 1 ELSE 0 END)
-  + (CASE WHEN COALESCE(g.repost_count, 1) >= %(lev_repost_size)s THEN 1 ELSE 0 END)
-  + (CASE WHEN {_LEV_PCTILE} >= %(lev_price_hi)s
-          AND COALESCE(c.n, 0) >= %(lev_comp_hi)s THEN 1 ELSE 0 END)
-)"""
-_LEV_TIER_SQL = f"""
-    CASE WHEN {_LEV_PCTILE} IS NULL AND {_LEV_NORM} IS NULL THEN NULL
-         WHEN {_LEV_POINTS} >= %(lev_strong_min)s THEN 'strong'
-         WHEN {_LEV_POINTS} >= %(lev_moderate_min)s THEN 'moderate'
-         ELSE 'limited' END
-"""
-
-# Tier → sortable rank for sort=lev (strong first; NULL/insufficient last). Wraps
-# _LEV_TIER_SQL so the ordering can never drift from the tier definition.
-_LEV_RANK_SQL = f"""
-    CASE ({_LEV_TIER_SQL})
-      WHEN 'strong' THEN 0 WHEN 'moderate' THEN 1 WHEN 'limited' THEN 2 ELSE 3 END
-"""
-
-
-def _lev_params() -> dict:
-    """Leverage thresholds as query params — single source is leverage.py."""
-    return {
-        "lev_norm_min": leverage.NORM_MIN_SAMPLE,
-        "lev_min_credible_norm": leverage.MIN_CREDIBLE_NORM_DAYS,
-        "lev_stale_ratio": leverage.STALE_RATIO,
-        "lev_cut_depth": leverage.CUT_DEPTH,
-        "lev_repost_size": leverage.REPOST_SIZE,
-        "lev_price_hi": leverage.PRICE_POSITION_HI,
-        "lev_comp_hi": leverage.COMPETITION_HI,
-        "lev_strong_min": leverage.STRONG_MIN_POINTS,
-        "lev_moderate_min": leverage.MODERATE_MIN_POINTS,
-    }
-
-
-def _leverage(r: tuple) -> dict:
-    """leverage.assess() over a _ROW_SELECT tuple (r[22..27] are the raw inputs)."""
-    group_days = None
-    if r[18] is not None:
-        group_days = max(0, round(
-            (datetime.now(timezone.utc) - r[18]).total_seconds() / 86400))
-    return leverage.assess(
-        percentile=r[22], comp_n=r[13], dom=r[9],
-        hood_median=r[24], hood_n=r[25], city_median=r[26], city_n=r[27],
-        cut_count=r[23], total_cut_pct=r[21],
-        group_size=r[17], group_days=group_days,
-    )
 
 
 def _row(r: tuple) -> dict:
@@ -923,10 +793,10 @@ def _row(r: tuple) -> dict:
         "first_seen": r[8], "days_on_market": r[9], "url": r[10],
         "concessions": r[11], "vs_market": r[12],
         "comp_count": r[13] if r[12] is not None else None,
-        # Low-confidence caveat for vs_market/leverage: thin (< COMP_MIN_SAMPLE,
-        # comp_count None) OR zero price spread (a percentile/vs-market rank over
-        # one price point is meaningless even though the number still computes).
-        "comps_degenerate": r[28],
+        # Low-confidence caveat for vs_market: thin (< COMP_MIN_SAMPLE, comp_count
+        # None) OR zero price spread (a vs-market rank over one price point is
+        # meaningless even though the number still computes).
+        "comps_degenerate": r[22],
         "price_cut": ({"amount": r[14], "pct": r[15], "since": r[16]}
                       if r[14] is not None else None),
         "repost_count": r[17], "group_first_seen": r[18],
@@ -934,7 +804,6 @@ def _row(r: tuple) -> dict:
         "delisted_at": delisted,
         "final_price": r[2] if delisted is not None else None,
         "total_cut_pct": r[21] if delisted is not None else None,
-        "leverage_tier": _leverage(r)["tier"],
     }
 
 
@@ -946,11 +815,11 @@ def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
              reposted: bool | None, pets: str | None,
              laundry_in_unit: bool | None, parking: bool | None,
              housing_type: str | None, sort: str | None,
-             status: str = "active", leverage_tier: str | None = None,
+             status: str = "active",
              page: int, page_size: int = 25) -> dict:
     # Hidden = scam-suspect soft-hide; excluded from every status (incl. 'all').
     where = [NOT_HIDDEN_SQL]
-    params = {"comp_min": COMP_MIN_SAMPLE, **_lev_params()}
+    params = {"comp_min": COMP_MIN_SAMPLE}
     if hood is not None:
         where.append("l.neighborhood_id = %(hood)s"); params["hood"] = hood
     if beds is not None:
@@ -1007,13 +876,6 @@ def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
         # NULL median comparison is false → thin buckets excluded, as intended.
         where.append("l.price <= %(good_factor)s * c.median")
         params["good_factor"] = 1 + VS_MARKET_GOOD
-    # Leverage tier: 'strong' matches strong only; 'moderate' matches strong +
-    # moderate (the negotiable set). Computed in SQL so pagination stays correct;
-    # the expression mirrors leverage.assess() (asserted by tests).
-    if leverage_tier == "strong":
-        where.append(f"({_LEV_TIER_SQL}) = 'strong'")
-    elif leverage_tier == "moderate":
-        where.append(f"({_LEV_TIER_SQL}) IN ('strong', 'moderate')")
     clause = " AND ".join(where)
 
     total = conn.execute(
@@ -1021,14 +883,9 @@ def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
         params,
     ).fetchone()[0]
 
-    # Existing default sort, reused as the secondary key for sort=lev.
     default_order = ("l.delisted_at DESC" if status == "delisted"
                      else "l.first_seen DESC")
-    if sort == "lev":
-        # strong > moderate > limited > NULL (rank pins NULL last). Secondary =
-        # the default sort so ties within a tier stay deterministic.
-        order = f"({_LEV_RANK_SQL}) ASC, {default_order}"
-    elif sort:
+    if sort:
         desc = sort.startswith("-")
         col = _SORT_COLS[sort[1:] if desc else sort]
         order = f"{col} {'DESC' if desc else 'ASC'} NULLS LAST"
@@ -1053,8 +910,7 @@ def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
 
 def listing_detail(conn: psycopg.Connection, cl_post_id: int) -> dict | None:
     """Per-listing intelligence for active OR delisted listings. None → 404
-    (unknown or rejected ids are never in `listings`). Response shape is
-    additive-friendly: an A2 `leverage` block can slot in without breaking it."""
+    (unknown or rejected ids are never in `listings`)."""
     row = conn.execute(
         f"{_CTES} {_ROW_SELECT} WHERE l.cl_post_id = %(pid)s AND {NOT_HIDDEN_SQL}",
         {"pid": cl_post_id, "comp_min": COMP_MIN_SAMPLE},
@@ -1100,7 +956,6 @@ def listing_detail(conn: psycopg.Connection, cl_post_id: int) -> dict | None:
             "days_on_market": listing["days_on_market"], "status": status,
         },
         "post_mortem": post_mortem,
-        "leverage": _leverage(row),
     }
 
 

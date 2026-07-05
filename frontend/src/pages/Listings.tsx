@@ -13,7 +13,6 @@ import {
   HOUSING_TYPES,
   STALE_DOM,
   filterGuard,
-  hasNonLeverageFilter,
   toApiFilter,
   useListingFilters,
   type SortKey,
@@ -31,19 +30,13 @@ import {
 } from '../utils/format';
 import type { HousingType, Listing } from '../api/types';
 
-const LEVERAGE_TITLE =
-  'Negotiation leverage: strong / moderate / limited — from time-on-market, ' +
-  'cuts, reposts, and price position; see any listing page for the breakdown';
 const DOM_TITLE = 'DOM = Days on market — days since first tracked, to delisting or now';
 const VS_MKT_TITLE =
   'VS MKT = price vs. the market median for the same neighborhood & bed count';
 
-// Leverage sits right after Price so it stays inside the visible pane on narrow
-// screens (it was the last of 11 columns, unreachable at ≤768px).
 const HEADERS: { label: string; key?: SortKey; num?: boolean; title?: string }[] = [
   { label: 'Title' },
   { label: 'Price', key: 'price', num: true },
-  { label: 'Leverage', key: 'lev', title: LEVERAGE_TITLE },
   { label: 'Beds', key: 'beds', num: true },
   { label: 'Baths', num: true },
   { label: 'Sqft', key: 'sqft', num: true },
@@ -65,8 +58,7 @@ type ChipKey =
   | 'pets'
   | 'laundry'
   | 'parking'
-  | 'new24'
-  | 'leverage';
+  | 'new24';
 const CHIPS: { key: ChipKey; label: string }[] = [
   { key: 'concession', label: 'Concessions' },
   { key: 'value', label: 'Good value' },
@@ -77,33 +69,7 @@ const CHIPS: { key: ChipKey; label: string }[] = [
   { key: 'laundry', label: 'In-unit W/D' },
   { key: 'parking', label: 'Parking' },
   { key: 'new24', label: 'New 24h' },
-  { key: 'leverage', label: 'Strong leverage' },
 ];
-
-const LEVERAGE_LABELS = {
-  strong: 'Strong',
-  moderate: 'Moderate',
-  limited: 'Limited',
-} as const;
-
-// Negotiation-leverage cell: compact tier chip (pine/amber/faint); null → dim —.
-const leverageCell = (l: Listing) => {
-  const t = l.leverage_tier;
-  if (t == null)
-    return (
-      <span className="lev-none" title="Not enough data to score leverage yet">
-        —
-      </span>
-    );
-  return (
-    <span
-      className={`lev-chip lev-${t}`}
-      title="negotiation leverage — see listing page for components"
-    >
-      {LEVERAGE_LABELS[t]}
-    </span>
-  );
-};
 
 const htLabel = (t: HousingType): string => t[0].toUpperCase() + t.slice(1);
 
@@ -171,13 +137,7 @@ export function Listings() {
   };
 
   // Honest, filter-specific copy for the zero-result state (undefined = default).
-  // For the leverage case, disclose when a hood/beds/etc. filter is also stacked
-  // so the empty result doesn't look like "no strong-leverage listings exist."
-  const emptyMessage = filters.leverage
-    ? `No strong-leverage listings match${
-        hasNonLeverageFilter(filters) ? ' with the other filters applied' : ''
-      }`
-    : filters.drops
+  const emptyMessage = filters.drops
     ? 'No price cuts recorded yet'
     : filters.stale
     ? 'No listings tracked 30+ days yet'
@@ -369,7 +329,6 @@ export function Listings() {
                             </a>
                           </td>
                           <td className="num">{fmtUsd(l.price)}</td>
-                          <td>{leverageCell(l)}</td>
                           <td className="num">{bedsLabel(l.beds)}</td>
                           <td className="num">{l.baths ?? '—'}</td>
                           <td className="num">{fmtInt(l.sqft)}</td>
@@ -418,7 +377,6 @@ export function Listings() {
                       <Link className="lc-title link-title" to={`/listing/${l.cl_post_id}`}>
                         {rowLabel(l)}
                       </Link>
-                      {leverageCell(l)}
                     </div>
                     <div className="lc-price mono">{fmtUsd(l.price)}</div>
                     <div className="lc-meta">

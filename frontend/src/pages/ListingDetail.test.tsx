@@ -38,7 +38,6 @@ const listing: Listing = {
     parking: null,
     housing_type: null,
   },
-  leverage_tier: null,
   delisted_at: null,
   final_price: null,
   total_cut_pct: null,
@@ -58,17 +57,6 @@ const detail: Detail = {
     status: 'active',
   },
   post_mortem: null,
-  leverage: {
-    tier: null,
-    reason: 'insufficient_data',
-    components: {
-      price_position: { percentile: null, n: 0 },
-      market_time: { ratio: null, dom: 14, norm_median: null, norm_n: null, scope: null },
-      cuts: { count: 0, cumulative_pct: 0 },
-      repost_persistence: { group_size: 1, group_days: null },
-      competition: { active_comps: 0 },
-    },
-  },
 };
 
 describe('ListingDetail title attribution', () => {

@@ -1,8 +1,7 @@
 // Per-listing negotiation intelligence. OUR analysis + metadata only — never any
-// listing body text. House rules: no opaque scores (leverage is broken into five
-// components with raw inputs + sample sizes), thin data renders honestly rather
-// than faking confidence, and works for active AND delisted listings (we're the
-// record once the Craigslist post dies).
+// listing body text. Thin data renders honestly rather than faking confidence,
+// and works for active AND delisted listings (we're the record once the
+// Craigslist post dies).
 
 import { Link, useParams } from 'react-router-dom';
 import type { EChartsOption } from 'echarts';
@@ -11,8 +10,6 @@ import { useListingDetail } from '../api/queries';
 import { NotFound } from '../components/NotFound';
 import type {
   CompStats,
-  Leverage,
-  LeverageComponents,
   ListingDetail as Detail,
   PostMortem,
   PricePoint,
@@ -26,12 +23,6 @@ import {
   fmtSignedPct,
   fmtUsd,
 } from '../utils/format';
-
-const TIER_LABEL: Record<string, string> = {
-  strong: 'Strong leverage',
-  moderate: 'Moderate leverage',
-  limited: 'Limited leverage',
-};
 
 // A repost group whose member prices spread > 15% is likely distinct units under
 // one poster (e.g. ADU-1 vs ADU-2), not the same unit relisted — so the "same
@@ -99,7 +90,6 @@ export function ListingDetail() {
       {data.post_mortem && data.lifecycle.status === 'delisted' && (
         <PostMortemBanner pm={data.post_mortem} d={data} />
       )}
-      <LeveragePanel leverage={data.leverage} d={data} />
       <div className="ld-grid">
         <Timeline points={data.price_timeline} days={data.lifecycle.days_on_market} />
         <MarketPosition comps={data.comps} d={data} />
@@ -174,141 +164,6 @@ function PostMortemBanner({ pm, d }: { pm: PostMortem; d: Detail }) {
         <span className="ld-num">{fmtUsd(pm.final_price)}</span>, {cut}.
       </div>
     </div>
-  );
-}
-
-// --- leverage (centerpiece) ------------------------------------------------
-
-interface Row {
-  name: string;
-  value: string;
-  detail: string;
-  muted?: boolean;
-}
-
-function leverageRows(
-  c: LeverageComponents,
-  hood: string | null,
-  beds: number | null,
-  repostVaries: boolean,
-): Row[] {
-  const pp = c.price_position;
-  const mt = c.market_time;
-  const bucket = `${hood ?? 'citywide'} ${bedsLabel(beds)}`.trim();
-  // Day-0 listings have no elapsed time to compare — a bare "0×" reads as a
-  // (false) signal, so render the muted "too new" state instead.
-  const tooNew = mt.dom === 0 && (mt.ratio == null || mt.ratio === 0);
-  return [
-    pp.percentile != null
-      ? {
-          name: 'Price position',
-          value: `p${Math.round(pp.percentile * 100)}`,
-          detail: `of ${pp.n} active ${bucket} comps priced at or below`,
-        }
-      : {
-          name: 'Price position',
-          value: '—',
-          // Distinguish the two null causes: thin bucket (still accruing) vs a
-          // full bucket the percentile just wasn't computed for.
-          detail: pp.n < 4 ? `only ${pp.n} comps — accruing` : 'not scored for this listing',
-          muted: true,
-        },
-    mt.ratio != null && !tooNew
-      ? {
-          name: 'Time on market',
-          value: `${mt.ratio}×`,
-          // 2-decimal norm median so dom ÷ median reproduces the ratio (a sub-day
-          // norm rounded to "0d" made the arithmetic uncheckable).
-          detail: `${mt.dom}d listed vs ${mt.norm_median?.toFixed(2)}d bucket median, n=${mt.norm_n}${
-            mt.scope === 'citywide' ? ' · citywide fallback' : ''
-          }`,
-        }
-      : {
-          name: 'Time on market',
-          value: '—',
-          detail: tooNew ? '0d listed — too new to compare' : `${mt.dom}d listed · no bucket norm yet`,
-          muted: true,
-        },
-    {
-      name: 'Price cuts',
-      value: String(c.cuts.count),
-      detail:
-        c.cuts.cumulative_pct < 0
-          ? `${fmtSignedPct(c.cuts.cumulative_pct)} cumulative off initial`
-          : 'no cuts observed',
-      muted: c.cuts.count === 0,
-    },
-    {
-      name: 'Repost persistence',
-      value: String(c.repost_persistence.group_size),
-      detail:
-        c.repost_persistence.group_size > 1
-          ? repostVaries
-            ? `relisted · price varies — may span multiple units`
-            : `relisted · ${c.repost_persistence.group_days ?? '?'}d total group market time`
-          : 'single listing — no relist history',
-      muted: c.repost_persistence.group_size <= 1,
-    },
-    {
-      name: 'Competition',
-      value: String(c.competition.active_comps),
-      detail:
-        c.competition.active_comps > 0
-          ? 'active comparable listings competing'
-          : 'no active comps — thin bucket',
-      muted: c.competition.active_comps === 0,
-    },
-  ];
-}
-
-function LeveragePanel({ leverage, d }: { leverage: Leverage; d: Detail }) {
-  const repostVaries = repostPriceVaries(d.repost_group?.members.map((m) => m.price) ?? []);
-  const rows = leverageRows(
-    leverage.components,
-    d.listing.neighborhood,
-    d.listing.beds,
-    repostVaries,
-  );
-  const tier = leverage.tier;
-  const missing = rows.filter((r) => r.muted && r.name !== 'Price cuts').map((r) => r.name);
-
-  return (
-    <section className="ld-panel ld-leverage">
-      <div className="ld-panel-head">
-        <div>
-          <div className="eyebrow">Negotiation leverage</div>
-          <div className="ld-panel-sub">
-            Components, not a black-box score — read each with its sample size.
-          </div>
-        </div>
-        <span className={`ld-tier tier-${tier ?? 'null'}`}>
-          {tier ? TIER_LABEL[tier] : 'Insufficient data'}
-        </span>
-      </div>
-
-      {tier == null && (
-        <div className="ld-insufficient">
-          Not enough signal to rank yet
-          {missing.length > 0 && ` — waiting on: ${missing.join(', ').toLowerCase()}`}.
-        </div>
-      )}
-
-      <table className="ld-components">
-        <tbody>
-          {rows.map((r) => (
-            <tr key={r.name} className={r.muted ? 'muted' : ''}>
-              <td className="ld-comp-name">{r.name}</td>
-              <td className="ld-comp-val mono">{r.value}</td>
-              <td className="ld-comp-detail">{r.detail}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-
-      <Link to="/methodology" className="ld-method">
-        How this is computed →
-      </Link>
-    </section>
   );
 }
 
