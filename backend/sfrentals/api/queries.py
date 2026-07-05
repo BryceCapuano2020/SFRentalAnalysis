@@ -837,16 +837,17 @@ def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
         where.append(ACTIVE_SQL)
     elif status == "delisted":
         where.append(DELISTED_SQL)
-    # Active-only leverage windows; meaningless on frozen delisted rows, so they
+    # Active-only recency windows; meaningless on frozen delisted rows, so they
     # are IGNORED when status=delisted (documented contract).
     if status != "delisted":
         if first_seen_hours is not None:
             where.append("l.first_seen >= now() - make_interval(hours => %(fsh)s)")
             params["fsh"] = first_seen_hours
         if min_dom is not None:
-            # Stale-listing leverage: long-listed actives are negotiable. Restrict
-            # to active (frozen DOM on delisted rows isn't leverage) and match the
-            # displayed rounded days_on_market at the boundary.
+            # Stale-listing filter: long-listed actives are more negotiable.
+            # Restrict to active (frozen DOM on delisted rows doesn't reflect
+            # current staleness) and match the displayed rounded
+            # days_on_market at the boundary.
             where.append(f"{ACTIVE_SQL} AND round({_DOM}) >= %(min_dom)s")
             params["min_dom"] = min_dom
     if has_concession:

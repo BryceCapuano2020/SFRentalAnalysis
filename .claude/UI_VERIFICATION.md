@@ -18,7 +18,7 @@ React 18 + Vite SPA · TanStack Query · react-router · **ECharts** (`echarts-f
 
 Routes (all under `Layout`, which renders nav/header/footer eagerly; only routed content
 suspends): `/` Dashboard · `/budget` · `/listings` · `/listing/:id` · `/gone` · `/map` ·
-`/methodology` · `*` branded 404.
+`*` branded 404.
 
 ---
 
@@ -26,7 +26,7 @@ suspends): `/` Dashboard · `/budget` · `/listings` · `/listing/:id` · `/gone
 
 ### Mock mode — preferred for component / UX / animation work
 Fully isolated, deterministic, **no DB, no backend, no Docker**. The mock client
-(`src/api/mock/`) serves every page — including map, negotiation panels and methodology —
+(`src/api/mock/`) serves every page — including map and negotiation panels —
 with stable seeded data (~380 listings, 26 neighborhood rows, 9 dashboard charts).
 
 ```bash

@@ -82,11 +82,10 @@ export function Dashboard() {
     <div>
       <h1 className="page-title">Market Overview</h1>
       <p className="page-desc">
-        SF rental market analytics from Craigslist — medians, negotiation
-        leverage, and neighborhood trends.{' '}
+        SF rental market analytics from Craigslist — medians, price cuts,
+        days on market, and neighborhood trends.{' '}
         <Link to="/budget">Budget</Link> ·{' '}
-        <Link to="/listings">Listings</Link> ·{' '}
-        <Link to="/methodology">Methodology</Link>
+        <Link to="/listings">Listings</Link>
       </p>
 
       <FilterBar />
@@ -109,12 +108,7 @@ export function Dashboard() {
               <Stat
                 label="Median rent"
                 value={fmtUsd(medianRent)}
-                sub={
-                  <>
-                    {medianScopeLabel(filters.beds)} · Craigslist sub-market ·{' '}
-                    <Link to="/methodology">methodology</Link>
-                  </>
-                }
+                sub={`${medianScopeLabel(filters.beds)} · Craigslist sub-market`}
               />
               <Stat
                 label="Active inventory"
@@ -126,12 +120,9 @@ export function Dashboard() {
                 label="Scam rate"
                 value={scamPct}
                 sub={
-                  <>
-                    {lastRun.data
-                      ? `${lastRun.data.rejected_rule + lastRun.data.rejected_llm} rejected last run · SF-wide`
-                      : 'gated at ingest · SF-wide'}{' '}
-                    · <Link to="/methodology#scam">methodology</Link>
-                  </>
+                  lastRun.data
+                    ? `${lastRun.data.rejected_rule + lastRun.data.rejected_llm} rejected last run · SF-wide`
+                    : 'gated at ingest · SF-wide'
                 }
               />
               <Stat
@@ -147,12 +138,9 @@ export function Dashboard() {
                       escape {gateAccuracy.data.m1_flagged_after_accept}/
                       {gateAccuracy.data.m1_accepted} · wrongful{' '}
                       {gateAccuracy.data.m2_proven_legit}/
-                      {gateAccuracy.data.m2_hidden_non_flagged} (30d) ·{' '}
-                      <Link to="/methodology#scam">methodology</Link>
+                      {gateAccuracy.data.m2_hidden_non_flagged} (30d)
                     </>
-                  ) : (
-                    <Link to="/methodology#scam">methodology</Link>
-                  )
+                  ) : undefined
                 }
               />
             </>
@@ -165,7 +153,7 @@ export function Dashboard() {
             sub={
               <>
                 median with p25–p75 band
-                <InfoTip label="Why does the trend move?" to="/methodology#trends">
+                <InfoTip label="Why does the trend move?">
                   Early-window movement can reflect our growing coverage, not
                   the market — read short-window slopes cautiously.
                 </InfoTip>

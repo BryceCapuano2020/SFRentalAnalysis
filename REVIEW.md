@@ -56,14 +56,14 @@ Priority: **P0** = do not launch without · **P1** = fix before/at launch · **P
 
 ### Product correctness on first contact
 10. ✅ `7ed147f` **Mobile card layout** `[×2]` — ≤640px Listings (and Gone) render cards with
-    prominent price, beds/hood/DOM meta, leverage chip; table unchanged on desktop.
+    prominent price, beds/hood/DOM meta; table unchanged on desktop.
 11. ✅ `3c05732` **Branded 404 catch-all** — `path="*"` route inside Layout reusing the
     extracted `NotFound` component; no more blank white page.
-12. ✅ `8a42502` **Leverage credibility floor** — delist-norm medians < 2 days
-    (`MIN_CREDIBLE_NORM_DAYS`) are treated as absent in BOTH the Python scorer and the SQL
-    mirror (agreement test extended); methodology text updated.
-13. ✅ `015b4a7` **Selection-bias disclosure** — "What this data is — and isn't" section leads
-    the Methodology page; Dashboard median KPI carries a "Craigslist sub-market · methodology" link.
+12. ✅ `8a42502` **Delist-norm credibility floor** — medians < 2 days
+    (`MIN_CREDIBLE_NORM_DAYS`) were treated as absent in both the scoring model and the SQL
+    mirror (agreement test extended); documentation updated.
+13. ✅ `015b4a7` **Selection-bias disclosure** — added a "What this data is — and isn't"
+    explanation of sampling limits; Dashboard median KPI carries a "Craigslist sub-market" note.
 
 ---
 
@@ -91,13 +91,12 @@ Priority: **P0** = do not launch without · **P1** = fix before/at launch · **P
 
 ### First-visit comprehension
 19. ✅ `c1498b2` **Homepage framing + fix the $8,100 hero** `[×2]` — hero reframed to a one-line
-    value prop + CTAs into Budget/Listings/Methodology; Median rent KPI leads with its size scope
+    value prop + CTAs into Budget/Listings; Median rent KPI leads with its size scope
     ("all sizes" when unfiltered, else the selected beds).
 20. ✅ `96523a0` **OG/meta tags** — description + Open Graph + Twitter Card tags pointing at a
     generated 1200×630 branded OG image (`public/og.png`, via `scripts/gen-og.mjs`).
-21. ✅ `18b17fe` **Methodology discoverability** — added to top nav; `#scam`/`#leverage` anchors
-    with hash-scroll; Scam-rate KPI links to `/methodology#scam`; accessible `InfoTip` gives a
-    "What's leverage?" tip at first contact plus hover/focus explanations on the DOM/VS MKT headers.
+21. ✅ `18b17fe` **Contextual help discoverability** — accessible `InfoTip` gives explanatory tips
+    at first contact plus hover/focus explanations on the DOM/VS MKT headers.
 22. ✅ `3dbc0a9` **Cross-page filter persistence + drill-through** — neighborhood-table rows,
     Budget affordability bars, and map neighborhoods navigate to a pre-filtered `/listings`
     (`?hood=&beds=&max=`).

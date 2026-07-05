@@ -1,7 +1,7 @@
 -- Delist-velocity norms (A2). Per neighborhood x beds median days-to-delist over
 -- listings delisted in the trailing 90 days, plus SF-wide per-beds fallback rows
--- (neighborhood_id NULL) for thin buckets. Feeds leverage.market_time. Uses the
--- same group-aware market start as the listings query
+-- (neighborhood_id NULL) for thin buckets. Fed a per-listing market-time signal,
+-- removed in 0020. Uses the same group-aware market start as the listings query
 -- (min(posted_at, first_seen) across a repost group). REFRESH ... CONCURRENTLY
 -- post-cycle; requires the unique index below.
 CREATE MATERIALIZED VIEW mv_delist_norms AS

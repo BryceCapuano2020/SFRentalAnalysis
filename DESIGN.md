@@ -415,8 +415,8 @@ CREATE INDEX ON listings (signature text_pattern_ops);  -- repost prefix-LIKE
                                                           -- btree can't serve it
 CREATE INDEX listings_comp_bucket ON listings (neighborhood_id, beds, price)
   WHERE delisted_at IS NULL AND hidden_at IS NULL AND price IS NOT NULL;
-  -- comp median/rank access path (0012): matches the comp-set predicate
-  -- (§13, comps.py) exactly so both queries index-scan it.
+  -- comp median access path (0012): matches the comp-set predicate
+  -- (comps.py) exactly so the query index-scans it.
 
 ALTER TABLE listings ADD CONSTRAINT listings_price_positive
   CHECK (price IS NULL OR price > 0);
@@ -621,46 +621,21 @@ fresh-on-scrape UX (poll `/api/meta/last-run`; refetch views on new run id).
 
 ## 13. Negotiation-intelligence layer
 
-A transparency-first layer over the same clean listing corpus: where does a
-renter have leverage, and *why*. No opaque scores — the model is five named
-components, each with raw inputs and its own sample size, combined by a rule
-anyone can audit. Thin data renders honestly rather than faking confidence.
-
-**Leverage model.** Per listing, five components:
-- `price_position` — percentile within its active hood×beds comp bucket (null
-  below `min_sample=4`), computed as one windowed pass over the bucket
-  (`count(...) FILTER (...) OVER (PARTITION BY neighborhood_id, beds ...)`)
-  rather than a self-join, served by the `listings_comp_bucket` partial index (§7).
-- `market_time` — DOM ÷ bucket median days-to-delist (trailing 90d), with a
-  citywide per-beds fallback when the local norm is thin (`norm_min_sample=5`).
-- `cuts` — count and cumulative % of downward price changes.
-- `repost_persistence` — repost-group size and total group market-time.
-- `competition` — active comps in the bucket (the renter's alternatives).
-
-**Tier rule.** One point per satisfied signal — `market_time` ratio > 1.5; any
-cut; net cut ≥ 5%; repost group ≥ 3; percentile ≥ 0.75 *and* actives ≥ 8.
-**strong** ≥ 3 pts, **moderate** ≥ 1, else **limited**. Tier is **null** when
-neither market anchor (`price_position`/`market_time`) has data — the weaker
-signals alone can't grade. The full spec is served self-describing at
-`GET /api/meta/methodology` and rendered on the `/methodology` page.
-
-**Delist norms.** A `delist_norms` matview holds trailing-90d median
-days-to-delist per hood×beds (with citywide per-beds fallback), the anchor for
-`market_time`. Refreshed on the aggregate cycle alongside the comp rollups.
+Signals over the same clean listing corpus that show where the market favors
+the renter — no opaque scores, each signal carries its own raw inputs and
+sample size, and thin data renders honestly rather than faking confidence.
 
 **Routes.**
-- `/listing/:id` — per-listing intelligence (leverage components, price
-  timeline, market-position band, repost chain). Works for active *and*
-  delisted listings: once the Craigslist post dies, this page is the surviving
-  record, with a post-mortem banner.
+- `/listing/:id` — per-listing detail (price timeline, market-position band,
+  repost chain). Works for active *and* delisted listings: once the
+  Craigslist post dies, this page is the surviving record, with a post-mortem
+  banner.
 - `/gone` — recently-delisted archive feed (`/listings?status=delisted`),
   carrying `delisted_at`/`final_price`/`total_cut_pct`.
-- `/methodology` — the credibility artifact; the live model spec plus
-  hand-written notes on every other derived number.
-- Dashboard **Negotiation Climate** section: leverage mix, time-to-delist,
-  cut watch, biggest active cuts (rows link to `/listing/:id`).
+- Dashboard **Negotiation Climate** section: time-to-delist, cut watch,
+  biggest active cuts (rows link to `/listing/:id`).
 
 **Honest-data policy.** Sample size `n` shown wherever a statistic appears;
 thin buckets dimmed, not dropped; a delisting is **never** reported as a
 confirmed rental (a post can vanish for many reasons). Rejected (scam) listings
-are never persisted, so absence of an intelligence page = filtered at ingest.
+are never persisted, so absence of a detail page = filtered at ingest.

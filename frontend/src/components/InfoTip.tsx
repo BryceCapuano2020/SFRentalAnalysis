@@ -9,11 +9,11 @@ import { Link } from 'react-router-dom';
 const EDGE_MARGIN = 8;
 
 interface InfoTipProps {
-  /** Accessible name for the trigger button, e.g. "What's leverage?" */
+  /** Accessible name for the trigger button, e.g. "What's median rent?" */
   label: string;
   /** Short explanation shown in the bubble. */
   children: React.ReactNode;
-  /** Optional "Learn more" link, e.g. to a methodology anchor. */
+  /** Optional "Learn more" link, e.g. to a docs anchor. */
   to?: string;
 }
 

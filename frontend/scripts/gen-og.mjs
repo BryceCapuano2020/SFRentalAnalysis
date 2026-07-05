@@ -95,7 +95,7 @@ const html = `
   <div class="card">
     <div class="eyebrow">San Francisco &middot; Craigslist Rental Data</div>
     <h1><span class="bars"><span></span><span></span><span></span></span>SF Rental Analytics</h1>
-    <p>Medians, negotiation leverage, and neighborhood trends across the SF rental market.</p>
+    <p>Medians, price cuts, days on market, and neighborhood trends across the SF rental market.</p>
     <div class="footline">sfrentals &middot; updated continuously</div>
   </div>
 </body>
