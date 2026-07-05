@@ -58,7 +58,13 @@ export function MarketPulse() {
             isEmpty={!d?.supply.some((p) => p.new_count || p.delisted_count)}
             skeleton="chart"
           >
-            {d && <Chart option={supplyOption(d.supply)} height={300} />}
+            {d && (
+              <Chart
+                option={supplyOption(d.supply)}
+                height={300}
+                ariaLabel="Supply flow: new vs delisted listings, last 14 days"
+              />
+            )}
           </AsyncState>
         </Card>
       </div>

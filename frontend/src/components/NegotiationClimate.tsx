@@ -258,7 +258,11 @@ function DelistByBeds({ rows }: { rows: NegotiationBedsBucket[] }) {
   };
   return (
     <>
-      <Chart option={option} height={244} />
+      <Chart
+        option={option}
+        height={244}
+        ariaLabel="Median time to delist by bedroom count"
+      />
       <p className="neg-caveat">
         Delisting ≠ confirmed rented; medians reflect the days of tracking so far.
         Grey bars are thin samples (n&nbsp;&lt;&nbsp;{MIN_N}).
@@ -353,7 +357,11 @@ function CutWatch({
         </div>
         <div className="cut-depth">
           <div className="card-sub">Cut depth · magnitude off initial ask</div>
-          <Chart option={option} height={180} />
+          <Chart
+            option={option}
+            height={180}
+            ariaLabel="Price cut depth distribution"
+          />
         </div>
       </div>
 

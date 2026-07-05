@@ -171,6 +171,7 @@ export function Budget() {
                     option={budgetHoodOption(data)}
                     height={460}
                     onEvents={hoodBarEvents}
+                    ariaLabel="Share of listings affordable by neighborhood"
                   />
                 </AsyncState>
               </Card>
@@ -185,7 +186,11 @@ export function Budget() {
                     isError={false}
                     isEmpty={!data.beds_mix.length}
                   >
-                    <Chart option={budgetBedsOption(data)} height={210} />
+                    <Chart
+                      option={budgetBedsOption(data)}
+                      height={210}
+                      ariaLabel="Bedroom mix of affordable listings"
+                    />
                   </AsyncState>
                 </Card>
 
@@ -205,7 +210,11 @@ export function Budget() {
                     isError={false}
                     isEmpty={data.median_sqft_affordable == null}
                   >
-                    <Chart option={budgetSqftOption(data)} height={210} />
+                    <Chart
+                      option={budgetSqftOption(data)}
+                      height={210}
+                      ariaLabel="Median size: affordable vs overall listings"
+                    />
                   </AsyncState>
                 </Card>
               </div>

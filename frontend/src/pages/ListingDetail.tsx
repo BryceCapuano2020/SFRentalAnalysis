@@ -326,7 +326,11 @@ function Timeline({ points, days }: { points: PricePoint[]; days: number | null 
           {points[0] ? ` — ${fmtUsd(points[0].price)} throughout.` : '.'}
         </div>
       ) : (
-        <Chart option={timelineOption(points)} height={240} />
+        <Chart
+          option={timelineOption(points)}
+          height={240}
+          ariaLabel="Listing price history over time"
+        />
       )}
     </section>
   );
@@ -342,7 +346,8 @@ function timelineOption(points: PricePoint[]): EChartsOption {
     },
     xAxis: {
       type: 'time',
-      axisLabel: { formatter: '{MM}-{dd}' },
+      // hideOverlap drops colliding date ticks at narrow widths (no garbled labels).
+      axisLabel: { formatter: '{MM}-{dd}', hideOverlap: true },
     },
     yAxis: {
       type: 'value',

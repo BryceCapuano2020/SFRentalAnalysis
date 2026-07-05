@@ -56,9 +56,17 @@ export function Chart({
   // Text alternative for screen readers; canvas charts have no native content.
   ariaLabel?: string;
 }) {
+  // Respect the OS-level motion preference; call sites can still opt back in
+  // by setting `option.animation` explicitly.
+  const reducedMotion =
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      : false;
+
   const merged: EChartsOption = {
     ...BASE,
     color: PALETTE,
+    ...(reducedMotion ? { animation: false } : {}),
     ...option,
     xAxis: applyAxis(option.xAxis) as EChartsOption['xAxis'],
     yAxis: applyAxis(option.yAxis) as EChartsOption['yAxis'],

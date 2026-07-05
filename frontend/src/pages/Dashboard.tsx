@@ -180,7 +180,11 @@ export function Dashboard() {
               skeleton="chart"
             >
               {trends.data && (
-                <Chart option={trendOption(trends.data)} height={300} />
+                <Chart
+                  option={trendOption(trends.data)}
+                  height={300}
+                  ariaLabel="Median rent trend over time, with p25 to p75 band"
+                />
               )}
             </AsyncState>
           </Card>
@@ -197,7 +201,11 @@ export function Dashboard() {
               skeleton="chart"
             >
               {inventoryChart.data && (
-                <Chart option={inventoryOption(inventoryChart.data)} height={300} />
+                <Chart
+                  option={inventoryOption(inventoryChart.data)}
+                  height={300}
+                  ariaLabel="Active listing inventory by bedroom count"
+                />
               )}
             </AsyncState>
           </Card>
@@ -251,6 +259,7 @@ export function Dashboard() {
                 <Chart
                   option={distributionOption(distribution.data)}
                   height={300}
+                  ariaLabel="Rent distribution histogram for the current filter"
                 />
               )}
             </AsyncState>
@@ -287,7 +296,11 @@ export function Dashboard() {
               skeleton="chart"
             >
               {velocity.data && (
-                <Chart option={velocityOption(velocity.data)} height={260} />
+                <Chart
+                  option={velocityOption(velocity.data)}
+                  height={260}
+                  ariaLabel="Market velocity: days-on-market distribution"
+                />
               )}
             </AsyncState>
           </Card>
@@ -303,7 +316,11 @@ export function Dashboard() {
               skeleton="chart"
             >
               {scam.data && (
-                <Chart option={scamRateOption(scam.data)} height={260} />
+                <Chart
+                  option={scamRateOption(scam.data)}
+                  height={260}
+                  ariaLabel="Scam-rate trend over time, SF-wide"
+                />
               )}
             </AsyncState>
           </Card>
@@ -328,7 +345,11 @@ export function Dashboard() {
               skeleton="chart"
             >
               {priceCuts.data && (
-                <Chart option={priceCutsOption(priceCuts.data)} height={260} />
+                <Chart
+                  option={priceCutsOption(priceCuts.data)}
+                  height={260}
+                  ariaLabel="Price cuts and reposts over time, SF-wide"
+                />
               )}
             </AsyncState>
           </Card>
