@@ -262,6 +262,10 @@ input:focus {
   display: grid;
   grid-template-columns: repeat(12, 1fr);
   gap: 16px;
+  /* Cards size to their own content (flex column); without this, `stretch`
+     (the grid default) pads short cards up to the tallest row-mate, leaving
+     dead space under them instead of just ending the row early. */
+  align-items: start;
 }
 .card {
   background: var(--surface);
@@ -290,6 +294,9 @@ input:focus {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   text-align: right;
+  /* Reserves one line so swapping copy of a different length (e.g. Dashboard's
+     comparison card) can't change card-head's height and shove the body below. */
+  min-height: 1.45em;
 }
 .card-body {
   padding: 4px 12px 12px;
@@ -554,6 +561,11 @@ tbody tr:hover {
   border-radius: var(--radius);
   background: var(--surface);
   box-shadow: var(--shadow);
+}
+/* Rounded scroll container clips the header's top edge — same fix as
+   .table-scroll below. */
+.table-wrap th {
+  padding-top: 4px;
 }
 
 /* Chrome-free table (lives inside a panel that supplies the border). */

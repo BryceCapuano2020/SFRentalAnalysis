@@ -181,6 +181,7 @@ export function Gone() {
         isEmpty={data?.data.length === 0}
         emptyMessage="No delisted listings for this selection"
         skeleton="table"
+        skeletonProps={{ rows: PAGE_SIZE }}
       >
         {data && (
           <>

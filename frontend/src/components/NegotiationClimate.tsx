@@ -87,6 +87,7 @@ export function NegotiationClimate() {
             isError={neg.isError}
             isEmpty={!d?.time_to_delist.by_beds.length}
             skeleton="chart"
+            skeletonProps={{ height: 244 }}
           >
             {d && <DelistByBeds rows={d.time_to_delist.by_beds} />}
           </AsyncState>
@@ -116,6 +117,8 @@ export function NegotiationClimate() {
             isLoading={neg.isLoading}
             isError={neg.isError}
             skeleton="table"
+            // biggest_active_cuts is capped at 10 server-side.
+            skeletonProps={{ rows: 10 }}
           >
             {d && (
               <CutWatch

@@ -57,6 +57,7 @@ export function MarketPulse() {
             isError={market.isError}
             isEmpty={!d?.supply.some((p) => p.new_count || p.delisted_count)}
             skeleton="chart"
+            skeletonProps={{ height: 300 }}
           >
             {d && (
               <Chart

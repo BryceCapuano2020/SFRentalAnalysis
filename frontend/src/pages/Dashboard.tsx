@@ -178,6 +178,7 @@ export function Dashboard() {
               isError={trends.isError}
               isEmpty={!trends.data?.series.length}
               skeleton="chart"
+              skeletonProps={{ height: 300 }}
             >
               {trends.data && (
                 <Chart
@@ -199,6 +200,7 @@ export function Dashboard() {
               isError={inventoryChart.isError}
               isEmpty={!inventoryChart.data?.counts.length}
               skeleton="chart"
+              skeletonProps={{ height: 300 }}
             >
               {inventoryChart.data && (
                 <Chart
@@ -233,6 +235,8 @@ export function Dashboard() {
               isLoading={stats.isLoading}
               isError={stats.isError}
               skeleton="table"
+              // ~all SF neighborhoods carrying active listings today (of 41 total).
+              skeletonProps={{ rows: 32 }}
             >
               {stats.data && (
                 <NeighborhoodTable
@@ -254,6 +258,7 @@ export function Dashboard() {
               isError={distribution.isError}
               isEmpty={!distribution.data?.buckets.length}
               skeleton="chart"
+              skeletonProps={{ height: 300 }}
             >
               {distribution.data && (
                 <Chart

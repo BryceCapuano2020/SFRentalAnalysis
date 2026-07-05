@@ -1,6 +1,6 @@
 // Small presentational primitives shared across pages.
 
-import type { ReactNode } from 'react';
+import type { ComponentType, ReactNode } from 'react';
 import {
   BlockSkeleton,
   ChartSkeleton,
@@ -59,26 +59,35 @@ const SKELETONS = {
 } as const;
 
 export type SkeletonShape = keyof typeof SKELETONS;
+type SkeletonPropsFor<S extends SkeletonShape> = Parameters<(typeof SKELETONS)[S]>[0];
 
 // unified loading / error / empty gate for query-driven content.
-export function AsyncState({
+export function AsyncState<S extends SkeletonShape = 'block'>({
   isLoading,
   isError,
   isEmpty,
   emptyMessage = 'No data for this selection',
-  skeleton = 'block',
+  skeleton,
+  skeletonProps,
   children,
 }: {
   isLoading: boolean;
   isError: boolean;
   isEmpty?: boolean;
   emptyMessage?: ReactNode; // contextual copy for the zero-result state
-  skeleton?: SkeletonShape; // layout-matched loading placeholder
+  skeleton?: S; // layout-matched loading placeholder
+  // Real content's size (chart height, table row count, ...) so the
+  // placeholder reserves the exact box the loaded content replaces it with.
+  skeletonProps?: SkeletonPropsFor<S>;
   children: ReactNode;
 }) {
   if (isLoading) {
-    const Shape = SKELETONS[skeleton];
-    return <Shape />;
+    // Union of skeleton components' prop shapes doesn't collapse for JSX;
+    // skeletonProps is already typed precisely for callers via S above.
+    const Shape = SKELETONS[skeleton ?? ('block' as S)] as ComponentType<
+      Record<string, unknown>
+    >;
+    return <Shape {...skeletonProps} />;
   }
   if (isError) return <div className="state err">Failed to load data</div>;
   if (isEmpty) return <div className="state">{emptyMessage}</div>;

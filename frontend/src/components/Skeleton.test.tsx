@@ -23,11 +23,11 @@ describe('Skeleton', () => {
     expect(container.querySelector('.skel')).toBeTruthy();
   });
 
-  it('renders the kpi variant with a label + value line', () => {
+  it('renders the kpi variant with label + value + sub lines', () => {
     const { container } = render(<KpiSkeleton />);
     const el = container.querySelector('.skel-kpi');
     expect(el).toBeTruthy();
-    expect(el?.querySelectorAll('.skel').length).toBe(2);
+    expect(el?.querySelectorAll('.skel').length).toBe(3);
   });
 
   it('renders the table variant with a header + row skeletons', () => {

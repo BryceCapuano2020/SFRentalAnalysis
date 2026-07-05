@@ -22,8 +22,10 @@ export function Skeleton({
 }
 
 // Chart panel: axis-ish baseline + a tall filled area, roughly the footprint
-// of an ECharts panel at typical card heights.
-export function ChartSkeleton({ height = 300 }: { height?: number }) {
+// of an ECharts panel at typical card heights. Default mirrors Chart's own
+// default (260) — callers using a taller/shorter chart pass the same height
+// here so the skeleton doesn't collapse/expand when data replaces it.
+export function ChartSkeleton({ height = 260 }: { height?: number }) {
   return (
     <div className="skel-chart" style={{ height }}>
       <Skeleton className="skel-chart-bars" height="100%" radius={2} />
@@ -31,18 +33,24 @@ export function ChartSkeleton({ height = 300 }: { height?: number }) {
   );
 }
 
-// KPI tile: label-width line + a large value line, matching .metric layout.
+// KPI tile: label + value + sub lines, matching .metric layout — every real
+// Stat renders a sub line too, so skipping it here under-reserves the tile
+// (and, since metrics-strip wraps, shifts every section below on load).
 export function KpiSkeleton() {
   return (
     <div className="skel-kpi">
       <Skeleton width="40%" height={11} />
       <Skeleton width="65%" height={24} />
+      <Skeleton width="55%" height={12} />
     </div>
   );
 }
 
-// Table: header row + a handful of body rows, hairline-separated like `table`.
-export function TableSkeleton({ rows = 6 }: { rows?: number }) {
+// Table: header row + body rows, hairline-separated like `table`. Callers pass
+// `rows` matching their real row count (page size, result cap, ...) so the
+// skeleton reserves the same footprint the loaded table fills — otherwise a
+// short placeholder lets the footer sit high, then shove down when rows land.
+export function TableSkeleton({ rows = 10 }: { rows?: number }) {
   return (
     <div className="skel-table">
       <Skeleton width="100%" height={32} radius={2} />

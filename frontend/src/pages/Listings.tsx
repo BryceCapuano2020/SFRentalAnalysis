@@ -291,6 +291,7 @@ export function Listings() {
           isEmpty={data?.data.length === 0}
           emptyMessage={emptyMessage}
           skeleton="table"
+          skeletonProps={{ rows: PAGE_SIZE }}
         >
           {data && (
             <>
