@@ -3,6 +3,8 @@ leverage_tier + filter, /stats/negotiation, and /meta/methodology. Reuses the
 seeding helpers from test_api (shared compose `db`, auto-skips if down)."""
 from __future__ import annotations
 
+import uuid
+
 import pytest
 
 from sfrentals import leverage as L
@@ -57,6 +59,33 @@ def test_detail_delisted_price_position_matches_comps(db):
     pp = r["leverage"]["components"]["price_position"]
     assert pp == {"percentile": 0.2, "n": 10}
     assert r["comps"]["percentile"] == 0.2       # same value, one source of truth
+
+
+def test_detail_price_position_dedups_repost_group(db):
+    """A repost farm's dupes must not manufacture extra comps for the
+    detail-view comps block or leverage.price_position, matching the
+    gate's deduped comp methodology (comps.deduped_comps_sql). A 3-post farm
+    all priced 1500 collapses to ONE comp at 1500; 3 standalone comps at
+    3000/4000/5000 round out the bucket to n=4 (== COMP_MIN_SAMPLE) distinct
+    units, not the 6 raw rows. Subject (delisted, not in the farm) priced at
+    3200: deduped comps <= 3200 are {1500, 3000} -> percentile 0.5, n=4 — NOT
+    the pre-dedup 4/6 = 0.667 a raw-row count would give."""
+    a = hoods(db)[0]
+    farm = uuid.uuid4()
+    for pid in (20, 21, 22):
+        ins(db, pid, a, beds=1, price=1500, seen=5, repost_group=farm)
+    ins(db, 30, a, beds=1, price=3000, seen=5)
+    ins(db, 31, a, beds=1, price=4000, seen=5)
+    ins(db, 32, a, beds=1, price=5000, seen=5)
+    ins(db, 1, a, beds=1, price=3200, seen=20, delisted=2)
+    db.commit()
+    refresh_matviews()
+
+    r = client.get("/api/listings/1").json()
+    assert r["comps"] == {"n": 4, "median": 3500, "p25": 2625, "p75": 4250,
+                          "percentile": 0.5, "degenerate": False}
+    pp = r["leverage"]["components"]["price_position"]
+    assert pp == {"percentile": 0.5, "n": 4}
 
 
 def test_list_sort_lev_orders_by_tier(db):

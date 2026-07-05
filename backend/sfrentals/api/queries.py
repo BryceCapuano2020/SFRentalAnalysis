@@ -761,34 +761,46 @@ _CTES = f"""
       FROM price_history GROUP BY cl_post_id
     ),
     pos AS (
-      -- Each listing's (active OR delisted) price rank in the ACTIVE hood x beds
-      -- bucket: share of active comps priced at/below it — the SAME formula as
-      -- _listing_comps.percentile, so leverage.price_position is one source of
-      -- truth with the comps block. Convention: an active subject is in its own
-      -- bucket (counts itself, == cume_dist); a delisted subject naturally isn't.
-      -- Null-hood/beds/price rows are excluded.
+      -- Each listing's (active OR delisted) price rank in the DEDUPED active
+      -- hood x beds comp bucket (comps.deduped_comps_sql — a repost farm's own
+      -- dupes must not inflate its own comp count any more than in the gate's
+      -- median): share of deduped comps priced at/below it — the SAME formula
+      -- as _listing_comps.percentile, so leverage.price_position is one
+      -- source of truth with the comps block. Convention: an active subject's
+      -- OWN repost group is one of the deduped comps it's ranked against
+      -- (== cume_dist); a delisted subject naturally isn't. Null-hood/beds/
+      -- price rows are excluded.
       --
-      -- O(n log n): one sorted pass instead of the listings x listings self-join
-      -- this used to be. `is_comp` (comps.ACTIVE_PRICED_SQL) tags the active-comp
-      -- rows; a RANGE frame ordered by price groups price ties into one peer
-      -- group (so a tie counts exactly like the old `a.price <= l.price`), and
-      -- FILTER restricts the running count to comp rows. This yields every row's
-      -- (comp or not) fraction — including a delisted subject's rank against the
-      -- active comps in its bucket — in a single windowed scan.
-      SELECT cl_post_id,
-             count(*) FILTER (WHERE is_comp) OVER (
-               PARTITION BY neighborhood_id, beds ORDER BY price
-               RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
-             )::float
-             / NULLIF(count(*) FILTER (WHERE is_comp)
-                        OVER (PARTITION BY neighborhood_id, beds), 0) AS pctile
-      FROM (
-        SELECT cl_post_id, neighborhood_id, beds, price,
-               ({comps.ACTIVE_PRICED_SQL}) AS is_comp
-        FROM listings
-        WHERE hidden_at IS NULL AND price IS NOT NULL
-          AND neighborhood_id IS NOT NULL AND beds IS NOT NULL
-      ) u
+      -- O(n log n): one sorted pass instead of the listings x listings
+      -- self-join this used to be. The comp population (`is_comp`=true) is
+      -- the deduped set, one row per physical unit; every listing (comp or
+      -- not) also gets its own row at its own raw price so it lands at the
+      -- right spot in the ORDER BY. A RANGE frame ordered by price groups
+      -- price ties into one peer group (so a tie counts exactly like the old
+      -- `a.price <= l.price`), and FILTER restricts the running count to comp
+      -- rows. This yields every listing's fraction — including a delisted
+      -- subject's rank against the active comps in its bucket — in a single
+      -- windowed scan.
+      SELECT cl_post_id, pctile FROM (
+        SELECT cl_post_id,
+               count(*) FILTER (WHERE is_comp) OVER (
+                 PARTITION BY neighborhood_id, beds ORDER BY price
+                 RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+               )::float
+               / NULLIF(count(*) FILTER (WHERE is_comp)
+                          OVER (PARTITION BY neighborhood_id, beds), 0) AS pctile
+        FROM (
+          SELECT NULL::bigint AS cl_post_id, neighborhood_id, beds, price,
+                 TRUE AS is_comp
+          FROM ({comps.deduped_comps_sql()}) dedup
+          UNION ALL
+          SELECT cl_post_id, neighborhood_id, beds, price, FALSE AS is_comp
+          FROM listings
+          WHERE hidden_at IS NULL AND price IS NOT NULL
+            AND neighborhood_id IS NOT NULL AND beds IS NOT NULL
+        ) u
+      ) windowed
+      WHERE cl_post_id IS NOT NULL
     ),
     cutcnt AS (
       -- Count of downward price changes over each listing's history (leverage.cuts).
@@ -1111,15 +1123,20 @@ def listing_detail(conn: psycopg.Connection, cl_post_id: int) -> dict | None:
 
 def _listing_comps(conn: psycopg.Connection, hood: int | None, beds: int | None,
                    price: int | None) -> dict:
-    """Market context over ACTIVE hood x beds comps. Stats null below
-    COMP_MIN_SAMPLE (sample honesty) but n is always returned. percentile =
-    share of the active bucket priced at/below this listing (its price rank).
-    degenerate flags a thin bucket OR one with zero price spread (min == max
-    comp price) — a percentile/median over a single price point is technically
-    computable but not a meaningful rank, so the UI should caveat it."""
+    """Market context over ACTIVE hood x beds comps, ONE ROW PER PHYSICAL UNIT
+    (comps.deduped_comps_sql — a repost farm's dupes must not manufacture
+    extra comps here any more than in the gate's own median). Stats null
+    below COMP_MIN_SAMPLE (sample honesty) but n is always returned.
+    percentile = share of the deduped bucket priced at/below this listing
+    (its price rank). degenerate flags a thin bucket OR one with zero price
+    spread (min == max comp price) — a percentile/median over a single price
+    point is technically computable but not a meaningful rank, so the UI
+    should caveat it."""
     if hood is None or beds is None:
         return {"n": 0, "median": None, "p25": None, "p75": None,
                 "percentile": None, "degenerate": True}
+    dedup_sql = comps.deduped_comps_sql(
+        "neighborhood_id = %(hood)s AND beds = %(beds)s")
     n, median, p25, p75, pct, lo, hi = conn.execute(
         f"""
         SELECT count(*),
@@ -1129,9 +1146,7 @@ def _listing_comps(conn: psycopg.Connection, hood: int | None, beds: int | None,
                count(*) FILTER (WHERE price <= %(price)s)::float
                  / NULLIF(count(*), 0),
                min(price), max(price)
-        FROM listings
-        WHERE {comps.ACTIVE_PRICED_SQL}
-          AND neighborhood_id = %(hood)s AND beds = %(beds)s
+        FROM ({dedup_sql}) deduped
         """,
         {"hood": hood, "beds": beds, "price": price},
     ).fetchone()
