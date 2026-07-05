@@ -15,11 +15,19 @@ export function Methodology() {
 
   // Deep links (e.g. /methodology#leverage) land via client-side routing, which
   // doesn't trigger the browser's native scroll-to-fragment — do it ourselves.
-  // Targets below are unconditionally rendered, so no need to wait on `data`.
+  // Targets below are unconditionally rendered, but #scam/#trends sit below the
+  // data-dependent block, so wait for load — else a smooth scroll can lock onto
+  // a pre-load offset and settle short once that block's content pushes them down.
   useEffect(() => {
-    if (!hash) return;
-    document.getElementById(hash.slice(1))?.scrollIntoView({ block: 'start' });
-  }, [hash]);
+    if (!hash || isLoading) return;
+    const reduceMotion = window.matchMedia?.(
+      '(prefers-reduced-motion: reduce)',
+    ).matches;
+    document.getElementById(hash.slice(1))?.scrollIntoView({
+      block: 'start',
+      behavior: reduceMotion ? 'auto' : 'smooth',
+    });
+  }, [hash, isLoading]);
 
   return (
     <div className="meth">
