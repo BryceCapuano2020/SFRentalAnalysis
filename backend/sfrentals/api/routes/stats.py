@@ -20,6 +20,7 @@ from ..schemas import (
     NeighborhoodStat,
     PriceCutsResponse,
     ScamRateResponse,
+    ScamReasonsResponse,
     TrendsResponse,
     VelocityResponse,
 )
@@ -73,6 +74,12 @@ def budget(max_price: int = Query(..., gt=0, le=100_000_000), beds: int | None =
 def scam_rate(window: Window | None = None,
               conn: psycopg.Connection = Depends(get_conn)):
     return q.scam_rate(conn, q.since_of(window))
+
+
+@router.get("/scam-reasons", response_model=ScamReasonsResponse)
+def scam_reasons(window: Window | None = None,
+                  conn: psycopg.Connection = Depends(get_conn)):
+    return q.scam_reasons(conn, q.since_of(window))
 
 
 @router.get("/gate-accuracy", response_model=GateAccuracyResponse)

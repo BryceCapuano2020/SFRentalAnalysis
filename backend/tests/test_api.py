@@ -501,6 +501,45 @@ def test_scam_rate_buckets_rejected_at_by_pacific_day(db):
     assert by_day[expected_day]["rejected_rule"] == 1
 
 
+# --- scam-reasons (content-free reason_code aggregate) ----------------------
+
+def test_scam_reasons_ranked_by_count(db):
+    for pid, reason in [(1, "below_market_scam"), (2, "below_market_scam"),
+                        (3, "wire_fraud"), (4, "below_market_scam"),
+                        (5, "wire_fraud"), (6, "no_showing")]:
+        db.execute(
+            "INSERT INTO rejected_listings (cl_post_id, stage, reason_code) "
+            "VALUES (%s, 'rule', %s)", (pid, reason))
+    db.commit()
+
+    r = client.get("/api/stats/scam-reasons").json()["reasons"]
+    assert r == [
+        {"reason_code": "below_market_scam", "count": 3},
+        {"reason_code": "wire_fraud", "count": 2},
+        {"reason_code": "no_showing", "count": 1},
+    ]
+
+
+def test_scam_reasons_window_scopes_to_rejected_at(db):
+    db.execute(
+        "INSERT INTO rejected_listings (cl_post_id, stage, reason_code, "
+        "rejected_at) VALUES (1, 'rule', 'x', %s)", (ts(2),))
+    db.execute(
+        "INSERT INTO rejected_listings (cl_post_id, stage, reason_code, "
+        "rejected_at) VALUES (2, 'rule', 'x', %s)", (ts(40),))
+    db.commit()
+
+    assert client.get("/api/stats/scam-reasons",
+                       params={"window": "30d"}).json()["reasons"] == [
+        {"reason_code": "x", "count": 1}]
+    assert client.get("/api/stats/scam-reasons").json()["reasons"] == [
+        {"reason_code": "x", "count": 2}]
+
+
+def test_scam_reasons_empty_when_no_rejections(db):
+    assert client.get("/api/stats/scam-reasons").json()["reasons"] == []
+
+
 # --- gate-accuracy ----------------------------------------------------------
 
 def test_gate_accuracy_m1_escape_rate(db):

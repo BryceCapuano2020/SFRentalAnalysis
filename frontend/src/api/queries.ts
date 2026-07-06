@@ -30,6 +30,7 @@ import type {
   Paginated,
   PriceCutsResponse,
   ScamRateResponse,
+  ScamReasonsResponse,
   StatsFilter,
   TrendsResponse,
   VelocityResponse,
@@ -157,6 +158,18 @@ export function useScamRate(window: Window): UseQueryResult<ScamRateResponse> {
   return useQuery({
     queryKey: ['scam-rate', window],
     queryFn: () => api.scamRate({ window }),
+    staleTime: STALE,
+    placeholderData: keepPreviousData,
+  });
+}
+
+// SF-wide, all-time-since-launch — no window/hood/beds filter (mirrors
+// gateAccuracy below). Small + static enough that per-filter scoping isn't
+// worth the extra query params.
+export function useScamReasons(): UseQueryResult<ScamReasonsResponse> {
+  return useQuery({
+    queryKey: ['scam-reasons'],
+    queryFn: () => api.scamReasons(),
     staleTime: STALE,
     placeholderData: keepPreviousData,
   });

@@ -39,4 +39,27 @@ describe('AsyncState', () => {
     );
     expect(screen.getByText('Failed to load data')).toBeTruthy();
   });
+
+  it('falls back to a generic empty message by default', () => {
+    render(
+      <AsyncState isLoading={false} isError={false} isEmpty>
+        <div>content</div>
+      </AsyncState>,
+    );
+    expect(screen.getByText('No data for this selection')).toBeTruthy();
+  });
+
+  it('renders contextual copy when emptyMessage is provided', () => {
+    render(
+      <AsyncState
+        isLoading={false}
+        isError={false}
+        isEmpty
+        emptyMessage="Tracking since launch — check back soon."
+      >
+        <div>content</div>
+      </AsyncState>,
+    );
+    expect(screen.getByText('Tracking since launch — check back soon.')).toBeTruthy();
+  });
 });

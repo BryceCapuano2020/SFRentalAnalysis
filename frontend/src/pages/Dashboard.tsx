@@ -9,6 +9,7 @@ import { InfoTip } from '../components/InfoTip';
 import { MarketPulse } from '../components/MarketPulse';
 import { NegotiationClimate } from '../components/NegotiationClimate';
 import { NeighborhoodTable } from '../components/NeighborhoodTable';
+import { ScamDefense } from '../components/ScamDefense';
 import { KpiSkeleton } from '../components/Skeleton';
 import { AsyncState, Card, Stat } from '../components/ui';
 import {
@@ -30,6 +31,7 @@ import {
   useVelocity,
 } from '../api/queries';
 import { useFilters } from '../state/filters';
+import { SINCE_LAUNCH } from '../utils/copy';
 import { fmtInt, fmtPct, fmtUsd } from '../utils/format';
 import { bedsLabel } from '../utils/format';
 
@@ -205,6 +207,7 @@ export function Dashboard() {
               isLoading={trends.isLoading}
               isError={trends.isError}
               isEmpty={!trends.data?.series.length}
+              emptyMessage={`${SINCE_LAUNCH} — the rent trend fills in as daily snapshots accumulate. Check back soon.`}
               skeleton="chart"
               skeletonProps={{ height: 300 }}
             >
@@ -241,6 +244,8 @@ export function Dashboard() {
           </Card>
         </div>
       </section>
+
+      <ScamDefense />
 
       <section className="section">
         <div className="section-head">
@@ -334,6 +339,7 @@ export function Dashboard() {
               isLoading={velocity.isLoading}
               isError={velocity.isError}
               isEmpty={!velocity.data?.distribution.some((d) => d.count > 0)}
+              emptyMessage={`${SINCE_LAUNCH} — time-on-market fills in as listings begin to delist. Check back soon.`}
               skeleton="chart"
             >
               {velocityChartOption && (
@@ -383,6 +389,7 @@ export function Dashboard() {
                   (e) => e.price_cuts > 0 || e.reposts > 0,
                 )
               }
+              emptyMessage={`${SINCE_LAUNCH} — cuts and reposts accumulate as listings age. Check back soon.`}
               skeleton="chart"
             >
               {priceCutsChartOption && (

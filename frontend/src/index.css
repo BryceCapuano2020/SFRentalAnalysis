@@ -390,6 +390,17 @@ input:focus {
   color: var(--dim);
 }
 
+/* Scam self-defense — static checklist, tight line rhythm. */
+.defense-list {
+  margin: 4px 0;
+  padding: 0 0 0 18px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--dim);
+}
+.defense-list li + li { margin-top: 10px; }
+.defense-list strong { color: var(--ink); }
+
 /* Freshness indicator */
 .updated {
   display: flex;

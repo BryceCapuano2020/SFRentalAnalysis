@@ -157,6 +157,15 @@ describe('mockClient.scamRate', () => {
   });
 });
 
+describe('mockClient.scamReasons', () => {
+  it('returns a non-empty, count-descending ranked list', async () => {
+    const res = await mockClient.scamReasons();
+    expect(res.reasons.length).toBeGreaterThan(0);
+    const counts = res.reasons.map((r) => r.count);
+    expect(counts).toEqual([...counts].sort((a, b) => b - a));
+  });
+});
+
 describe('mockClient.listingDetail', () => {
   it('rejects an unknown id (simulated 404)', async () => {
     await expect(mockClient.listingDetail(123)).rejects.toThrow(/404/);

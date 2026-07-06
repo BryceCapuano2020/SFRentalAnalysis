@@ -13,6 +13,7 @@ import { InfoTip } from './InfoTip';
 import { AsyncState, Card } from './ui';
 import { useNegotiation } from '../api/queries';
 import { useFilters } from '../state/filters';
+import { SINCE_LAUNCH } from '../utils/copy';
 import type {
   NegotiationActiveCut,
   NegotiationBedsBucket,
@@ -67,6 +68,7 @@ export function NegotiationClimate() {
             isLoading={neg.isLoading}
             isError={neg.isError}
             isEmpty={!d?.time_to_delist.by_beds.length}
+            emptyMessage={`${SINCE_LAUNCH} — time-to-delist fills in as listings leave the market. Check back soon.`}
             skeleton="chart"
             skeletonProps={{ height: 244 }}
           >
@@ -93,6 +95,7 @@ export function NegotiationClimate() {
             isLoading={neg.isLoading}
             isError={neg.isError}
             isEmpty={!d?.time_to_delist.by_hood.length}
+            emptyMessage={`${SINCE_LAUNCH} — time-to-delist fills in as listings leave the market. Check back soon.`}
             skeleton="chart"
           >
             {d && <DelistByHood rows={d.time_to_delist.by_hood} />}
@@ -301,7 +304,8 @@ function CutWatch({
   if (isEmpty) {
     return (
       <div className="state cut-empty">
-        No price cuts observed yet — the tracker records every cut from here on.
+        {SINCE_LAUNCH} — no price cuts observed yet, but the tracker records
+        every one from here on. Check back soon.
       </div>
     );
   }

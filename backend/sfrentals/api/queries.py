@@ -513,6 +513,28 @@ def scam_rate(conn: psycopg.Connection, since: datetime | None) -> dict:
     return {"points": points, "overall_rate": overall}
 
 
+# Ranked reason codes for the "top scam patterns caught" panel. reason_code is
+# a short category label (e.g. "below_market_scam"), never listing text --
+# rejected_listings is content-free by design (DESIGN §6), so this is a plain
+# GROUP BY with no exposure risk.
+SCAM_REASONS_LIMIT = 8
+
+
+def scam_reasons(conn: psycopg.Connection, since: datetime | None) -> dict:
+    rows = conn.execute(
+        """
+        SELECT reason_code, count(*) AS n
+        FROM rejected_listings
+        WHERE (%(since)s::timestamptz IS NULL OR rejected_at >= %(since)s)
+        GROUP BY 1
+        ORDER BY n DESC, reason_code
+        LIMIT %(limit)s
+        """,
+        {"since": since, "limit": SCAM_REASONS_LIMIT},
+    ).fetchall()
+    return {"reasons": [{"reason_code": r, "count": n} for r, n in rows]}
+
+
 # Gate-accuracy proof window (§6 persistence tradeoff): a wrongful hide counts
 # as "proven legit" only once its live-recheck outcome has held for this long
 # past hidden_at -- a listing rechecked live the day after hiding it hasn't

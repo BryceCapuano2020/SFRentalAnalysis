@@ -133,6 +133,18 @@ export interface ScamRateResponse {
   overall_rate: number;
 }
 
+// Ranked, content-free rejection-reason counts (backend queries.scam_reasons)
+// for the "top scam patterns caught" panel — reason_code only, never listing
+// text (DESIGN §6).
+export interface ScamReasonBucket {
+  reason_code: string;
+  count: number;
+}
+
+export interface ScamReasonsResponse {
+  reasons: ScamReasonBucket[];
+}
+
 // M1/M2 gate-accuracy proof (backend queries.gate_accuracy): honesty check on
 // the scam filter itself, not just its rejection volume.
 export interface GateAccuracyResponse {
@@ -348,6 +360,7 @@ export interface ApiClient {
   budget(f: BudgetFilter): Promise<BudgetResponse>;
   priceCuts(f: Pick<StatsFilter, 'window'>): Promise<PriceCutsResponse>;
   scamRate(f: Pick<StatsFilter, 'window'>): Promise<ScamRateResponse>;
+  scamReasons(): Promise<ScamReasonsResponse>;
   gateAccuracy(): Promise<GateAccuracyResponse>;
   listings(f: ListingsFilter): Promise<Paginated<Listing>>;
   listingDetail(id: number): Promise<ListingDetail>;

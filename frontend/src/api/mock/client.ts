@@ -25,6 +25,7 @@ import type {
   Paginated,
   PriceCutsResponse,
   ScamRateResponse,
+  ScamReasonsResponse,
   StatsFilter,
   TrendPoint,
   TrendsResponse,
@@ -294,6 +295,24 @@ export const mockClient: ApiClient = {
       });
     }
     return delay({ points, overall_rate: +(sumRate / k).toFixed(4) });
+  },
+
+  // Content-free reason-code vocabulary — mirrors the backend's demo seed
+  // (seed_demo.py REASON_CODES) plus the two rule-stage codes.
+  async scamReasons(): Promise<ScamReasonsResponse> {
+    const rand = rng(53);
+    const codes = [
+      'below_market_scam',
+      'wire_fraud',
+      'duplicate_body',
+      'no_showing',
+      'price_too_low',
+      'above_price_cap',
+    ];
+    const reasons = codes
+      .map((reason_code) => ({ reason_code, count: Math.round(3 + rand() * 40) }))
+      .sort((a, b) => b.count - a.count);
+    return delay({ reasons });
   },
 
   async gateAccuracy(): Promise<GateAccuracyResponse> {

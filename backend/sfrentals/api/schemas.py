@@ -101,6 +101,17 @@ class ScamRateResponse(BaseModel):
     overall_rate: float
 
 
+class ScamReasonBucket(BaseModel):
+    reason_code: str
+    count: int
+
+
+# "Top scam patterns caught" -- content-free (rejected_listings carries no
+# listing text, DESIGN §6), so this is safe to publish as-is.
+class ScamReasonsResponse(BaseModel):
+    reasons: list[ScamReasonBucket]
+
+
 class GateAccuracyResponse(BaseModel):
     days: int
     m1_escape_rate: float          # scams we accepted that CL later caught

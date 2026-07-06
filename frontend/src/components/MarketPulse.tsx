@@ -8,6 +8,7 @@ import { AsyncState, Card } from './ui';
 import { supplyOption } from './charts/options';
 import { useMarketStats } from '../api/queries';
 import type { MarketAmenity, MarketBedsBucket, MarketCoverage } from '../api/types';
+import { SINCE_LAUNCH } from '../utils/copy';
 import { ladderScale, sizeLabel, visiblePremiums } from '../utils/market';
 import {
   fmtInt,
@@ -60,6 +61,7 @@ export function MarketPulse() {
             isLoading={market.isLoading}
             isError={market.isError}
             isEmpty={!d?.supply.some((p) => p.new_count || p.delisted_count)}
+            emptyMessage={`${SINCE_LAUNCH} — new vs. delisted volume fills in day by day. Check back soon.`}
             skeleton="chart"
             skeletonProps={{ height: 300 }}
           >
@@ -210,7 +212,7 @@ function Coverage({ coverage }: { coverage: MarketCoverage }) {
       ))}
       <span className="cov-note">
         {accruing
-          ? 'data accruing — coverage grows as inventory churns'
+          ? `${SINCE_LAUNCH.toLowerCase()} — coverage grows as inventory churns`
           : `over ${fmtInt(coverage.active_total)} active listings`}
       </span>
     </div>
@@ -223,7 +225,9 @@ function AmenityPremiums({ amenities }: { amenities: MarketAmenity[] }) {
   const rows = visiblePremiums(amenities);
   if (!rows.length) {
     return (
-      <div className="state">Premiums accrue as amenity coverage grows</div>
+      <div className="state">
+        {SINCE_LAUNCH} — premiums fill in as amenity coverage grows
+      </div>
     );
   }
   const maxAbs = Math.max(...rows.map((r) => Math.abs(r.delta)), 1);
