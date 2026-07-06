@@ -25,11 +25,11 @@ const SF_CENTER: [number, number] = [-122.444, 37.759];
 const EMPTY_FC: FeatureCollection = { type: 'FeatureCollection', features: [] };
 
 // CARTO light raster — fits the paper theme; free with OSM+CARTO attribution.
-// `glyphs` is required for the cluster-count symbol layer's text-field; the
-// MapLibre demo tiles font endpoint is free and needs no key.
+// No `glyphs` endpoint: that's only needed for symbol-layer text, and text
+// labels would require a third-party (or self-hosted) font server. Cluster
+// density is conveyed by circle size/color instead (see `clusters` layer).
 const BASEMAP: StyleSpecification = {
   version: 8,
-  glyphs: 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf',
   sources: {
     carto: {
       type: 'raster',
@@ -49,6 +49,15 @@ const escapeHtml = (s: string) =>
 interface Hover {
   name: string;
   median: number | null;
+  x: number;
+  y: number;
+}
+
+// Exact cluster count on hover — no `text-field`/symbol layer (and thus no
+// glyphs endpoint) needed; the circle's size/color step already conveys
+// relative density at a glance.
+interface ClusterHover {
+  count: number;
   x: number;
   y: number;
 }
@@ -138,6 +147,7 @@ export function MapView() {
 
   const [showChoropleth, setShowChoropleth] = useState(true);
   const [hover, setHover] = useState<Hover | null>(null);
+  const [clusterHover, setClusterHover] = useState<ClusterHover | null>(null);
   const [ready, setReady] = useState(false);
 
   const mapEl = useRef<HTMLDivElement>(null);
@@ -210,17 +220,6 @@ export function MapView() {
         },
       });
       map.addLayer({
-        id: 'cluster-count',
-        type: 'symbol',
-        source: 'listings',
-        filter: ['has', 'point_count'],
-        layout: {
-          'text-field': ['get', 'point_count_abbreviated'],
-          'text-size': 12,
-        },
-        paint: { 'text-color': '#ffffff' },
-      });
-      map.addLayer({
         id: 'unclustered-point',
         type: 'circle',
         source: 'listings',
@@ -272,6 +271,16 @@ export function MapView() {
       map.on('mouseleave', 'clusters', setCursor(''));
       map.on('mouseenter', 'unclustered-point', setCursor('pointer'));
       map.on('mouseleave', 'unclustered-point', setCursor(''));
+
+      // No symbol layer/glyphs for an on-map count label — surface the exact
+      // point_count via the same hover-tip affordance the hood choropleth
+      // uses below, keyed on the layer's own `point_count` property.
+      map.on('mousemove', 'clusters', (e: MapLayerMouseEvent) => {
+        const p = e.features?.[0]?.properties as Record<string, unknown> | undefined;
+        if (!p) return;
+        setClusterHover({ count: Number(p.point_count ?? 0), x: e.point.x, y: e.point.y });
+      });
+      map.on('mouseleave', 'clusters', () => setClusterHover(null));
 
       map.on('mousemove', 'hood-fill', (e: MapLayerMouseEvent) => {
         const p = e.features?.[0]?.properties as Record<string, unknown> | undefined;
@@ -448,6 +457,15 @@ export function MapView() {
             <div className="mt-median mono">
               {hover.median == null ? 'No data' : `${fmtUsd(hover.median)}/mo`}
             </div>
+          </div>
+        )}
+
+        {clusterHover && (
+          <div
+            className="map-tip"
+            style={{ left: clusterHover.x + 14, top: clusterHover.y + 14 }}
+          >
+            <div className="mt-name">{clusterHover.count} listings</div>
           </div>
         )}
       </div>
