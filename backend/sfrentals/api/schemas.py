@@ -231,8 +231,8 @@ class Neighborhood(BaseModel):
 # --- market overview -------------------------------------------------------
 
 class MarketBedsBucket(BaseModel):
-    beds: int            # 3 = the "3+" bucket
-    label: str           # "0" | "1" | "2" | "3+"
+    beds: int            # 5 = the "5+" bucket
+    label: str           # "0" | "1" | "2" | "3" | "4" | "5+"
     count: int
     p10: int
     p25: int

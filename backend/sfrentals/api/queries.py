@@ -91,6 +91,20 @@ NOT_HIDDEN_SQL = "l.hidden_at IS NULL"
 # Signed % of the latest decrease; NULL for non-cut rows so they sort NULLS LAST.
 _CUT_PCT = "CASE WHEN cu.price < cu.prev THEN (cu.price - cu.prev)::float / cu.prev END"
 
+# Beds bucket for every ANALYTICS/DISPLAY beds-grouping: 0,1,2,3,4 verbatim;
+# 5,6,7 (sparse) collapse into one "5+" bucket. Single source of truth for both
+# the SQL grouping expression and its display label — frontend mirrors this
+# contract exactly. NEVER applied to comps.py's median CTEs (hood/citywide beds
+# medians feed the scam gate; pooling 5/6/7 there would change gate behavior)
+# or the per-listing vs_market computation, which stay on raw beds.
+BEDS_BUCKET_SQL = "LEAST(beds, 5)"
+
+
+def beds_bucket_label(b: int) -> str:
+    """Display label for a BEDS_BUCKET_SQL value: "5+" for the collapsed
+    bucket (b == 5), else the plain integer."""
+    return "5+" if b == 5 else str(b)
+
 _SORT_COLS = {
     "price": "l.price",
     "beds": "l.beds",
@@ -154,14 +168,14 @@ def trends(conn: psycopg.Connection, hood: int | None, beds: int | None,
     )
     rows = conn.execute(
         f"""
-        SELECT beds, day,
+        SELECT {BEDS_BUCKET_SQL} AS beds, day,
                percentile_cont(0.25) WITHIN GROUP (ORDER BY price) AS p25,
                percentile_cont(0.50) WITHIN GROUP (ORDER BY price) AS median,
                percentile_cont(0.75) WITHIN GROUP (ORDER BY price) AS p75,
                count(*) AS n
         FROM ({dedup_sql}) deduped
-        GROUP BY beds, day
-        ORDER BY beds, day
+        GROUP BY {BEDS_BUCKET_SQL}, day
+        ORDER BY {BEDS_BUCKET_SQL}, day
         """,
         {"hood": hood, "beds": beds, "since": since},
     ).fetchall()
@@ -361,9 +375,9 @@ def budget(conn: psycopg.Connection, max_price: int, beds: int | None) -> dict:
         f"{comps.ACTIVE_PRICED_SQL} AND beds IS NOT NULL AND {beds_filter}")
     beds_mix = conn.execute(
         f"""
-        SELECT beds, count(*) FROM ({beds_mix_dedup}) deduped
+        SELECT {BEDS_BUCKET_SQL} AS beds, count(*) FROM ({beds_mix_dedup}) deduped
         WHERE price <= %(max)s
-        GROUP BY beds ORDER BY beds
+        GROUP BY {BEDS_BUCKET_SQL} ORDER BY {BEDS_BUCKET_SQL}
         """,
         p,
     ).fetchall()
@@ -403,8 +417,8 @@ def inventory(conn: psycopg.Connection, hood: int | None,
         f"AND {hood_beds_filter}")
     rows = conn.execute(
         f"""
-        SELECT beds, count(*) FROM ({counts_dedup}) deduped
-        GROUP BY beds ORDER BY beds
+        SELECT {BEDS_BUCKET_SQL} AS beds, count(*) FROM ({counts_dedup}) deduped
+        GROUP BY {BEDS_BUCKET_SQL} ORDER BY {BEDS_BUCKET_SQL}
         """,
         p,
     ).fetchall()
@@ -647,9 +661,10 @@ def negotiation(conn: psycopg.Connection, hood: int | None,
     by_beds = [
         {"beds": b, "median_days": round(m, 1) if m is not None else None, "n": n}
         for b, m, n in conn.execute(
-            _NEG_DTD_CTE + """
-            SELECT beds, percentile_cont(0.5) WITHIN GROUP (ORDER BY dtd), count(*)
-            FROM d GROUP BY beds ORDER BY beds
+            _NEG_DTD_CTE + f"""
+            SELECT {BEDS_BUCKET_SQL} AS beds,
+                   percentile_cont(0.5) WITHIN GROUP (ORDER BY dtd), count(*)
+            FROM d GROUP BY {BEDS_BUCKET_SQL} ORDER BY {BEDS_BUCKET_SQL}
             """, p).fetchall()
     ]
     by_hood = [
@@ -1180,10 +1195,6 @@ _AMENITY_PREDICATES: dict[str, str] = {
     "no_smoking": "attrs ? 'no_smoking'",
 }
 
-# beds bucket: 0,1,2 verbatim; 3+ collapses larger units. SQL + display label.
-_BEDS_BUCKET = "CASE WHEN beds >= 3 THEN 3 ELSE beds END"
-
-
 def _weighted_median(pairs: list[tuple[float, float | None]]) -> int | None:
     """Weighted mean of per-bucket medians (weight, median); None-median and
     zero-weight buckets skipped. Used to beds-standardize amenity price gaps."""
@@ -1259,7 +1270,7 @@ def market(conn: psycopg.Connection) -> dict:
               WHERE repost_group_id IS NOT NULL AND hidden_at IS NULL GROUP BY 1
             )
             SELECT
-              GROUPING({_BEDS_BUCKET}) AS rolled_up, {_BEDS_BUCKET} AS bucket,
+              GROUPING({BEDS_BUCKET_SQL}) AS rolled_up, {BEDS_BUCKET_SQL} AS bucket,
               count(*) AS active_total,
               count(*) FILTER (WHERE price IS NOT NULL) AS priced_total,
               percentile_cont(0.10) WITHIN GROUP (ORDER BY price)
@@ -1284,7 +1295,7 @@ def market(conn: psycopg.Connection) -> dict:
             FROM listings l
             LEFT JOIN g ON g.repost_group_id = l.repost_group_id
             WHERE l.delisted_at IS NULL AND l.hidden_at IS NULL
-            GROUP BY GROUPING SETS ((), ({_BEDS_BUCKET}))
+            GROUP BY GROUPING SETS ((), ({BEDS_BUCKET_SQL}))
             ORDER BY bucket
             """
         ).fetchall()
@@ -1304,7 +1315,7 @@ def market(conn: psycopg.Connection) -> dict:
                    and r["priced_total"] > 0]
 
     by_beds = [
-        {"beds": r["bucket"], "label": "3+" if r["bucket"] == 3 else str(r["bucket"]),
+        {"beds": r["bucket"], "label": beds_bucket_label(r["bucket"]),
          "count": r["priced_total"], "p10": round(r["p10"]), "p25": round(r["p25"]),
          "median": round(r["median"]), "p75": round(r["p75"]), "p90": round(r["p90"])}
         for r in bucket_rows

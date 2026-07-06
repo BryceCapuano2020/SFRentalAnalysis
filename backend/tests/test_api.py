@@ -119,6 +119,19 @@ def test_trends_all_beds_gives_series_per_bed(db):
     assert sorted(s["beds"] for s in r["series"]) == [0, 1, 2]
 
 
+def test_trends_collapses_5_plus_bucket(db):
+    h = hoods(db)[0]
+    ins(db, 1, h, price=6000, beds=5, seen=2)
+    ins(db, 2, h, price=8000, beds=6, seen=2)
+    ins(db, 3, h, price=3000, beds=1, seen=2)
+    db.commit()
+    r = client.get("/api/stats/trends").json()
+    series = {s["beds"]: s for s in r["series"]}
+    assert sorted(series) == [1, 5]                     # 5br + 6br share bucket 5
+    p = series[5]["points"][0]
+    assert p["n"] == 2 and p["median"] == 7000
+
+
 def _pacific_evening_utc_tomorrow() -> tuple[datetime, str]:
     """An instant at 11pm APP_TZ (Pacific) -- already tomorrow in UTC (PDT/PST
     is UTC-7/-8, so 23:00 + 7h or 8h rolls into the next UTC calendar day).
@@ -360,6 +373,16 @@ def test_inventory_median_null_when_empty(db):
     assert r["counts"] == [] and r["median_rent"] is None
 
 
+def test_inventory_collapses_5_plus_bucket(db):
+    h = hoods(db)[0]
+    ins(db, 1, h, beds=5, price=8000, seen=1)
+    ins(db, 2, h, beds=6, price=9000, seen=1)
+    ins(db, 3, h, beds=1, price=3000, seen=1)
+    db.commit()
+    r = client.get("/api/stats/inventory").json()
+    assert {c["beds"]: c["count"] for c in r["counts"]} == {1: 1, 5: 2}
+
+
 # --- budget ---------------------------------------------------------------
 
 def test_budget_affordability_share_and_hoods(db):
@@ -420,6 +443,16 @@ def test_budget_collapses_repost_group_to_one_unit(db):
     db.commit()
     r = client.get("/api/stats/budget", params={"max_price": 3500}).json()
     assert r["total_active"] == 2 and r["affordable"] == 1      # not 4 / 3
+
+
+def test_budget_beds_mix_collapses_5_plus_bucket(db):
+    a = hoods(db)[0]
+    ins(db, 1, a, price=3000, beds=5, seen=1)
+    ins(db, 2, a, price=3000, beds=6, seen=1)
+    ins(db, 3, a, price=3000, beds=1, seen=1)
+    db.commit()
+    r = client.get("/api/stats/budget", params={"max_price": 3500}).json()
+    assert {c["beds"]: c["count"] for c in r["beds_mix"]} == {1: 1, 5: 2}
 
 
 def test_budget_requires_positive_price(db):
@@ -1095,9 +1128,12 @@ def test_market_by_beds_percentiles_and_bucket(db):
     # beds=1: five known prices → exact percentile_cont.
     for i, p in enumerate((2000, 2500, 3000, 3500, 4000)):
         ins(db, 10 + i, a, price=p, beds=1, seen=1)
-    # beds 3 and 5 collapse into the "3+" bucket.
+    # beds 3 and 4 are now DISTINCT buckets (no longer collapsed).
     ins(db, 30, a, price=6000, beds=3, seen=1)
+    ins(db, 32, a, price=6500, beds=4, seen=1)
+    # beds 5 and 6 collapse into the "5+" bucket.
     ins(db, 31, a, price=8000, beds=5, seen=1)
+    ins(db, 33, a, price=10000, beds=6, seen=1)
     ins(db, 40, a, price=9999, beds=1, seen=9, delisted=1)   # delisted → excluded
     db.commit()
 
@@ -1105,8 +1141,10 @@ def test_market_by_beds_percentiles_and_bucket(db):
     by = {b["label"]: b for b in r["by_beds"]}
     assert by["1"]["count"] == 5
     assert (by["1"]["p10"], by["1"]["median"], by["1"]["p90"]) == (2200, 3000, 3800)
-    assert by["3+"]["beds"] == 3 and by["3+"]["count"] == 2      # 3br + 5br collapsed
-    assert by["3+"]["median"] == 7000
+    assert by["3"]["beds"] == 3 and by["3"]["count"] == 1        # distinct, not collapsed
+    assert by["4"]["beds"] == 4 and by["4"]["count"] == 1        # distinct, not collapsed
+    assert by["5+"]["beds"] == 5 and by["5+"]["count"] == 2      # 5br + 6br collapsed
+    assert by["5+"]["median"] == 9000
 
 
 def test_market_supply_last_14_days(db):

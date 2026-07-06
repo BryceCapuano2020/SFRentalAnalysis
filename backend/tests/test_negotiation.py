@@ -55,6 +55,19 @@ def test_negotiation_hood_filter(db):
     assert hoods_out == {a}                # other hood excluded by the filter
 
 
+def test_negotiation_dtd_collapses_5_plus_bucket(db):
+    a = hoods(db)[0]
+    seed_delist_norm(db, a, beds=5, n=3, start=40, delisted=30)   # dtd = 10d each
+    seed_delist_norm(db, a, beds=6, n=2, start=50, delisted=30, first=250)  # dtd = 20d each
+    db.commit()
+    refresh_matviews()
+
+    r = client.get("/api/stats/negotiation").json()
+    by_beds = {b["beds"]: b for b in r["time_to_delist"]["by_beds"]}
+    assert by_beds[5]["n"] == 5                            # 3 (beds=5) + 2 (beds=6)
+    assert abs(by_beds[5]["median_days"] - 10) < 0.5        # median{10,10,10,20,20}
+
+
 def test_negotiation_dtd_excludes_outage_inflated_delist(db):
     """A delist whose last-observed-present timestamp trails delisted_at by a
     scraper-outage-sized gap must not pollute the time-to-delist median
