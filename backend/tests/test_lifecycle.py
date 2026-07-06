@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import psycopg
 import pytest
 
-from sfrentals import comps, persist
+from sfrentals import comps, persist, sweep
 from sfrentals.api import queries
 from sfrentals.config import settings
 from sfrentals.geo import neighborhoods
@@ -874,6 +874,54 @@ def test_ingest_reject_and_sweep_hide_land_in_separate_counters(db, monkeypatch)
         "SELECT rejected_rule, rejected_regate FROM scrape_runs WHERE id=%s",
         (res.run_id,),
     ).fetchone() == (1, 1)
+
+
+def test_ingest_below_market_reject_matches_sweep_twin(db, monkeypatch):
+    # An ingest-time below_market_scam reject must land EXACTLY like its
+    # sweep-time twin (regate.regate_below_market): hidden_reason
+    # 'below_market_scam' with NO 'quarantine:' prefix -- unlike every other
+    # rule-stage hard reject, which IS quarantined. That makes it exoneration-
+    # eligible and counted in gate_accuracy's M2, instead of silently and
+    # permanently purged (maintenance.purge_expired_quarantine) unmeasured.
+    for i, price in enumerate([4500, 4600, 4400, 4700]):  # mature hood_a comps
+        _persist(db, mk(pid=10 + i, price=price, beds=1))
+    db.execute("UPDATE listings SET repost_group_id = NULL")  # keep comps ungrouped
+    db.commit()  # run_cycle opens its own connection; commit so it sees the comps
+
+    # 1000 (>= GATE_PRICE_MIN, so implausible_price never intercepts it) is
+    # <= 25% of the 4550 hood median (1137.5) -> below_market_scam auto-reject.
+    item = IndexItem(cl_post_id=1, subarea="sfc", url="u/1", price=1000)
+    parsed = ParsedListing(cl_post_id=1, subarea="sfc", url="u/1", title="Sunny 1BR",
+                           body="hardwood floors quiet street", price=1000,
+                           beds=1, baths=1.0, lat=37.7749, lng=-122.4194, image_count=2)
+    monkeypatch.setattr(index, "fetch", lambda client: [item])
+    monkeypatch.setattr(detail, "classify_removal", lambda code, html: detail.UNKNOWN)
+    monkeypatch.setattr(detail, "parse", lambda html, it: parsed)
+    monkeypatch.setattr(pipeline, "_capture_images", lambda *a, **k: ([], 0))
+
+    client = _FakeClient({"u/1": (200, "<html></html>")})
+    res = pipeline.run_cycle(client=client, backend=_CleanBackend())
+
+    assert res.rejected_rule == 1 and res.new == 0
+    row = db.execute(
+        "SELECT hidden_at IS NOT NULL, hidden_reason FROM listings WHERE cl_post_id=1"
+    ).fetchone()
+    assert row == (True, "below_market_scam")  # NOT 'quarantine:below_market_scam'
+    assert db.execute(
+        "SELECT stage, reason_code FROM rejected_listings WHERE cl_post_id=1"
+    ).fetchone() == ("rule", "below_market_scam")
+
+    # Counted in M2 -- unlike a quarantine row, which gate_accuracy excludes.
+    assert queries.gate_accuracy(db, days=90)["m2_hidden_non_flagged"] == 1
+
+    # Exonerable: the hood median falls enough that 1000 is no longer <= 25%
+    # of it (the price fact the reject was based on is gone).
+    for pid, price in zip([10, 11, 12, 13], [1200, 1250, 1150, 1300]):
+        db.execute("UPDATE listings SET price = %s WHERE cl_post_id = %s", (price, pid))
+    assert sweep.exonerate_hidden(db) == [1]
+    assert db.execute(
+        "SELECT hidden_at IS NULL, exonerated_at IS NOT NULL FROM listings WHERE cl_post_id=1"
+    ).fetchone() == (True, True)
 
 
 def test_llm_reject_never_stored(db, monkeypatch):

@@ -5,7 +5,8 @@ from __future__ import annotations
 import psycopg
 
 from .. import comps
-from ..scam.rules import BELOW_MARKET_REJECT_FACTOR, COMP_MIN_SAMPLE, Comp
+from ..scam.rules import (BELOW_MARKET_REJECT_FACTOR, BELOW_MARKET_SCAM_REASON,
+                          COMP_MIN_SAMPLE, Comp)
 from .lifecycle import hide_listings
 
 
@@ -72,4 +73,4 @@ def regate_below_market(conn: psycopg.Connection) -> list[int]:
         """,
         {"comp_min": COMP_MIN_SAMPLE, "reject_factor": BELOW_MARKET_REJECT_FACTOR},
     ).fetchall()
-    return hide_listings(conn, [r[0] for r in rows], "below_market_scam")
+    return hide_listings(conn, [r[0] for r in rows], BELOW_MARKET_SCAM_REASON)

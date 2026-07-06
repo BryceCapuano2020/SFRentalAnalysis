@@ -42,8 +42,9 @@ from .models import ParsedListing
 from .scam import fingerprint, gate, rules
 from .scam.rules import (BELOW_MARKET_AMBIGUOUS_FACTOR,
                          BELOW_MARKET_CITYWIDE_FACTOR,
-                         BELOW_MARKET_REJECT_FACTOR, COMP_CITYWIDE_MIN_SAMPLE,
-                         COMP_MIN_SAMPLE, FARM_PRICE_SPREAD)
+                         BELOW_MARKET_REJECT_FACTOR, BELOW_MARKET_SCAM_REASON,
+                         COMP_CITYWIDE_MIN_SAMPLE, COMP_MIN_SAMPLE,
+                         FARM_PRICE_SPREAD)
 
 log = structlog.get_logger(__name__)
 
@@ -357,7 +358,7 @@ def exonerate_hidden(conn: psycopg.Connection) -> list[int]:
     winners: list[int] = []
     for pid, reason, hidden_at, outcome, rechecked_at, nid, beds, price \
             in persist.exoneration_candidates(conn):
-        if reason == "below_market_scam":
+        if reason == BELOW_MARKET_SCAM_REASON:
             if price is None or beds is None:
                 continue  # can't recompute without both; leave hidden
             comp = persist.comp_median(conn, nid, beds, COMP_MIN_SAMPLE,

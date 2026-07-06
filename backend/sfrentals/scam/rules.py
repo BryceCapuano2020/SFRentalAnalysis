@@ -187,6 +187,13 @@ COMP_MIN_SAMPLE = 4
 COMP_CITYWIDE_MIN_SAMPLE = 8
 BELOW_MARKET_AMBIGUOUS_FACTOR = 0.40  # price < 40% of HOOD median → LLM decides
 BELOW_MARKET_REJECT_FACTOR = 0.25     # price <= 25% of HOOD median → auto-reject
+# Shared reason code with regate.regate_below_market (the sweep-time re-run of
+# this same rule): keeping the literal identical, unprefixed, lets the ingest-
+# time reject flow through the same hide_listings/exoneration/gate_accuracy
+# path as its sweep twin, rather than the 'quarantine:'-prefixed dead end other
+# rule-stage rejects get (persist.quarantine_listings) — a false-positive below-
+# market reject must be as recoverable as one caught a cycle later.
+BELOW_MARKET_SCAM_REASON = "below_market_scam"
 # Citywide-fallback comps get ONE tier and NEVER auto-reject: a legitimately
 # cheap hood (Bayview) sits far under the citywide median with zero fraud, so a
 # reject would mass-delete real listings. 50% is the split: the $1,585 Mission
@@ -285,7 +292,7 @@ def evaluate(listing: ParsedListing, comp: Comp | None = None) -> RuleResult:
                 return RuleResult("ambiguous", "below_market_citywide")
         else:
             if listing.price <= BELOW_MARKET_REJECT_FACTOR * comp.median:
-                return RuleResult("reject", "below_market_scam")
+                return RuleResult("reject", BELOW_MARKET_SCAM_REASON)
             if listing.price < BELOW_MARKET_AMBIGUOUS_FACTOR * comp.median:
                 return RuleResult("ambiguous", "below_market_review")
 

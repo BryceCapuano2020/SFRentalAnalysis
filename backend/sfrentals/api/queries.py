@@ -440,12 +440,17 @@ def gate_accuracy(conn: psycopg.Connection, days: int = 30) -> dict:
     hasn't gotten to it yet" stops being a plausible excuse)?
 
     Quarantine rows (``hidden_reason LIKE 'quarantine:%'`` -- DESIGN §6
-    ingest-reject audit copies) are excluded from M2's cohort: M2 measures
-    false positives from the SWEEP's own hides, and mixing in ingest-time rule
-    rejects would muddy that read. Their recheck outcomes still feed the
-    hidden-recheck pass itself (persist.hidden_needing_recheck has no reason
-    filter) -- this is that data's future hard-reject FP audit, just not
-    folded into M2.
+    ingest-reject audit copies of hard rule rejects other than below-market)
+    are excluded from M2's cohort: those are rule-stage hard rejects with no
+    per-row recheck signal to prove or disprove, so folding them in would just
+    dilute the rate with an untested reason class. Their recheck outcomes
+    still feed the hidden-recheck pass itself (persist.hidden_needing_recheck
+    has no reason filter) -- this is that data's future hard-reject FP audit,
+    just not folded into M2. ``below_market_scam`` is deliberately NOT
+    quarantine-prefixed whether it fires at ingest or in the sweep (pipeline.py
+    / regate.regate_below_market share the same unprefixed reason string), so
+    it IS counted here regardless of which pass caught it -- the two are the
+    same rule and should read as one false-positive-rate signal.
     """
     since = datetime.now(timezone.utc) - timedelta(days=days)
     m1_num, m1_den = conn.execute(

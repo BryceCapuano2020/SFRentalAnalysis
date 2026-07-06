@@ -382,6 +382,7 @@ def _persist_cycle(dsn: str | None, run_id: int, res: CycleResult, backend,
 
         persisted_ids: list[int] = []
         quarantine_reasons: dict[int, str] = {}  # id -> rule reason_code, this cycle's rule-rejects
+        below_market_ids: list[int] = []  # ingest-time below_market_scam: hidden like its sweep twin, not quarantined (see below)
         for parsed, verdict in zip(g.parsed_list, g.verdicts):
             if verdict.decision == "reject":
                 persist.record_rejected(conn, parsed.cl_post_id, verdict)
@@ -393,6 +394,17 @@ def _persist_cycle(dsn: str | None, run_id: int, res: CycleResult, backend,
                     # recoverable for quarantine_ttl_days, then hard-deleted
                     # (maintenance.purge_expired_quarantine). LLM-stage rejects
                     # are unaffected: never stored, as before.
+                    #
+                    # below_market_scam is the one exception: it's the same
+                    # comps rule regate.regate_below_market re-runs every sweep,
+                    # just evaluated a cycle earlier. Quarantining it would make
+                    # an identical judgment invisible to gate_accuracy's M2 and
+                    # permanently unrecoverable (TTL purge) when caught at
+                    # ingest, but auditable and self-healing when caught a
+                    # cycle later — so route it through the plain, unprefixed
+                    # 'below_market_scam' hide instead, below, matching the
+                    # sweep twin exactly (same reason string sweep.exonerate_
+                    # hidden already special-cases).
                     body_simhash = fingerprint.simhash64(parsed.body or "")
                     hood_id = g.hoods[parsed.cl_post_id]
                     sig = g.sigs[parsed.cl_post_id]
@@ -400,7 +412,10 @@ def _persist_cycle(dsn: str | None, run_id: int, res: CycleResult, backend,
                     persist.upsert_listing(conn, parsed, hood_id, sig, group_id,
                                            body_simhash, [])  # no image budget spent
                     persisted_ids.append(parsed.cl_post_id)  # present this cycle
-                    quarantine_reasons[parsed.cl_post_id] = verdict.reason_code
+                    if verdict.reason_code == rules.BELOW_MARKET_SCAM_REASON:
+                        below_market_ids.append(parsed.cl_post_id)
+                    else:
+                        quarantine_reasons[parsed.cl_post_id] = verdict.reason_code
                 else:
                     res.rejected_llm += 1
                 continue
@@ -424,6 +439,7 @@ def _persist_cycle(dsn: str | None, run_id: int, res: CycleResult, backend,
         # keeps a freshly persisted rule-reject from being momentarily visible
         # to this same cycle's regate/ring/band passes.
         persist.quarantine_listings(conn, quarantine_reasons)
+        persist.hide_listings(conn, below_market_ids, rules.BELOW_MARKET_SCAM_REASON)
 
         # Lifecycle: delist removed listings outright (reason in hand); sweep
         # absent actives, then persist the delist-reason recheck gathered

@@ -177,7 +177,13 @@ def quarantine_listings(conn: psycopg.Connection, reasons: dict[int, str]) -> li
     second (conflicting, no-op) 'retro' row would misrepresent the reject
     stage. Purged after ``settings.quarantine_ttl_days`` by
     ``maintenance.purge_expired_quarantine``. Idempotent; returns ids newly
-    quarantined."""
+    quarantined.
+
+    ``below_market_scam`` never reaches here -- pipeline.py routes it through
+    ``hide_listings`` instead (unprefixed, same reason as its sweep-time twin
+    ``regate.regate_below_market``), so it stays exoneration-eligible and
+    counted in gate_accuracy's M2 rather than falling into this reject-and-
+    forget path."""
     if not reasons:
         return []
     rows = conn.execute(
@@ -331,7 +337,10 @@ def exoneration_candidates(conn: psycopg.Connection) -> list[tuple]:
     clears it, so that row can never re-enter this query), and quarantine rows
     (``hidden_reason LIKE 'quarantine:%'`` -- DESIGN §6 ingest-reject audit
     copies, not a sweep hide to appeal; they self-resolve via TTL purge, not
-    exoneration). Oldest-hidden first; the reason-specific criteria and the
+    exoneration). ``below_market_scam`` is deliberately NOT quarantine-prefixed
+    (see ``quarantine_listings``), so it's never excluded by this filter --
+    ingest-time and sweep-time below-market hides are equally eligible here.
+    Oldest-hidden first; the reason-specific criteria and the
     per-cycle cap are the caller's job. Returns (cl_post_id, hidden_reason,
     hidden_at, hidden_recheck_outcome, hidden_rechecked_at, neighborhood_id,
     beds, price)."""
