@@ -5,8 +5,10 @@
 // cuts accrue — panels light up automatically.
 
 import { Link } from 'react-router-dom';
+import type { ReactNode } from 'react';
 import type { EChartsOption } from 'echarts';
 import { Chart } from './Chart';
+import { InfoTip } from './InfoTip';
 import { AsyncState, Card } from './ui';
 import { useNegotiation } from '../api/queries';
 import { useFilters } from '../state/filters';
@@ -47,7 +49,17 @@ export function NegotiationClimate() {
       <div className="grid">
         <Card
           title="Time to delist · by beds"
-          sub="median days before delisting · bar length √-scaled"
+          sub={
+            <>
+              median days before delisting · bar length √-scaled
+              <InfoTip label="Why might this run low?" to="/methodology">
+                Only counts listings that have already delisted —
+                still-active ones aren&apos;t included, understating typical
+                time-to-rent. Scraping gaps can also stretch a listing&apos;s
+                apparent days on market.
+              </InfoTip>
+            </>
+          }
           span={4}
         >
           <AsyncState
@@ -63,7 +75,17 @@ export function NegotiationClimate() {
 
         <Card
           title="Time to delist · by neighborhood"
-          sub="top areas by sample · median days · bar length √-scaled"
+          sub={
+            <>
+              top areas by sample · median days · bar length √-scaled
+              <InfoTip label="Why might this run low?" to="/methodology">
+                Only counts listings that have already delisted —
+                still-active ones aren&apos;t included, understating typical
+                time-to-rent. Scraping gaps can also stretch a listing&apos;s
+                apparent days on market.
+              </InfoTip>
+            </>
+          }
           span={8}
         >
           <AsyncState
@@ -116,7 +138,15 @@ function NegTiles({
       <Tile
         label="First price cut"
         value={first.median_days != null ? `${first.median_days}d` : '—'}
-        sub={first.n ? `median · ${fmtInt(first.n)} cuts` : 'no cuts yet'}
+        sub={
+          <>
+            {first.n ? `median · ${fmtInt(first.n)} cuts` : 'no cuts yet'}
+            <InfoTip label="Why might this run high?" to="/methodology">
+              Detected between consecutive scrapes — a gap in scraping can
+              delay when a cut is observed, inflating this figure.
+            </InfoTip>
+          </>
+        }
       />
       <Tile
         label="Active cuts"
@@ -127,7 +157,15 @@ function NegTiles({
   );
 }
 
-function Tile({ label, value, sub }: { label: string; value: string; sub: string }) {
+function Tile({
+  label,
+  value,
+  sub,
+}: {
+  label: string;
+  value: string;
+  sub: ReactNode;
+}) {
   return (
     <div className="pulse-tile">
       <div className="metric-label">{label}</div>

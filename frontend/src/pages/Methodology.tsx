@@ -70,6 +70,22 @@ export function Methodology() {
 
       <section className="section">
         <div className="section-head">
+          <div className="eyebrow">Time on market</div>
+          <h2 className="section-title">Days-on-market understates true tenancy length</h2>
+        </div>
+        <p>
+          Time-on-market is measured among listings that have already left
+          the market — still-active listings aren&apos;t counted, so the
+          published median understates how long a typical unit actually
+          takes to rent, more so for slower-moving segments. Because
+          delisting is inferred from a listing disappearing across several
+          scrape cycles, a gap in scraping can also make some listings look
+          like they lingered longer than they did.
+        </p>
+      </section>
+
+      <section className="section">
+        <div className="section-head">
           <div className="eyebrow">Sample size</div>
           <h2 className="section-title">Thin samples are suppressed, not faked</h2>
         </div>

@@ -112,7 +112,21 @@ export function Dashboard() {
                 value={fmtInt(totalInventory)}
                 sub="listings on market"
               />
-              <Stat label="Days on market" value={domLabel} sub={domSub} />
+              <Stat
+                label="Days on market"
+                value={domLabel}
+                sub={
+                  <>
+                    {domSub}
+                    <InfoTip label="Why might this run low?" to="/methodology">
+                      Only counts listings that have already delisted —
+                      still-active ones aren&apos;t included, understating
+                      typical time-to-rent. Scraping gaps can also stretch a
+                      listing&apos;s apparent days on market.
+                    </InfoTip>
+                  </>
+                }
+              />
               <Stat
                 label="Scam rate"
                 value={scamPct}
@@ -253,11 +267,19 @@ export function Dashboard() {
           <Card
             title="Market velocity"
             sub={
-              medianDom == null
-                ? ''
-                : medianDom === 0
-                  ? 'median < 7d on market'
-                  : `median ${medianDom}d on market`
+              <>
+                {medianDom == null
+                  ? ''
+                  : medianDom === 0
+                    ? 'median < 7d on market'
+                    : `median ${medianDom}d on market`}
+                <InfoTip label="Why might this run low?" to="/methodology">
+                  Only counts listings that have already delisted —
+                  still-active ones aren&apos;t included, understating
+                  typical time-to-rent. Scraping gaps can also stretch a
+                  listing&apos;s apparent days on market.
+                </InfoTip>
+              </>
             }
             span={6}
           >
