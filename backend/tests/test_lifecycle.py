@@ -1135,12 +1135,19 @@ def test_ingest_reject_and_sweep_hide_land_in_separate_counters(db, monkeypatch)
 
 
 def test_ingest_below_market_reject_matches_sweep_twin(db, monkeypatch):
-    # An ingest-time below_market_scam reject must land EXACTLY like its
+    # PINS THE below_market_scam ROUTING INVARIANT (regression guard):
+    # an ingest-time below_market_scam reject must land EXACTLY like its
     # sweep-time twin (regate.regate_below_market): hidden_reason
     # 'below_market_scam' with NO 'quarantine:' prefix -- unlike every other
     # rule-stage hard reject, which IS quarantined. That makes it exoneration-
     # eligible and counted in gate_accuracy's M2, instead of silently and
     # permanently purged (maintenance.purge_expired_quarantine) unmeasured.
+    # This already broke once (fixed by migration 0022_unquarantine_below_
+    # market.sql) and is otherwise asserted only in prose across pipeline.py/
+    # lifecycle.py/sweep.py/queries.py -- a well-meaning "prefix all rule-
+    # rejects with quarantine:" refactor would silently re-break it without
+    # this test. Assertions below reference the real reason/prefix constants
+    # (not copied literals) so a rename can't silently pass.
     for i, price in enumerate([4500, 4600, 4400, 4700]):  # mature hood_a comps
         _persist(db, mk(pid=10 + i, price=price, beds=1))
     db.execute("UPDATE listings SET repost_group_id = NULL")  # keep comps ungrouped
@@ -1164,10 +1171,16 @@ def test_ingest_below_market_reject_matches_sweep_twin(db, monkeypatch):
     row = db.execute(
         "SELECT hidden_at IS NOT NULL, hidden_reason FROM listings WHERE cl_post_id=1"
     ).fetchone()
-    assert row == (True, "below_market_scam")  # NOT 'quarantine:below_market_scam'
+    assert row == (True, rules.BELOW_MARKET_SCAM_REASON)
+    assert not row[1].startswith(persist.QUARANTINE_PREFIX)  # NOT quarantine-prefixed
     assert db.execute(
         "SELECT stage, reason_code FROM rejected_listings WHERE cl_post_id=1"
-    ).fetchone() == ("rule", "below_market_scam")
+    ).fetchone() == ("rule", rules.BELOW_MARKET_SCAM_REASON)
+
+    # Exoneration-eligible: not excluded by the quarantine-prefix filter (a
+    # quarantined row of the same age would be filtered out here).
+    candidate_ids = [c[0] for c in persist.exoneration_candidates(db)]
+    assert 1 in candidate_ids
 
     # Counted in M2 -- unlike a quarantine row, which gate_accuracy excludes.
     assert queries.gate_accuracy(db, days=90)["m2_hidden_non_flagged"] == 1

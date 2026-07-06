@@ -15,6 +15,14 @@ from ..scam.rules import (ABOVE_PRICE_CAP_REASON, GATE_PRICE_MAX, GATE_PRICE_MIN
 
 log = structlog.get_logger(__name__)
 
+# Marks a rule-stage hard reject soft-hidden via quarantine_listings (DESIGN
+# §6). below_market_scam is the deliberate exception: routed through
+# hide_listings unprefixed instead (see quarantine_listings, exoneration_
+# candidates below), so it stays exoneration-eligible and counted in
+# gate_accuracy's M2 -- a single source of truth so that exception can't
+# silently drift (it already broke once; migration 0022 back-fixed it).
+QUARANTINE_PREFIX = "quarantine:"
+
 
 # --- DIFF (step 2) ---------------------------------------------------------
 
@@ -208,7 +216,7 @@ def quarantine_listings(conn: psycopg.Connection, reasons: dict[int, str]) -> li
         return []
     rows = conn.execute(
         "UPDATE listings SET hidden_at = now(), "
-        "hidden_reason = 'quarantine:' || r.reason "
+        f"hidden_reason = '{QUARANTINE_PREFIX}' || r.reason "
         "FROM unnest(%s::bigint[], %s::text[]) AS r(cl_post_id, reason) "
         "WHERE listings.cl_post_id = r.cl_post_id AND listings.hidden_at IS NULL "
         "RETURNING listings.cl_post_id",
@@ -365,14 +373,14 @@ def exoneration_candidates(conn: psycopg.Connection) -> list[tuple]:
     hidden_at, hidden_recheck_outcome, hidden_rechecked_at, neighborhood_id,
     beds, price)."""
     return conn.execute(
-        """
+        f"""
         SELECT cl_post_id, hidden_reason, hidden_at, hidden_recheck_outcome,
                hidden_rechecked_at, neighborhood_id, beds, price
         FROM listings
         WHERE hidden_at IS NOT NULL AND delisted_at IS NULL
           AND exonerated_at IS NULL
           AND NOT (hidden_reason = ANY(%s))
-          AND hidden_reason NOT LIKE 'quarantine:%%'
+          AND hidden_reason NOT LIKE '{QUARANTINE_PREFIX}%%'
           AND (hidden_recheck_outcome IS NULL OR hidden_recheck_outcome <> 'flagged')
         ORDER BY hidden_at ASC
         """,

@@ -7,8 +7,8 @@ unchanged."""
 from __future__ import annotations
 
 from ..config import settings
-from .lifecycle import (delist, delists_needing_reason, exonerate,
-                        exoneration_candidates, hide_listings,
+from .lifecycle import (QUARANTINE_PREFIX, delist, delists_needing_reason,
+                        exonerate, exoneration_candidates, hide_listings,
                         hidden_needing_recheck, known_ids, quarantine_listings,
                         record_hidden_recheck, record_rejected, set_delist_reason,
                         sweep_absent, touch_seen, unhide_listings, upsert_listing)
@@ -26,7 +26,7 @@ __all__ = [
     "settings",
     # lifecycle
     "known_ids", "touch_seen", "record_rejected", "upsert_listing",
-    "hide_listings", "unhide_listings", "quarantine_listings",
+    "hide_listings", "unhide_listings", "quarantine_listings", "QUARANTINE_PREFIX",
     "delist", "sweep_absent",
     "delists_needing_reason", "set_delist_reason",
     "hidden_needing_recheck", "record_hidden_recheck",
