@@ -30,18 +30,22 @@ def hoods(db) -> list[int]:
 
 
 def ins(db, pid, hood, *, price=3000, beds=1, sqft=650, seen=1.0,
-        delisted=None, posted=None, repost_group=None, lat=None, lng=None):
+        delisted=None, posted=None, repost_group=None, lat=None, lng=None,
+        last_seen=0.0):
     """Insert a listing with explicit lifecycle timestamps. lat/lng populate the
-    generated point geom (left NULL by default)."""
+    generated point geom (left NULL by default). last_seen is days-ago for
+    "last observed present" (defaults to now, matching normal delist timing);
+    pass a larger value to simulate a scrape-outage gap between last_seen and
+    delisted_at (queries.NOT_OUTAGE_INFLATED_SQL)."""
     db.execute(
         """
         INSERT INTO listings (cl_post_id, subarea, title, url, price, beds,
             baths, sqft, neighborhood_id, first_seen, last_seen, delisted_at,
             posted_at, repost_group_id, lat, lng)
-        VALUES (%s, 'sfc', %s, %s, %s, %s, 1.0, %s, %s, %s, now(), %s, %s, %s, %s, %s)
+        VALUES (%s, 'sfc', %s, %s, %s, %s, 1.0, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """,
         (pid, f"Listing {pid}", f"https://cl/{pid}", price, beds, sqft, hood,
-         ts(seen), ts(delisted) if delisted is not None else None,
+         ts(seen), ts(last_seen), ts(delisted) if delisted is not None else None,
          ts(posted) if posted is not None else None, repost_group, lat, lng),
     )
 
@@ -196,6 +200,30 @@ def test_velocity_dom_group_uses_earliest_start(db):
     assert r["median_dom"] == 58               # from the group's earliest start, not 3d
     counts = {b["label"]: b["count"] for b in r["distribution"]}
     assert counts["31-60d"] == 1
+
+
+def test_velocity_excludes_outage_inflated_delist(db):
+    """A delist stamped a normal ~detection-window after last_seen counts; one
+    stamped days after last_seen (scraper-outage gap) is excluded from the
+    median (queries.NOT_OUTAGE_INFLATED_SQL) -- its dom is real time-on-market
+    plus unmeasured outage time, not a true days-on-market figure."""
+    h = hoods(db)[0]
+    # Normal: last observed ~6h before delisted_at (within the ~6h miss-limit
+    # detection window at default config).
+    ins(db, 300, h, seen=30, posted=30, delisted=0, last_seen=0.25)
+    # Outage-inflated: last observed 5 days before delisted_at, far past the
+    # 24h exclusion threshold -- the scraper was down, not the listing quiet.
+    ins(db, 301, h, seen=30, posted=30, delisted=0, last_seen=5)
+    db.commit()
+    r = client.get("/api/stats/velocity").json()
+    assert r["n"] == 1                        # outage row excluded
+    assert r["median_dom"] == 30              # only the normal delist counts
+
+    # The exclusion is aggregate-only: the outage listing's own detail page
+    # still reports its full (uncorrected) days-on-market -- that's a fact
+    # about this listing, not a fabricated figure.
+    detail = client.get("/api/listings/301").json()
+    assert detail["post_mortem"]["days_tracked"] == 30
 
 
 # --- distribution ---------------------------------------------------------

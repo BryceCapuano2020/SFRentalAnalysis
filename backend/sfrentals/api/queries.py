@@ -54,6 +54,28 @@ _START = "COALESCE(g.group_start, LEAST(l.posted_at, l.first_seen))"
 # days-on-market in whole days from the market start to delisted (or now, if active).
 _DOM = f"extract(epoch from (coalesce(l.delisted_at, now()) - {_START})) / 86400.0"
 
+# Outage-inflated delist guard (days-on-market correction). persist.lifecycle.
+# sweep_absent only stamps delisted_at after settings.miss_limit consecutive
+# absent scrape cycles at settings.scrape_interval_hours cadence — so a
+# NORMALLY-detected delist has delisted_at trailing listings.last_seen (the
+# last cycle the listing was observed present) by roughly that detection
+# window (miss_limit * interval; ~6h at defaults) plus scheduler jitter. But
+# the scraper is a single host process that can go down for hours; a listing
+# actually removed early in an outage isn't stamped delisted_at until the
+# scraper resumes, so delisted_at - last_seen balloons to the outage length
+# and inflates dom (and time-to-delist) for that listing. Such rows have
+# unreliable timing, not unreliable data, so exclude them (never fabricate a
+# corrected timestamp) from AGGREGATE medians only — per-listing DOM on the
+# detail page is a fact about that listing and is left alone.
+#
+# Threshold: 4x the normal detection window, floored at 24h so a shorter
+# configured interval/miss_limit still leaves comfortable slack above jitter.
+# Chosen to catch multi-hour+ outages while never excluding a normal delist.
+_OUTAGE_GAP_HOURS = max(24, 4 * settings.miss_limit * settings.scrape_interval_hours)
+NOT_OUTAGE_INFLATED_SQL = (
+    f"l.delisted_at - l.last_seen <= interval '{_OUTAGE_GAP_HOURS} hours'"
+)
+
 # Single source of truth for listing visibility. delisted_at is the liveness
 # column (NULL = on-market, non-NULL = archived); referenced by both listings()
 # and listings_geo() so "active" has exactly one definition.
@@ -188,6 +210,7 @@ def velocity(conn: psycopg.Connection, hood: int | None, beds: int | None,
           SELECT extract(epoch from (l.delisted_at - {_START})) / 86400.0 AS dom
           FROM listings l LEFT JOIN groups g ON g.repost_group_id = l.repost_group_id
           WHERE l.delisted_at IS NOT NULL AND l.hidden_at IS NULL
+            AND {NOT_OUTAGE_INFLATED_SQL}
             AND (%(hood)s::int IS NULL OR l.neighborhood_id = %(hood)s)
             AND (%(beds)s::int IS NULL OR l.beds = %(beds)s)
             AND (%(since)s::timestamptz IS NULL OR l.delisted_at >= %(since)s)
@@ -569,7 +592,7 @@ def price_cuts(conn: psycopg.Connection, since: datetime | None) -> dict:
 # Group-aware market start + trailing-90d delisted set, shared by the
 # time-to-delist rollups. min(posted_at, first_seen) across a repost group =
 # true time on market (matches _START).
-_NEG_DTD_CTE = """
+_NEG_DTD_CTE = f"""
     WITH g AS (
       SELECT repost_group_id, min(LEAST(posted_at, first_seen)) AS gs
       FROM listings WHERE repost_group_id IS NOT NULL AND hidden_at IS NULL GROUP BY 1
@@ -581,6 +604,7 @@ _NEG_DTD_CTE = """
       FROM listings l LEFT JOIN g ON g.repost_group_id = l.repost_group_id
       WHERE l.delisted_at IS NOT NULL AND l.hidden_at IS NULL
         AND l.delisted_at >= now() - interval '90 days'
+        AND {NOT_OUTAGE_INFLATED_SQL}
         AND l.beds IS NOT NULL
         AND (%(hood)s::int IS NULL OR l.neighborhood_id = %(hood)s)
         AND (%(beds)s::int IS NULL OR l.beds = %(beds)s)

@@ -53,3 +53,21 @@ def test_negotiation_hood_filter(db):
     r = client.get("/api/stats/negotiation", params={"hood": a}).json()
     hoods_out = {h["neighborhood_id"] for h in r["time_to_delist"]["by_hood"]}
     assert hoods_out == {a}                # other hood excluded by the filter
+
+
+def test_negotiation_dtd_excludes_outage_inflated_delist(db):
+    """A delist whose last-observed-present timestamp trails delisted_at by a
+    scraper-outage-sized gap must not pollute the time-to-delist median
+    (queries.NOT_OUTAGE_INFLATED_SQL) -- only its timing is untrustworthy."""
+    a = hoods(db)[0]
+    seed_delist_norm(db, a, beds=1, n=5)          # dtd = 10d each, normal gap
+    # Same dtd (10d) on paper, but last observed 5d BEFORE delisted_at (35d
+    # ago vs. 30d ago) -- an outage gap far past the 24h exclusion threshold.
+    ins(db, 500, a, beds=1, seen=40, delisted=30, last_seen=35)
+    db.commit()
+    refresh_matviews()
+
+    r = client.get("/api/stats/negotiation").json()
+    by_beds = {b["beds"]: b for b in r["time_to_delist"]["by_beds"]}
+    assert by_beds[1]["n"] == 5                   # outage row excluded, not 6
+    assert abs(by_beds[1]["median_days"] - 10) < 0.5
