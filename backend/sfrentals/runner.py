@@ -62,6 +62,40 @@ def bootstrap_schema() -> None:
     with connect(settings.database_url_migrate) as conn:
         n = neighborhoods.seed(conn)
     log.info("seeded_neighborhoods", count=n)
+    _handle_matview_ownership(applied)
+
+
+_MATVIEW_WARNING = (
+    "\n" + "#" * 78 + "\n"
+    "# ACTION REQUIRED: matview ownership was reset by migration(s) {versions}.\n"
+    "# REFRESH MATERIALIZED VIEW will fail under sfr_writer at the next scrape\n"
+    "# cycle until roles.sql is re-applied as superuser:\n"
+    '#   psql "$SUPERUSER_DSN" -d sfrentals -f deploy/db/roles.sql\n'
+    + "#" * 78
+)
+
+
+def _handle_matview_ownership(applied: list[str]) -> None:
+    """CREATE MATERIALIZED VIEW always sets owner = current user, so a
+    DROP+CREATE matview migration just applied under sfr_migrate silently
+    resets ownership away from sfr_writer (deploy/db/roles.sql). sfr_migrate
+    itself can't fix this (ALTER ... OWNER TO needs the new owner to hold
+    CREATE on the schema, which sfr_writer deliberately lacks) -- so this is
+    either auto-fixed with an opt-in superuser DSN, or loudly flagged for a
+    human to fix. Never raises: a failed/skipped fix must not fail the
+    migration that already succeeded.
+    """
+    hits = migrate.matview_migrations(applied)
+    if not hits:
+        return
+    if settings.database_url_superuser:
+        try:
+            migrate.reapply_matview_ownership(settings.database_url_superuser)
+            log.info("matview_ownership_reapplied", migrations=hits)
+            return
+        except Exception:
+            log.exception("matview_ownership_reapply_failed", migrations=hits)
+    log.warning(_MATVIEW_WARNING.format(versions=hits), migrations=hits)
 
 
 def _check_backend() -> None:

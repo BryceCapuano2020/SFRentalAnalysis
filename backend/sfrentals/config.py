@@ -37,6 +37,13 @@ class Settings:
     database_url_api: str
     database_url_writer: str
     database_url_migrate: str
+    # Optional, unset by default and NOT wired into any compose file (prod's
+    # migrate step deliberately never has superuser creds -- see roles.sql).
+    # Opt-in for a human re-applying migrations by hand with superuser creds
+    # on their own shell: when set, `runner migrate` auto-fixes matview
+    # ownership after a DROP+CREATE matview migration instead of just
+    # warning (migrate.matview_migrations / runner._handle_matview_ownership).
+    database_url_superuser: str | None
     anthropic_api_key: str | None
     # Craigslist target
     hostname: str = "sfbay"
@@ -128,6 +135,7 @@ class Settings:
             database_url_api=os.environ.get("DATABASE_URL_API", database_url),
             database_url_writer=os.environ.get("DATABASE_URL_WRITER", database_url),
             database_url_migrate=os.environ.get("DATABASE_URL_MIGRATE", database_url),
+            database_url_superuser=os.environ.get("DATABASE_URL_SUPERUSER"),
             anthropic_api_key=os.environ.get("ANTHROPIC_API_KEY"),
             max_delist_rechecks=_int_env("MAX_DELIST_RECHECKS", 20),
             max_hidden_rechecks=_int_env("MAX_HIDDEN_RECHECKS", 10),

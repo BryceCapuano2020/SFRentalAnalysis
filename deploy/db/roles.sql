@@ -125,6 +125,14 @@ ALTER SEQUENCE scrape_runs_id_seq    OWNER TO sfr_migrate;
 -- though sfr_migrate is a member of sfr_writer. This script MUST be
 -- re-applied (as superuser) after any such migration, before the next
 -- refresh.
+--
+-- This is no longer a purely silent trap: `runner migrate` (backend/sfrentals/
+-- runner.py::_handle_matview_ownership) greps its own just-applied migrations
+-- for "MATERIALIZED VIEW" and, on a hit, either auto-runs the two statements
+-- below (if DATABASE_URL_SUPERUSER is set -- opt-in, unset by default, not
+-- wired into any compose file) or logs a loud warning naming the exact
+-- migration and the psql command below. Either way, re-running this whole
+-- script as superuser remains correct and safe (idempotent).
 ALTER MATERIALIZED VIEW mv_neighborhood_stats OWNER TO sfr_writer;
 GRANT sfr_writer TO sfr_migrate;
 
