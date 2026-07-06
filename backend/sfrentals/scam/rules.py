@@ -175,6 +175,21 @@ GATE_PRICE_MIN, GATE_PRICE_MAX = 1000, 50000
 # listing is obviously clean. Narrower on top so high-end rents defer to the LLM.
 PRICE_MIN, PRICE_MAX = GATE_PRICE_MIN, 30000
 
+# --- Per-bedroom luxury price ceiling ---
+# Ultra-luxury rentals are real, not scams, but they skew the analytics visuals
+# and are out of scope for an apartment-market analysis -- auto-reject rather
+# than defer to the LLM. Stricter than GATE_PRICE_MAX for anything under 3BR.
+LUXURY_CAP_PER_BED = 8000
+LUXURY_CAP_MAX = 22000
+
+
+def luxury_price_cap(beds: int | None) -> int:
+    """cap(beds) = min(LUXURY_CAP_MAX, GREATEST(beds, 1) * LUXURY_CAP_PER_BED).
+    ``beds or 1`` floors both None (unknown) and 0 (studio) at 1 bedroom's worth
+    of cap -- without the floor a studio's beds=0 would zero out the cap and
+    reject every studio outright."""
+    return min(LUXURY_CAP_MAX, max(beds or 1, 1) * LUXURY_CAP_PER_BED)
+
 # --- Comps-based below-market rule (DESIGN §5) ---
 # Bed-adjusted so a normal studio isn't judged against a hood median skewed by
 # larger units. Deep discounts are scam bait; a false reject is unrecoverable
@@ -251,6 +266,11 @@ def evaluate(listing: ParsedListing, comp: Comp | None = None) -> RuleResult:
     if listing.price is not None and not (
             GATE_PRICE_MIN <= listing.price <= GATE_PRICE_MAX):
         return RuleResult("reject", "implausible_price")
+    # Per-bedroom luxury ceiling: not a scam, just out of scope for an
+    # apartment-market dataset -- a distinct reason code from implausible_price
+    # since this is an exclusion, not a plausibility failure.
+    if listing.price is not None and listing.price > luxury_price_cap(listing.beds):
+        return RuleResult("reject", "above_price_cap")
     if _WIRE.search(wide_text):
         return RuleResult("reject", "wire_transfer")
     if _ABSENT_LANDLORD.search(wide_text):

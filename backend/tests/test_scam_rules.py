@@ -70,6 +70,45 @@ def test_price_gate_boundaries_are_plausible(price):
     assert rules.evaluate(mk(price=price)).reason_code != "implausible_price"
 
 
+# --- Per-bedroom luxury price ceiling (reason_code above_price_cap) ---
+
+@pytest.mark.parametrize("beds,cap", [(0, 8000), (1, 8000), (2, 16000),
+                                        (3, 22000), (4, 22000), (10, 22000)])
+def test_luxury_price_cap_formula(beds, cap):
+    assert rules.luxury_price_cap(beds) == cap
+
+
+def test_luxury_price_cap_treats_null_beds_as_one_bedroom():
+    assert rules.luxury_price_cap(None) == 8000
+
+
+@pytest.mark.parametrize("beds,price,rejected", [
+    (0, 8000, False),   # studio at cap → passes
+    (0, 8001, True),    # studio over cap → rejected
+    (1, 8000, False),
+    (1, 8001, True),
+    (2, 16000, False),  # 2BR at cap → passes
+    (2, 16001, True),   # 2BR over cap → rejected
+    (3, 22000, False),  # 3BR capped at the ceiling → passes
+    (3, 22001, True),
+    (4, 22000, False),  # 4BR still capped at the ceiling → passes
+    (4, 22001, True),
+])
+def test_luxury_price_cap_boundary(beds, price, rejected):
+    r = rules.evaluate(mk(beds=beds, price=price, image_count=5))
+    assert (r.decision == "reject" and r.reason_code == "above_price_cap") == rejected
+
+
+def test_luxury_price_cap_null_beds_uses_one_bedroom_floor():
+    r = rules.evaluate(mk(beds=None, price=8001))
+    assert r.decision == "reject" and r.reason_code == "above_price_cap"
+
+
+def test_legit_midmarket_listing_clears_luxury_cap():
+    # Ordinary 2BR well under the $16k cap must still auto-pass.
+    assert rules.evaluate(mk(beds=2, price=4200)).decision == "pass"
+
+
 # --- Room / SRO keyword rule (reason_code room_not_apartment) ---
 
 @pytest.mark.parametrize("title,body", [
