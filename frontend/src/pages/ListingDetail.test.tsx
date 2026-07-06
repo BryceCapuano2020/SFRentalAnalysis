@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ListingDetail } from './ListingDetail';
 import type { Listing, ListingDetail as Detail } from '../api/types';
 
-vi.mock('echarts-for-react', () => ({ default: () => null }));
+vi.mock('echarts-for-react/lib/core', () => ({ default: () => null }));
 
 const { useListingDetail } = vi.hoisted(() => ({ useListingDetail: vi.fn() }));
 vi.mock('../api/queries', () => ({ useListingDetail }));

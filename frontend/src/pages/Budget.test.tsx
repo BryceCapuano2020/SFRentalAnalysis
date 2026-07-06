@@ -25,7 +25,7 @@ interface MockEChartsProps {
 const { ReactEChartsMock } = vi.hoisted(() => ({
   ReactEChartsMock: vi.fn((_props: MockEChartsProps) => null),
 }));
-vi.mock('echarts-for-react', () => ({ default: ReactEChartsMock }));
+vi.mock('echarts-for-react/lib/core', () => ({ default: ReactEChartsMock }));
 
 const data: BudgetResponse = {
   max_price: 3000,

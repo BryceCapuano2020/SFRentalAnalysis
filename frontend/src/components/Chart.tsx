@@ -1,8 +1,9 @@
 // Thin ECharts wrapper: light "report" theme defaults merged into every option,
 // fixed height, responsive resize. All dashboard charts render through this.
 
-import ReactECharts from 'echarts-for-react';
+import ReactEChartsCore from 'echarts-for-react/lib/core';
 import type { ECElementEvent, EChartsOption } from 'echarts';
+import echarts from './echarts-setup';
 
 // Categorical palette (report accents), pine-led.
 export const PALETTE = [
@@ -72,7 +73,8 @@ export function Chart({
     yAxis: applyAxis(option.yAxis) as EChartsOption['yAxis'],
   };
   return (
-    <ReactECharts
+    <ReactEChartsCore
+      echarts={echarts}
       option={merged}
       style={{ height, width: '100%' }}
       notMerge

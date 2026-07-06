@@ -1,5 +1,5 @@
 // Smoke test for the onEvents passthrough (drill-through wiring for
-// Budget/MapView bar clicks). Mocks the underlying ReactECharts so we can
+// Budget/MapView bar clicks). Mocks the underlying ReactEChartsCore so we can
 // assert on the exact props it receives without a real canvas render.
 import { render } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -15,7 +15,8 @@ interface MockEChartsProps {
 const { ReactEChartsMock } = vi.hoisted(() => ({
   ReactEChartsMock: vi.fn((_props: MockEChartsProps) => null),
 }));
-vi.mock('echarts-for-react', () => ({ default: ReactEChartsMock }));
+vi.mock('echarts-for-react/lib/core', () => ({ default: ReactEChartsMock }));
+vi.mock('./echarts-setup', () => ({ default: {} }));
 
 describe('Chart', () => {
   beforeEach(() => ReactEChartsMock.mockClear());
