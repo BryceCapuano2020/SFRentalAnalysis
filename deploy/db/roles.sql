@@ -31,7 +31,7 @@
 -- DATABASE_URL when unset, so a single-DSN dev/test setup is unaffected.
 --
 -- Object names verified against backend/sfrentals/migrations/*.sql (schema
--- currently at 0022) and every INSERT/UPDATE/DELETE in persist/*.py,
+-- currently at 0023) and every INSERT/UPDATE/DELETE in persist/*.py,
 -- scraper/pipeline.py, maintenance.py, geo/neighborhoods.py.
 
 \if :{?api_pw}
@@ -106,18 +106,24 @@ ALTER SEQUENCE scrape_runs_id_seq    OWNER TO sfr_migrate;
 -- only the owner (or superuser) may refresh. persist/matviews.py's refresh
 -- loop runs unmodified once sfr_writer owns these, so ownership beats a
 -- superuser workaround. sfr_migrate still needs to DROP/CREATE them across
--- schema changes (0006_hidden.sql, 0021_dedupe_neighborhood_stats.sql both
--- did exactly this) -- solved by granting sfr_migrate membership in
--- sfr_writer just below, which lets it act as owner (DROP/CREATE) without
--- sfr_writer gaining any DDL rights back. mv_delist_norms (0004) was DROPped
--- in migration 0020 and no longer exists -- not listed here.
+-- schema changes (0006_hidden.sql, 0021_dedupe_neighborhood_stats.sql,
+-- 0023_pacific_day_buckets.sql all did exactly this) -- solved by granting
+-- sfr_migrate membership in sfr_writer just below, which lets it act as owner
+-- (DROP/CREATE) without sfr_writer gaining any DDL rights back. mv_delist_norms
+-- (0004) was DROPped in migration 0020 and no longer exists -- not listed here.
 --
 -- IMPORTANT for future migrations: any migration that DROPs+CREATEs one of
 -- these matviews resets its owner to whoever runs the migration
 -- (sfr_migrate) -- CREATE MATERIALIZED VIEW always sets owner = current
--- user, membership doesn't carry through DDL the way it does for DML. That
--- migration must re-run `ALTER MATERIALIZED VIEW <name> OWNER TO sfr_writer;`
--- at its end, or this script must be re-applied before the next refresh.
+-- user, membership doesn't carry through DDL the way it does for DML. The
+-- migration CANNOT fix this itself with `ALTER ... OWNER TO sfr_writer;`:
+-- that statement requires the NEW owner to hold CREATE on the schema
+-- (Postgres's ownership-reassignment check), and sfr_writer deliberately has
+-- none -- so it fails under the real migration path (DATABASE_URL_MIGRATE /
+-- sfr_migrate, non-superuser) with "permission denied for schema public" even
+-- though sfr_migrate is a member of sfr_writer. This script MUST be
+-- re-applied (as superuser) after any such migration, before the next
+-- refresh.
 ALTER MATERIALIZED VIEW mv_price_trends       OWNER TO sfr_writer;
 ALTER MATERIALIZED VIEW mv_neighborhood_stats OWNER TO sfr_writer;
 GRANT sfr_writer TO sfr_migrate;

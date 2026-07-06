@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import psycopg
 import pytest
@@ -19,9 +20,18 @@ pytestmark = pytest.mark.db
 
 client = TestClient(app)
 
+APP_TZ = ZoneInfo(settings.app_timezone)
+
 
 def ts(days_ago: float) -> datetime:
     return datetime.now(timezone.utc) - timedelta(days=days_ago)
+
+
+def pacific_date(days_ago: float) -> str:
+    """Day-bucket key for a `ts(days_ago)` instant: stat endpoints now bucket
+    by APP_TZ calendar day, which can differ from ts()'s UTC date depending on
+    time-of-day the suite runs — this is the only correct comparison."""
+    return ts(days_ago).astimezone(APP_TZ).date().isoformat()
 
 
 def hoods(db) -> list[int]:
@@ -107,6 +117,33 @@ def test_trends_all_beds_gives_series_per_bed(db):
     db.commit()
     r = client.get("/api/stats/trends").json()
     assert sorted(s["beds"] for s in r["series"]) == [0, 1, 2]
+
+
+def _pacific_evening_utc_tomorrow() -> tuple[datetime, str]:
+    """An instant at 11pm APP_TZ (Pacific) -- already tomorrow in UTC (PDT/PST
+    is UTC-7/-8, so 23:00 + 7h or 8h rolls into the next UTC calendar day).
+    Returns (utc_instant, expected_pacific_day_iso) for asserting a bucket
+    lands on the Pacific day, not the UTC day the same instant falls in."""
+    now_pacific = datetime.now(timezone.utc).astimezone(APP_TZ)
+    target_pacific = now_pacific.replace(hour=23, minute=0, second=0, microsecond=0)
+    if target_pacific > now_pacific:
+        target_pacific -= timedelta(days=1)
+    target_utc = target_pacific.astimezone(timezone.utc)
+    assert target_utc.date() == target_pacific.date() + timedelta(days=1)
+    return target_utc, target_pacific.date().isoformat()
+
+
+def test_trends_buckets_by_pacific_day_not_utc_day(db):
+    """11pm Pacific is already the next UTC day; a UTC date_trunc would shift
+    this listing's bucket a day late. Must bucket on the Pacific calendar day
+    an SF renter actually saw it, not the UTC day the same instant rolls into."""
+    h = hoods(db)[0]
+    target_utc, expected_day = _pacific_evening_utc_tomorrow()
+    seen = (datetime.now(timezone.utc) - target_utc).total_seconds() / 86400
+    ins(db, 900, h, price=3000, beds=1, seen=seen)
+    db.commit()
+    r = client.get("/api/stats/trends", params={"beds": 1}).json()
+    assert [p["day"] for p in r["series"][0]["points"]] == [expected_day]
 
 
 # --- neighborhoods (matview snapshot + WoW) -------------------------------
@@ -410,13 +447,26 @@ def test_scam_rate_per_day_and_overall(db):
 
     r = client.get("/api/stats/scam-rate").json()
     by_day = {p["day"]: p for p in r["points"]}
-    d2 = by_day[ts(2).date().isoformat()]
+    d2 = by_day[pacific_date(2)]
     assert (d2["rejected_rule"], d2["rejected_llm"], d2["accepted"]) == (2, 1, 7)
     assert d2["scam_rate"] == 0.3
-    d5 = by_day[ts(5).date().isoformat()]
+    d5 = by_day[pacific_date(5)]
     assert (d5["rejected_rule"], d5["rejected_llm"], d5["accepted"]) == (1, 0, 9)
     assert d5["scam_rate"] == 0.1
     assert r["overall_rate"] == 0.2           # 4 / 20
+
+
+def test_scam_rate_buckets_rejected_at_by_pacific_day(db):
+    """scam_rate day-buckets a different column (rejected_at) than trends'
+    first_seen -- same boundary check, different call-site."""
+    target_utc, expected_day = _pacific_evening_utc_tomorrow()
+    db.execute(
+        "INSERT INTO rejected_listings (cl_post_id, stage, reason_code, "
+        "rejected_at) VALUES (999, 'rule', 'x', %s)", (target_utc,))
+    db.commit()
+    r = client.get("/api/stats/scam-rate").json()
+    by_day = {p["day"]: p for p in r["points"]}
+    assert by_day[expected_day]["rejected_rule"] == 1
 
 
 # --- gate-accuracy ----------------------------------------------------------
@@ -530,7 +580,7 @@ def test_price_cuts_reposts_and_avg(db):
 
     r = client.get("/api/stats/price-cuts").json()
     ev = {e["day"]: e for e in r["events"]}
-    day3 = ts(3).date().isoformat()
+    day3 = pacific_date(3)
     assert ev[day3]["reposts"] == 1
     assert ev[day3]["price_cuts"] == 2
     # each listing has exactly one cut event here, so per-listing == per-event
@@ -1022,9 +1072,9 @@ def test_market_supply_last_14_days(db):
     r = client.get("/api/stats/market").json()
     supply = {p["day"]: p for p in r["supply"]}
     assert len(r["supply"]) == 14
-    assert supply[ts(2).date().isoformat()]["new_count"] == 2
-    assert supply[ts(3).date().isoformat()]["delisted_count"] == 1
-    assert ts(20).date().isoformat() not in supply
+    assert supply[pacific_date(2)]["new_count"] == 2
+    assert supply[pacific_date(3)]["delisted_count"] == 1
+    assert pacific_date(20) not in supply
 
 
 def test_market_cuts_share_and_median(db):

@@ -106,6 +106,22 @@ _SORT_COLS = {
 # one. They still appear — just after the statistically meaningful markets.
 BUDGET_MIN_SAMPLE = 5
 
+# Day/week stat buckets (config.Settings.app_timezone): every timestamp column
+# below is timestamptz, and the db has no session TZ set (defaults to UTC), so
+# a plain date_trunc bucketed by UTC — SF evening activity (~4pm-midnight
+# Pacific) landed in the NEXT UTC day, shifting daily/weekly charts up to ~8h
+# from what a Bay Area renter calls "today". `AT TIME ZONE` on a timestamptz
+# converts to local wall-clock before truncating; a named zone (not a fixed
+# offset) keeps it DST-aware. Mirrored in migrations/0023_pacific_day_buckets
+# .sql for the matviews (SQL can't import this) — keep both in sync.
+APP_TZ = settings.app_timezone
+
+
+def _day_bucket(col: str) -> str:
+    """SQL fragment: `col` (timestamptz expression, incl. now()) truncated to
+    its APP_TZ calendar day, returned as a plain date."""
+    return f"date_trunc('day', {col} AT TIME ZONE '{APP_TZ}')::date"
+
 
 def since_of(window: str | None) -> datetime | None:
     """Window param → cutoff timestamp; None (omitted) = all history."""
@@ -123,7 +139,7 @@ def trends(conn: psycopg.Connection, hood: int | None, beds: int | None,
     # repost-farm duplicates (comps.dedupe_units_sql with day riding through
     # as an extra grouping dimension) rather than the fixed ACTIVE_PRICED_SQL
     # basis: a later day's repost is a new data point, not a duplicate.
-    day_expr = "date_trunc('day', first_seen)::date"
+    day_expr = _day_bucket("first_seen")
     dedup_sql = comps.dedupe_units_sql(
         """price IS NOT NULL AND beds IS NOT NULL AND hidden_at IS NULL
           AND (%(hood)s::int IS NULL OR neighborhood_id = %(hood)s)
@@ -401,9 +417,9 @@ def inventory(conn: psycopg.Connection, hood: int | None,
 
 def scam_rate(conn: psycopg.Connection, since: datetime | None) -> dict:
     rows = conn.execute(
-        """
+        f"""
         WITH rej AS (
-          SELECT date_trunc('day', rejected_at)::date AS day,
+          SELECT {_day_bucket("rejected_at")} AS day,
                  count(*) FILTER (WHERE stage = 'rule') AS rr,
                  count(*) FILTER (WHERE stage = 'llm') AS rl,
                  count(*) AS rt   -- all stages incl 'retro' soft-hides; feeds the rate
@@ -414,7 +430,7 @@ def scam_rate(conn: psycopg.Connection, since: datetime | None) -> dict:
         acc AS (
           -- Hidden rows carry a 'retro' rejection row, so they must not also count
           -- as accepted; exclude them here to avoid double-counting.
-          SELECT date_trunc('day', first_seen)::date AS day, count(*) AS a
+          SELECT {_day_bucket("first_seen")} AS day, count(*) AS a
           FROM listings
           WHERE hidden_at IS NULL
             AND (%(since)s::timestamptz IS NULL OR first_seen >= %(since)s)
@@ -519,9 +535,9 @@ def gate_accuracy(conn: psycopg.Connection, days: int = 30) -> dict:
 
 def price_cuts(conn: psycopg.Connection, since: datetime | None) -> dict:
     events = conn.execute(
-        """
+        f"""
         WITH reposts AS (
-          SELECT date_trunc('day', first_seen)::date AS day, count(*) AS reposts
+          SELECT {_day_bucket("first_seen")} AS day, count(*) AS reposts
           FROM (
             SELECT first_seen,
                    row_number() OVER (PARTITION BY repost_group_id
@@ -532,7 +548,7 @@ def price_cuts(conn: psycopg.Connection, since: datetime | None) -> dict:
           GROUP BY 1
         ),
         cuts AS (
-          SELECT date_trunc('day', observed_at)::date AS day, count(*) AS price_cuts
+          SELECT {_day_bucket("observed_at")} AS day, count(*) AS price_cuts
           FROM (
             SELECT observed_at, price,
                    lag(price) OVER (PARTITION BY cl_post_id
@@ -1301,18 +1317,25 @@ def market(conn: psycopg.Connection) -> dict:
     supply = [
         {"day": day, "new_count": nc, "delisted_count": dc}
         for day, nc, dc in conn.execute(
-            """
-            WITH days AS (
-              SELECT generate_series(current_date - 13, current_date,
-                                     interval '1 day')::date AS day
+            f"""
+            WITH today AS (
+              SELECT {_day_bucket("now()")} AS d
+            ),
+            days AS (
+              SELECT generate_series(t.d - 13, t.d, interval '1 day')::date AS day
+              FROM today t
             ),
             new AS (
-              SELECT first_seen::date AS day, count(*) AS c FROM listings
-              WHERE first_seen >= current_date - 13 AND hidden_at IS NULL GROUP BY 1
+              -- >= 15d is a coarse pre-filter (superset of the 14-day Pacific
+              -- window); the `days` join is what enforces the exact boundary.
+              SELECT {_day_bucket("first_seen")} AS day, count(*) AS c FROM listings
+              WHERE first_seen >= now() - interval '15 days' AND hidden_at IS NULL
+              GROUP BY 1
             ),
             del AS (
-              SELECT delisted_at::date AS day, count(*) AS c FROM listings
-              WHERE delisted_at >= current_date - 13 AND hidden_at IS NULL GROUP BY 1
+              SELECT {_day_bucket("delisted_at")} AS day, count(*) AS c FROM listings
+              WHERE delisted_at >= now() - interval '15 days' AND hidden_at IS NULL
+              GROUP BY 1
             )
             SELECT d.day, COALESCE(new.c, 0)::int, COALESCE(del.c, 0)::int
             FROM days d

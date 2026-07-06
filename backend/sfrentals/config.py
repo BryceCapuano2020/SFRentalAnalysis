@@ -104,6 +104,10 @@ class Settings:
     scrape_heartbeat_url: str | None = None
     # API docs (/docs, /redoc, /openapi.json): off by default (prod-safe).
     api_docs_enabled: bool = False
+    # Day/week stat bucketing (api/queries.APP_TZ, matview day columns): a named
+    # zone, not a fixed offset, so DST shifts with it. SF renters live here, so
+    # "today" on a chart means the SF calendar day, not the UTC one.
+    app_timezone: str = "America/Los_Angeles"
     # CORS allow-list (DESIGN §2): dev origins by default. In production the
     # frontend is served same-origin via nginx (/api proxy), so CORS is largely
     # moot there — but set CORS_ORIGINS to the real site origin regardless.
@@ -139,6 +143,7 @@ class Settings:
             max_images_per_listing=_int_env("MAX_IMAGES_PER_LISTING", 2),
             max_image_listings_per_batch=_int_env("MAX_IMAGE_LISTINGS_PER_BATCH", 10),
             api_docs_enabled=_bool_env("API_DOCS"),
+            app_timezone=os.environ.get("APP_TIMEZONE", "America/Los_Angeles"),
             scrape_heartbeat_url=os.environ.get("SCRAPE_HEARTBEAT_URL"),
             cors_origins=_tuple_env(
                 "CORS_ORIGINS", ("http://localhost:5173", "http://localhost:8080")
