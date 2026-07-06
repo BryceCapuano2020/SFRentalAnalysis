@@ -18,11 +18,14 @@ the running system references them yet. See `REVIEW.md` #5–#7 and
 
 Order of operations at provisioning: bring up Postgres on the VPS -> run
 `sfrentals.runner migrate` once (creates the schema) -> apply `db/roles.sql`
--> wire the tailnet per `tailscale/README.md` -> flip `DATABASE_URL`s to the
-tailnet address + least-privilege roles -> install `backup/systemd/` and run
-the `backup/restore.md` drill against a real dump -> point backups offsite
-per `backup/offsite.md` -> put the site behind TLS per `caddy/README.md`
-before announcing it publicly.
+-> wire the tailnet per `tailscale/README.md`, **disabling key expiry on
+both the Mac and VPS nodes** (tailscale/README.md #5 — a lapsed key silently
+kills the scraper's write path) -> flip `DATABASE_URL`s to the tailnet
+address + least-privilege roles -> install `backup/systemd/` and run the
+`backup/restore.md` drill against a real dump -> point backups offsite per
+`backup/offsite.md` -> put the site behind TLS per `caddy/README.md` before
+announcing it publicly. If anything goes wrong at any point after
+launch, see [`incident.md`](incident.md) for triage.
 
 **Backups, concretely:** `deploy/backup/backup.sh` is the same script on
 both hosts, pointed at different compose files via `COMPOSE_FILES`. The
@@ -42,5 +45,10 @@ Craigslist volume (ban risk), double LLM spend, interleaved `scrape_runs`.
 
 [`hardening.md`](hardening.md) is different: container hardening (non-root,
 resource limits, healthchecks, digest pins, log caps) already applied in
-`docker-compose.yml`/`Dockerfile`s, plus patch-cadence and deploy-key-perms
-runbook notes.
+`docker-compose.yml`/`Dockerfile`s, plus patch-cadence, deploy-key-perms, and
+firewall/`ufw`-vs-Docker runbook notes.
+
+[`incident.md`](incident.md) is the "site is down" runbook — live today, not
+provisioning-gated: triage checklist for edge/app/data failures, disk full,
+Postgres bloat, TLS breakage, and stale-data/dead-scraper symptoms, with the
+actual commands for this stack.

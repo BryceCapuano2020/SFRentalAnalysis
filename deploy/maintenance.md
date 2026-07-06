@@ -1,3 +1,7 @@
+See [`incident.md`](incident.md) #5 for VACUUM/bloat triage if the DB is
+growing unexpectedly fast or autovacuum looks behind — this doc is about
+row *retention*, not vacuum mechanics.
+
 # Retention: archiving old delisted listings
 
 Closes REVIEW.md P2 (db tuning): keep `listings`/`price_history` lean as delisted

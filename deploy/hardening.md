@@ -53,6 +53,77 @@ pick up a security patch without a deliberate bump. Pick one:
 Either way: monthly, or immediately on a published CVE for Postgres/PostGIS,
 Python, Node, or nginx.
 
+## Firewall: only 80/443 reach the VPS from the internet
+
+Referenced from `deploy/caddy/README.md` #5 — this is that content.
+
+**What should be internet-published on the VPS**, per
+`docker-compose.prod.yml`: only `caddy`'s `80`/`443`. `api` has
+`ports: !override []`, `web` has no host port at all in prod (Caddy ->
+`web:8080` over the compose network only), and `db` is never published to
+the internet — it binds `127.0.0.1:5432` in the base file for local dev and,
+once the tailnet is wired per `deploy/tailscale/README.md`, only the
+tailnet interface (`listen_addresses`) for the Mac scraper. Nothing else
+should ever get a host port added.
+
+**The gotcha: Docker bypasses `ufw` (and most host firewalls) for published
+ports.** Docker manages its own `iptables`/`nftables` rules (`DOCKER`,
+`DOCKER-USER` chains) to implement `ports:` publishing, and those rules are
+inserted with higher precedence than `ufw`'s. A `ufw deny 5432` or `ufw allow
+from <cidr> to any port 8000` does **not** do what it looks like — if a
+service's compose entry publishes a host port, Docker's own NAT/forward
+rules answer the connection before `ufw`'s chain is ever consulted. This has
+bitten enough people that it's a known Docker/ufw issue, not a config
+mistake specific to this repo.
+
+**Guidance: don't fight it — rely on not publishing the port at all**, which
+is what this repo already does (`!override []` on `api`/`web` above, `db`
+never gets a `ports:` entry in prod). That's a real guarantee — no docker
+rule to bypass if there's no published port to bypass it with. Do **not**
+assume adding a `ufw` rule for `5432`/`8000` protects anything in prod; it
+doesn't, and its absence is not a gap because those ports were never
+published there to begin with.
+
+If a host firewall is still wanted for defense-in-depth on ports Docker
+*does* publish (80/443, or 22 for SSH), add the rules to the **`DOCKER-USER`**
+chain, not `ufw`'s default chain — `DOCKER-USER` is evaluated before
+Docker's own forwarding rules and is the documented hook point for
+host-level policy over containers:
+
+```sh
+# Example: still restrict SSH (22) to a known source even though it's not
+# compose-managed. Docker-published ports (80/443) generally shouldn't be
+# restricted this way — the whole tailnet/public internet needs them.
+sudo iptables -I DOCKER-USER -p tcp --dport 22 -s <trusted-cidr> -j ACCEPT
+sudo iptables -I DOCKER-USER -p tcp --dport 22 -j DROP
+```
+
+**Verify after every `up`** that only 80/443 are actually reachable from
+outside — don't just trust the compose file:
+
+```sh
+# From the VPS itself: confirm compose's view of published ports.
+docker compose -f docker-compose.yml -f docker-compose.prod.yml ps
+# PORTS column should show 0.0.0.0:80->80, 0.0.0.0:443->443 on caddy only —
+# db/api/web should show no host-side mapping.
+
+# Cross-check per container (catches a stray host port a future compose
+# edit might reintroduce):
+docker port sfrentalanalysis-db-1
+docker port sfrentalanalysis-api-1
+docker port sfrentalanalysis-web-1
+docker port sfrentalanalysis-caddy-1
+
+# Or, listening sockets host-wide (needs iproute2, usually preinstalled):
+ss -tlnp
+```
+
+`ss -tlnp` (or `sudo netstat -tlnp`) is the ground truth for what's actually
+bound and listening on the host's interfaces — run it once from a machine
+*outside* the VPS too (e.g. `nc -zv <vps-public-ip> 5432`, expect
+connection refused/timeout) since `ss` alone can't distinguish "bound to
+127.0.0.1" from "bound to 0.0.0.0" reachability at a glance.
+
 ## Mac deploy/SSH key permissions
 
 Whatever SSH key ends up reaching the VPS (`tailscale/README.md`,

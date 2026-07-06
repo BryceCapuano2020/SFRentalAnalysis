@@ -96,6 +96,47 @@ Tailscale already encrypts the transport (WireGuard), so `sslmode=require`
 here is defense-in-depth against a misconfigured route rather than the sole
 guard — but psycopg honors it and it costs nothing to require.
 
+## 5. Disable key expiry on both nodes — or this silently kills the write path
+
+**Default Tailscale node keys expire after ~180 days.** When a key expires,
+that device drops off the tailnet — no crash, no error in this app, just
+silent packet loss on the Mac -> VPS route. Since the scraper only *writes*
+(the site's read path is `api`/`web` on the VPS, unaffected), the failure
+mode is specifically: the Mac's `com.sfrentals.scrape` launchd agent keeps
+firing every 2h, keeps scraping Craigslist, and then fails to reach Postgres
+on every single run — the scrape volume/LLM spend still happens, but nothing
+lands in the DB and the site goes stale. This is exactly the unattended
+time-bomb this project is exposed to: nobody is watching a VPS console at
+11pm six months from now when the key quietly lapses.
+
+**Disable expiry for both the Mac and VPS devices**, in the Tailscale admin
+console (Machines tab, click each device's `...` menu -> "Disable key
+expiry") — do this for both nodes, not just one, right after `tailscale up`
+on each in step 1 above. Alternatively, generate the initial auth key with
+expiry disabled up front (Settings -> Keys -> Generate auth key -> uncheck
+"Expiry", or tag the device so an ACL `autoApprovers`/tagged-device policy
+exempts it) so it never needs a manual console visit at all. Either way,
+confirm both devices show "Key expiry: Disabled" in the admin console before
+moving on — this is a two-minute checkbox click per device, not a one-time
+setting that happens automatically.
+
+**Add this to the provisioning checklist** (`deploy/README.md`'s order of
+operations, right after "wire the tailnet"): disable key expiry on both
+nodes before flipping `DATABASE_URL` to the tailnet address, so the write
+path being stood up doesn't start a 180-day countdown on day one.
+
+**How this shows up if missed:** a dead tailnet looks identical to a dead
+scraper from the DB's point of view — `scrape_runs` simply stops getting new
+rows. The scrape heartbeat in `deploy/monitoring.md`
+(`SCRAPE_HEARTBEAT_URL`, ~2h period) is the fastest signal: the ping happens
+*after* a successful scrape cycle including the DB write, so a lapsed
+tailnet key makes that check go missing/red within one missed interval (or
+fire `/fail` if the run gets far enough to know the write failed) — check
+that heartbeat's dashboard first, then `tailscale status` on the Mac (a
+disabled/expired node shows as such immediately) before assuming the
+scraper itself, Craigslist, or the `claude` CLI login is at fault. See
+`deploy/incident.md` for the full stale-data triage checklist.
+
 ## Alternative: managed Postgres (Neon / Supabase)
 
 If self-hosting Postgres on the VPS is more ops burden than wanted, a managed
