@@ -1,0 +1,23 @@
+# VPS scheduler for deploy/backup/backup.sh, targeting the PROD db (the
+# docker-compose.yml + docker-compose.prod.yml stack) — see
+# deploy/backup/systemd/README.md for install steps. The Mac's
+# com.sfrentals.backup LaunchAgent only backs up the local dev db and does
+# not apply here (launchd doesn't run on Linux).
+[Unit]
+Description=SFRentalAnalysis prod DB backup (pg_dump)
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+# Adjust to the repo checkout path on the VPS.
+WorkingDirectory=/opt/sfrentals/SFRentalAnalysis
+Environment="COMPOSE_FILES=docker-compose.yml docker-compose.prod.yml"
+Environment=BACKUP_DIR=/var/backups/sfrentals
+ExecStart=/usr/bin/env bash /opt/sfrentals/SFRentalAnalysis/deploy/backup/backup.sh
+
+# Light hardening only — the job needs unrestricted access to /run/docker.sock
+# and $BACKUP_DIR, so no ProtectSystem=strict here without also whitelisting
+# both via ReadWritePaths (left out to keep this unit boringly correct).
+NoNewPrivileges=true
+PrivateTmp=true

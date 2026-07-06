@@ -8,7 +8,9 @@
 # 03:30 local backup so same-night dumps are already on disk).
 set -euo pipefail
 
-BACKUP_DIR="$HOME/SFRentalBackups"
+# Same BACKUP_DIR convention as backup.sh: defaults to the Mac dev path,
+# override for the VPS, e.g. BACKUP_DIR=/var/backups/sfrentals ./offsite-sync.sh
+BACKUP_DIR="${BACKUP_DIR:-$HOME/SFRentalBackups}"
 
 # Name of the remote configured via `rclone config` (deploy/backup/offsite.md).
 # Override: OFFSITE_REMOTE=my-remote ./offsite-sync.sh

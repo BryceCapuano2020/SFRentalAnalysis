@@ -12,14 +12,24 @@ the running system references them yet. See `REVIEW.md` #5–#7 and
 | [`caddy/README.md`](caddy/README.md) | site launches over plain HTTP, no TLS | VPS exists; before exposing the site publicly (first prod `up`) |
 | [`tailscale/README.md`](tailscale/README.md) | Mac→cloud DB traffic is unencrypted/unrestricted | VPS exists; before pointing the scraper's `DATABASE_URL` at it |
 | [`db/roles.sql`](db/roles.sql) | one superuser role does DDL + writes + reads | Once, against the provisioned DB, after its first `runner migrate` |
-| [`backup/offsite.md`](backup/offsite.md) (+ optional `backup/offsite-sync.sh`) | nightly dumps live only on the same Mac they'd need to survive | Once an offsite remote/second host is chosen |
+| [`backup/systemd/`](backup/systemd/README.md) | prod DB (VPS, `docker-compose.prod.yml`) had **zero** backup coverage — `backup.sh` + the Mac's LaunchAgent only ever touched the dev DB | VPS exists; install + first verified restore before calling backups done |
+| [`backup/offsite.md`](backup/offsite.md) (+ optional `backup/offsite-sync.sh`) | dumps live only on the same VPS as the DB they'd need to survive | Once the VPS backup timer above is installed and an offsite remote/second host is chosen |
 
 Order of operations at provisioning: bring up Postgres on the VPS -> run
 `sfrentals.runner migrate` once (creates the schema) -> apply `db/roles.sql`
 -> wire the tailnet per `tailscale/README.md` -> flip `DATABASE_URL`s to the
-tailnet address + least-privilege roles -> point backups offsite per
-`backup/offsite.md` -> put the site behind TLS per `caddy/README.md` before
-announcing it publicly.
+tailnet address + least-privilege roles -> install `backup/systemd/` and run
+the `backup/restore.md` drill against a real dump -> point backups offsite
+per `backup/offsite.md` -> put the site behind TLS per `caddy/README.md`
+before announcing it publicly.
+
+**Backups, concretely:** `deploy/backup/backup.sh` is the same script on
+both hosts, pointed at different compose files via `COMPOSE_FILES`. The
+Mac's `com.sfrentals.backup` LaunchAgent runs it against the local
+`docker-compose.yml` dev DB only — it is not, and never was, a production
+backup. The VPS's `sfrentals-backup.timer` (systemd, see
+`backup/systemd/README.md`) is what actually protects the live prod DB
+(`docker-compose.yml` + `docker-compose.prod.yml`). Don't conflate the two.
 
 **The Mac's `com.sfrentals.scrape` launchd agent is the sole prod scraper,**
 writing to the VPS over the tailnet set up above. The VPS itself runs only

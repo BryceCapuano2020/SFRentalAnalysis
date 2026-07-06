@@ -1,0 +1,14 @@
+# Daily trigger for sfrentals-backup.service — matches the Mac's
+# com.sfrentals.backup LaunchAgent cadence (03:30 local time).
+[Unit]
+Description=Run SFRentalAnalysis prod DB backup daily
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+Persistent=true
+# Spread load if the VPS reboots and catches up a missed run, or if several
+# timers share this box later.
+RandomizedDelaySec=5m
+
+[Install]
+WantedBy=timers.target

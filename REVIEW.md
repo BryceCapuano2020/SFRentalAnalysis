@@ -41,7 +41,12 @@ Priority: **P0** = do not launch without · **P1** = fix before/at launch · **P
 7. ✅ `fd0301c` **Backups of unbackfillable data** — nightly `pg_dump -Fc` via
    `deploy/backup/backup.sh` (atomic temp-then-mv, 14-day prune) + `com.sfrentals.backup`
    LaunchAgent (03:30, installed + loaded); first dump verified with `pg_restore --list`.
-   *Remaining at provisioning:* ship dumps off-box.
+   *Correction:* that LaunchAgent only ever covered the **dev** DB — it hardcoded
+   the base `docker-compose.yml`, never the VPS's prod stack, so prod had zero
+   backup coverage until `backup.sh` gained a `COMPOSE_FILES` param and a
+   `sfrentals-backup.timer` systemd timer was added for the VPS (see
+   `deploy/backup/systemd/`, `deploy/backup/restore.md`).
+   *Remaining at provisioning:* ship dumps off-box (`deploy/backup/offsite.md`).
 
 ### Public-API survivability
 8. ✅ `f3547df` + `097bb0c` **Pool + timeout + rate limit** `[×3]` — psycopg_pool
