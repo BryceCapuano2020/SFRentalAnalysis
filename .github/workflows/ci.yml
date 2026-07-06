@@ -53,5 +53,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -r requirements.txt -r requirements-dev.txt
+      # Separate invocations: requirements.txt is hash-locked (--require-hashes
+      # activates whenever any requirement carries a hash), requirements-dev.txt
+      # isn't — mixing them in one `pip install` errors on the unhashed dev deps.
+      - run: pip install --require-hashes -r requirements.txt
+      - run: pip install -r requirements-dev.txt
       - run: pytest

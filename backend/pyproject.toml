@@ -12,7 +12,7 @@ packages = ["sfrentals", "sfrentals.api", "sfrentals.api.routes"]
 sfrentals = ["migrations/*.sql", "geo/*.geojson"]
 
 [tool.setuptools.dynamic]
-dependencies = { file = ["requirements.txt"] }
+dependencies = { file = ["requirements.in"] }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
