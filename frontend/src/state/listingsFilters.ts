@@ -49,7 +49,6 @@ export interface ListingFilters {
   minPrice: string;
   maxPrice: string;
   concession: boolean;
-  value: boolean; // good value (vs_market <= -0.10)
   drops: boolean; // latest change was a price cut
   new24: boolean; // first seen within 24h
   stale: boolean; // on-market >= STALE_DOM days
@@ -80,7 +79,6 @@ export function parseListingFilters(p: URLSearchParams): ListingFilters {
     minPrice: priceRaw('min'),
     maxPrice: priceRaw('max'),
     concession: flag('concession'),
-    value: flag('value'),
     drops: flag('drops'),
     new24: flag('new24'),
     stale: flag('stale'),
@@ -109,7 +107,6 @@ export function serializeListingFilters(f: ListingFilters): URLSearchParams {
   set('min', f.minPrice);
   set('max', f.maxPrice);
   flag('concession', f.concession);
-  flag('value', f.value);
   flag('drops', f.drops);
   flag('new24', f.new24);
   flag('stale', f.stale);
@@ -133,7 +130,6 @@ export function toApiFilter(f: ListingFilters): ListingsFilter {
     max_price: f.maxPrice ? Number(f.maxPrice) : undefined,
     has_concession: f.concession || undefined,
     has_price_cut: f.drops || undefined,
-    value: f.value ? 'good' : undefined,
     first_seen_hours: f.new24 ? 24 : undefined,
     min_dom: f.stale ? STALE_DOM : undefined,
     reposted: f.reposted || undefined,

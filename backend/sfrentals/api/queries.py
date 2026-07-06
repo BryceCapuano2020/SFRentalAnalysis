@@ -36,11 +36,6 @@ def _amenities(attrs: dict | None) -> dict:
         "housing_type": a.get("housing_type"),
     }
 
-# Fair-price gauge: a listing's price vs the median of its active neighborhood x
-# beds comps (same basis as persist.comp_median's hood tier, min sample
-# COMP_MIN_SAMPLE). value=good surfaces listings priced at/below this discount.
-VS_MARKET_GOOD = -0.10
-
 # Rent-histogram axis ceiling (USD/mo). Real SF rents top out well below this;
 # matches the stage-1 gate hard-reject bound (scam.rules.GATE_PRICE_MAX).
 PRICE_CAP = 50000
@@ -118,7 +113,9 @@ _CUT_PCT = "CASE WHEN cu.price < cu.prev THEN (cu.price - cu.prev)::float / cu.p
 # shared by _ROW_SELECT (as an alias) and _SORT_COLS (as a bare expression),
 # so a sort-by-dom/vs_market id-resolution query (which selects only
 # l.cl_post_id, no output aliases) orders identically to the final decorated
-# row query.
+# row query. vs_market: a listing's price vs the median of its active
+# neighborhood x beds comps (same basis as persist.comp_median's hood tier,
+# min sample COMP_MIN_SAMPLE) — neutral displayed/sortable stat, not a filter.
 _DOM_EXPR = f"round({_DOM})"
 _VS_MARKET_EXPR = "round((l.price / c.median - 1)::numeric, 4)::float"
 
@@ -839,8 +836,8 @@ def negotiation(conn: psycopg.Connection, hood: int | None,
 # --- listings --------------------------------------------------------------
 
 # Set-wise CTEs joined once per row (no N+1):
-#   comps — active hood x beds comp medians (>= COMP_MIN_SAMPLE) for vs_market /
-#           value=good.
+#   comps — active hood x beds comp medians (>= COMP_MIN_SAMPLE) for vs_market
+#           (neutral displayed/sortable stat).
 #   groups — per (repost_group_id, beds): total members (repost_count) and the
 #           earliest market start (group_start = min(posted_at, first_seen)
 #           across members = true time on market). Beds-partitioned so a
@@ -904,8 +901,8 @@ def _ph_cte(where: str = "") -> str:
 _CTES = f"WITH {_COMPS_CTE}, {_GROUPS_CTE}, {_cuts_cte()}, {_ph_cte()}"
 
 # Filter/sort-stage CTEs for listings(): comps/groups/cuts feed WHERE
-# predicates (value=good, reposted, has_price_cut) or ORDER BY (vs_market,
-# price_cut), so they must see the whole table. ph feeds neither — omitted.
+# predicates (reposted, has_price_cut) or ORDER BY (vs_market, price_cut), so
+# they must see the whole table. ph feeds neither — omitted.
 _FILTER_CTES = f"WITH {_COMPS_CTE}, {_GROUPS_CTE}, {_cuts_cte()}"
 
 _FILTER_JOINS = f"""
@@ -995,7 +992,7 @@ def _detail_row(r: tuple) -> dict:
 def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
              min_price: int | None, max_price: int | None, min_sqft: int | None,
              has_concession: bool | None,
-             has_price_cut: bool | None, value: str | None,
+             has_price_cut: bool | None,
              first_seen_hours: int | None, min_dom: int | None,
              reposted: bool | None, pets: str | None,
              laundry_in_unit: bool | None, parking: bool | None,
@@ -1057,11 +1054,6 @@ def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
     if housing_type is not None:
         where.append("l.attrs->>'housing_type' = %(housing_type)s")
         params["housing_type"] = housing_type
-    if value == "good":
-        # vs_market <= VS_MARKET_GOOD  <=>  price <= (1+VS_MARKET_GOOD)*median;
-        # NULL median comparison is false → thin buckets excluded, as intended.
-        where.append("l.price <= %(good_factor)s * c.median")
-        params["good_factor"] = 1 + VS_MARKET_GOOD
     clause = " AND ".join(where)
 
     # count + id-resolution both need comps/groups/cuts (filter/sort

@@ -60,8 +60,8 @@ def hood_beds_median_cte(min_sample_param: str) -> str:
     >= %(min_sample_param)s DISTINCT-GROUP comps (built over
     ``deduped_comps_sql`` — see there for why repost groups collapse first).
     Used by the gate's regate pass, the sweep's hood band, and the display
-    layer's vs_market/value=good/comps_degenerate — the one grouped-median
-    query all three must share."""
+    layer's vs_market/comps_degenerate — the one grouped-median query all
+    three must share."""
     return f"""SELECT neighborhood_id, beds,
                  {MEDIAN_PRICE_SQL} AS median,
                  count(*) AS n,

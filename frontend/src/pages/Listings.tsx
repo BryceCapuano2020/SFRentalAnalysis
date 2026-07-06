@@ -51,7 +51,6 @@ const HEADERS: { label: string; key?: SortKey; num?: boolean; tip?: string }[] =
 // row instead of a hand-copied <button> block.
 type ChipKey =
   | 'concession'
-  | 'value'
   | 'drops'
   | 'stale'
   | 'reposted'
@@ -61,7 +60,6 @@ type ChipKey =
   | 'new24';
 const CHIPS: { key: ChipKey; label: string }[] = [
   { key: 'concession', label: 'Concessions' },
-  { key: 'value', label: 'Good value' },
   { key: 'drops', label: 'Price drops' },
   { key: 'stale', label: '30+ days' },
   { key: 'reposted', label: 'Reposted' },

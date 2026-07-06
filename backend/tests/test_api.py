@@ -828,17 +828,14 @@ def test_listings_vs_market_null_when_thin_or_absent(db):
                for i in (10, 11, 12, 50))
 
 
-def test_listings_value_good_filter_and_sort(db):
-    # 7 active comps, median = 4th value = 3000; good value = vs_market <= -0.10
-    # i.e. price <= 2700. The 2700 boundary is inclusive; 2701 just misses.
+def test_listings_vs_market_sort(db):
+    # 7 active comps, median = 4th value = 3000; vs_market is a neutral
+    # sortable stat (no "good value" filter/endorsement over it).
     a = hoods(db)[0]
     prices = {1: 2000, 2: 2700, 3: 2701, 4: 3000, 5: 3000, 6: 3000, 7: 3000}
     for pid, p in prices.items():
         ins(db, pid, a, price=p, beds=1, seen=1)
     db.commit()
-    good = client.get("/api/listings", params={"value": "good"}).json()
-    assert {r["cl_post_id"] for r in good["data"]} == {1, 2}   # 2700 boundary in
-    assert good["total"] == 2
 
     asc = client.get("/api/listings", params={"sort": "vs_market"}).json()["data"]
     vs = [r["vs_market"] for r in asc]

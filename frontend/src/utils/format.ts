@@ -51,11 +51,10 @@ export const fmtVsMarket = (v: number | null | undefined): string => {
   return `${sign}${abs}%`;
 };
 
-// Column color: pine when a real discount (<= -5%), muted red when notably over
-// (>= +10%), ink otherwise. Empty class = default ink.
+// Column color: muted red when notably over market (>= +10%, a caution flag),
+// ink otherwise. Below-market renders as plain ink — no discount endorsement.
 export const vsMarketClass = (v: number | null | undefined): string => {
   if (v == null) return '';
-  if (v <= -0.05) return 'vs-good';
   if (v >= 0.1) return 'vs-over';
   return '';
 };

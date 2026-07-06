@@ -42,7 +42,6 @@ def listings(
     min_sqft: int | None = Query(None, ge=0, le=1_000_000),
     has_concession: bool | None = None,
     has_price_cut: bool | None = None,
-    value: Literal["good"] | None = None,
     first_seen_hours: int | None = Query(None, gt=0, le=1_000_000),
     min_dom: int | None = Query(None, ge=1, le=100_000),
     reposted: bool | None = None,
@@ -64,7 +63,7 @@ def listings(
     return q.listings(
         conn, hood=hood, beds=beds, min_price=min_price, max_price=max_price,
         min_sqft=min_sqft, has_concession=has_concession,
-        has_price_cut=has_price_cut, value=value,
+        has_price_cut=has_price_cut,
         first_seen_hours=first_seen_hours, min_dom=min_dom, reposted=reposted,
         pets=pets, laundry_in_unit=laundry_in_unit, parking=parking,
         housing_type=housing_type, status=status,

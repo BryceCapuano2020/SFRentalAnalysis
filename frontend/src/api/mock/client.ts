@@ -327,8 +327,6 @@ export const mockClient: ApiClient = {
       if (f.reposted && l.repost_count < 2) return false;
       if (f.has_concession && l.concessions.length === 0) return false;
       if (f.has_price_cut && l.price_cut == null) return false;
-      if (f.value === 'good' && !(l.vs_market != null && l.vs_market <= -0.1))
-        return false;
       const am = l.amenities;
       if (f.pets === 'cat' && !am.pets_cat) return false;
       if (f.pets === 'dog' && !am.pets_dog) return false;

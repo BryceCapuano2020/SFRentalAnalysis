@@ -147,7 +147,7 @@ describe('Listings quick-filter chips', () => {
     const lastCall = useListings.mock.calls.at(-1);
     expect(lastCall?.[0]).toMatchObject({ has_concession: true });
     // Unrelated chip stays untouched.
-    const value = screen.getByRole('button', { name: 'Good value' });
-    expect(value.getAttribute('aria-pressed')).toBe('false');
+    const drops = screen.getByRole('button', { name: 'Price drops' });
+    expect(drops.getAttribute('aria-pressed')).toBe('false');
   });
 });

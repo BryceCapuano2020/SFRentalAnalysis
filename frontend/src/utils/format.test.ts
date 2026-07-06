@@ -54,9 +54,8 @@ describe('formatters', () => {
     expect(fmtPriceCut(null)).toBe('—');
   });
 
-  it('vsMarketClass colors by threshold', () => {
-    expect(vsMarketClass(-0.06)).toBe('vs-good'); // discount
-    expect(vsMarketClass(-0.05)).toBe('vs-good'); // boundary inclusive
+  it('vsMarketClass flags only notably-over-market; below market is neutral ink', () => {
+    expect(vsMarketClass(-0.06)).toBe(''); // discount → neutral, no endorsement
     expect(vsMarketClass(-0.02)).toBe(''); // within ±5% → ink
     expect(vsMarketClass(0.04)).toBe(''); // within ±5% → ink
     expect(vsMarketClass(0.1)).toBe('vs-over'); // boundary inclusive

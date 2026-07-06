@@ -479,8 +479,8 @@ tbody tr:hover {
 .delta-up { color: var(--pos); }
 .delta-down { color: var(--neg); }
 
-/* Fair-price gauge cell: pine below market, muted red notably over (default ink). */
-.vs-good { color: var(--pine); }
+/* Fair-price gauge cell: muted red notably over market (default ink otherwise —
+   below-market is neutral data, not a discount endorsement). */
 .vs-over { color: #c2695f; }
 
 /* Price-drop cell: pine — a motivated-landlord signal. */
