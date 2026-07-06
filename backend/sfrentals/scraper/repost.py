@@ -99,9 +99,21 @@ def plausible_relist(price_a: int | None, beds_a: int | None,
                      price_b: int | None, beds_b: int | None) -> bool:
     """Distinctness backstop applied ON TOP OF matches(): same-unit relists
     keep their bed count and stay within MAX_PRICE_RATIO of their own price,
-    including cuts/bumps. Missing data on either side proves nothing, so it's
-    treated as permissive (no reject) rather than as a match signal."""
-    if beds_a is not None and beds_b is not None and beds_a != beds_b:
+    including cuts/bumps.
+
+    beds: known values must agree; two unknowns still match (neither side
+    contradicts the other, so grouping them can't bridge two different
+    units). Exactly one side unknown is treated as a MISMATCH, not a pass --
+    permissive-on-partial-data used to let a single beds-unparsed listing
+    bridge two genuinely different bed-count clusters into one
+    repost_group_id (Finding D2: 24% of groups blended two physical units).
+    This can fragment a small share of legit relists where beds parsing
+    flaked on exactly one side, but that's the safe direction to err.
+
+    price: missing on either side proves nothing, so it stays permissive."""
+    if (beds_a is None) != (beds_b is None):
+        return False
+    if beds_a is not None and beds_a != beds_b:
         return False
     if price_a and price_b:
         lo, hi = sorted((price_a, price_b))

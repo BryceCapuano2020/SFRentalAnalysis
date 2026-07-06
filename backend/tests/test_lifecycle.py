@@ -173,6 +173,29 @@ def test_repost_does_not_link_implausible_price_gap_same_template(db):
     assert g is None
 
 
+def test_repost_null_beds_does_not_bridge_different_beds_clusters(db):
+    # Finding D2: plausible_relist() used to treat "beds unknown on one side"
+    # as permissive, so a beds-unparsed relist of the SAME unit/copy could
+    # bridge a 1BR's group and a 2BR's group into one repost_group_id even
+    # though the two ends never match each other's beds. Same coords/body
+    # throughout so matches() (geo+simhash) always passes -- beds is the only
+    # variable under test.
+    _persist(db, mk(pid=640, beds=1, price=2800, title="Unit 4B", body=_TEMPLATE_BODY))
+    persist.delist(db, {640: "expired"})
+    # Beds failed to parse on this relist -- must NOT join the 1BR's group.
+    _persist(db, mk(pid=641, beds=None, price=2800, title="Unit 4B", body=_TEMPLATE_BODY))
+    persist.delist(db, {641: "expired"})
+    # A later 2BR relist of the same copy -- must NOT chain through 641 either.
+    _persist(db, mk(pid=642, beds=2, price=2900, title="Unit 4B", body=_TEMPLATE_BODY))
+
+    g = dict(db.execute(
+        "SELECT cl_post_id, repost_group_id FROM listings "
+        "WHERE cl_post_id IN (640,641,642)").fetchall())
+    # None of the three ever join a group -- each pairwise beds check (1 vs
+    # None, None vs 2, 1 vs 2) is a mismatch, so nothing bridges.
+    assert g[640] is None and g[641] is None and g[642] is None
+
+
 def test_repost_links_genuine_relist_same_beds_same_price(db):
     _persist(db, mk(pid=620, beds=1, price=3000, title="Charming 1BR near Dolores Park",
                     body=_UNIT_BODY))

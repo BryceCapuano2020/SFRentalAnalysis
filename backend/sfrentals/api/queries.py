@@ -51,6 +51,19 @@ PRICE_CAP = 50000
 # time on market; ungrouped rows fall back to their own start. Requires the
 # groups LEFT JOIN (aliased g), present on every query that uses _START/_DOM.
 _START = "COALESCE(g.group_start, LEAST(l.posted_at, l.first_seen))"
+
+# Every repost-group rollup (group_start/repost_count/dtd/reposted_share/etc.)
+# must partition by (repost_group_id, beds), not repost_group_id alone: the
+# matcher only blocks a beds mismatch when both sides are known (repost.
+# plausible_relist), so a NULL-beds row can still land in a group whose other
+# members disagree on beds (Finding D2) -- raw beds (not the 5+ display
+# bucket) keeps distinct physical units from blending. The CTE's partition
+# column is aliased grp_beds (not beds) so it never collides with a bare,
+# unqualified `beds` reference elsewhere in the same query (e.g.
+# BEDS_BUCKET_SQL). IS NOT DISTINCT FROM (not =) so NULL-beds members still
+# join their own NULL-beds partition instead of falling out of the LEFT JOIN.
+# Append to every `ON g.repost_group_id = l.repost_group_id`.
+_GROUP_JOIN = "g.grp_beds IS NOT DISTINCT FROM l.beds"
 # days-on-market in whole days from the market start to delisted (or now, if active).
 _DOM = f"extract(epoch from (coalesce(l.delisted_at, now()) - {_START})) / 86400.0"
 
@@ -255,13 +268,14 @@ def velocity(conn: psycopg.Connection, hood: int | None, beds: int | None,
     row = conn.execute(
         f"""
         WITH groups AS (
-          SELECT repost_group_id, min(LEAST(posted_at, first_seen)) AS group_start
+          SELECT repost_group_id, beds AS grp_beds, min(LEAST(posted_at, first_seen)) AS group_start
           FROM listings WHERE repost_group_id IS NOT NULL AND hidden_at IS NULL
-          GROUP BY 1
+          GROUP BY 1, 2
         ),
         d AS (
           SELECT extract(epoch from (l.delisted_at - {_START})) / 86400.0 AS dom
-          FROM listings l LEFT JOIN groups g ON g.repost_group_id = l.repost_group_id
+          FROM listings l LEFT JOIN groups g
+            ON g.repost_group_id = l.repost_group_id AND {_GROUP_JOIN}
           WHERE l.delisted_at IS NOT NULL AND l.hidden_at IS NULL
             AND {NOT_OUTAGE_INFLATED_SQL}
             AND (%(hood)s::int IS NULL OR l.neighborhood_id = %(hood)s)
@@ -577,7 +591,7 @@ def price_cuts(conn: psycopg.Connection, since: datetime | None) -> dict:
           SELECT {_day_bucket("first_seen")} AS day, count(*) AS reposts
           FROM (
             SELECT first_seen,
-                   row_number() OVER (PARTITION BY repost_group_id
+                   row_number() OVER (PARTITION BY repost_group_id, beds
                                       ORDER BY first_seen, cl_post_id) AS rn
             FROM listings WHERE repost_group_id IS NOT NULL AND hidden_at IS NULL
           ) r
@@ -647,14 +661,15 @@ def price_cuts(conn: psycopg.Connection, since: datetime | None) -> dict:
 # true time on market (matches _START).
 _NEG_DTD_CTE = f"""
     WITH g AS (
-      SELECT repost_group_id, min(LEAST(posted_at, first_seen)) AS gs
-      FROM listings WHERE repost_group_id IS NOT NULL AND hidden_at IS NULL GROUP BY 1
+      SELECT repost_group_id, beds AS grp_beds, min(LEAST(posted_at, first_seen)) AS gs
+      FROM listings WHERE repost_group_id IS NOT NULL AND hidden_at IS NULL GROUP BY 1, 2
     ),
     d AS (
       SELECT l.neighborhood_id, l.beds,
              extract(epoch from (l.delisted_at
                - COALESCE(g.gs, LEAST(l.posted_at, l.first_seen)))) / 86400.0 AS dtd
-      FROM listings l LEFT JOIN g ON g.repost_group_id = l.repost_group_id
+      FROM listings l LEFT JOIN g
+        ON g.repost_group_id = l.repost_group_id AND {_GROUP_JOIN}
       WHERE l.delisted_at IS NOT NULL AND l.hidden_at IS NULL
         AND l.delisted_at >= now() - interval '90 days'
         AND {NOT_OUTAGE_INFLATED_SQL}
@@ -701,8 +716,8 @@ def negotiation(conn: psycopg.Connection, hood: int | None,
     fc_med, fc_n = conn.execute(
         f"""
         WITH g AS (
-          SELECT repost_group_id, min(LEAST(posted_at, first_seen)) AS gs
-          FROM listings WHERE repost_group_id IS NOT NULL AND hidden_at IS NULL GROUP BY 1
+          SELECT repost_group_id, beds AS grp_beds, min(LEAST(posted_at, first_seen)) AS gs
+          FROM listings WHERE repost_group_id IS NOT NULL AND hidden_at IS NULL GROUP BY 1, 2
         ),
         ch AS (
           SELECT cl_post_id, price, observed_at,
@@ -721,7 +736,7 @@ def negotiation(conn: psycopg.Connection, hood: int | None,
                    AS days
           FROM listings l
           JOIN fc ON fc.cl_post_id = l.cl_post_id
-          LEFT JOIN g ON g.repost_group_id = l.repost_group_id
+          LEFT JOIN g ON g.repost_group_id = l.repost_group_id AND {_GROUP_JOIN}
           WHERE fc.at IS NOT NULL AND l.hidden_at IS NULL
             AND (%(hood)s::int IS NULL OR l.neighborhood_id = %(hood)s)
             AND (%(beds)s::int IS NULL OR {beds_filter_sql('l.beds')})
@@ -768,8 +783,8 @@ def negotiation(conn: psycopg.Connection, hood: int | None,
         for cid, title, price, init, pct, name, dom in conn.execute(
             f"""
             WITH g AS (
-              SELECT repost_group_id, min(LEAST(posted_at, first_seen)) AS gs
-              FROM listings WHERE repost_group_id IS NOT NULL AND hidden_at IS NULL GROUP BY 1
+              SELECT repost_group_id, beds AS grp_beds, min(LEAST(posted_at, first_seen)) AS gs
+              FROM listings WHERE repost_group_id IS NOT NULL AND hidden_at IS NULL GROUP BY 1, 2
             ),
             tot AS (
               SELECT cl_post_id,
@@ -787,7 +802,7 @@ def negotiation(conn: psycopg.Connection, hood: int | None,
             FROM listings l
             JOIN tot t ON t.cl_post_id = l.cl_post_id
             LEFT JOIN neighborhoods n ON n.id = l.neighborhood_id
-            LEFT JOIN g ON g.repost_group_id = l.repost_group_id
+            LEFT JOIN g ON g.repost_group_id = l.repost_group_id AND {_GROUP_JOIN}
             WHERE l.delisted_at IS NULL AND l.hidden_at IS NULL
               AND t.n >= 2 AND t.last_price < t.first_price
               AND (%(hood)s::int IS NULL OR l.neighborhood_id = %(hood)s)
@@ -815,18 +830,20 @@ def negotiation(conn: psycopg.Connection, hood: int | None,
 #           NULL cut fields. lag() compares to the prior row, whose price equals
 #           the last distinct price (consecutive equals collapse), so it is the
 #           true previous price.
-#   groups — per repost_group_id: total members (repost_count) and the earliest
-#           market start (group_start = min(posted_at, first_seen) across members
-#           = true time on market). Counts ALL members incl. delisted ones —
-#           renters care about total repost churn.
+#   groups — per (repost_group_id, beds): total members (repost_count) and the
+#           earliest market start (group_start = min(posted_at, first_seen)
+#           across members = true time on market). Beds-partitioned so a
+#           mixed-beds group (matcher-era NULL-beds bridge, see _GROUP_JOIN)
+#           never blends two physical units' rollups. Counts ALL members incl.
+#           delisted ones — renters care about total repost churn.
 _CTES = f"""
     WITH comps AS ({comps.hood_beds_median_cte('comp_min')}),
     groups AS (
-      SELECT repost_group_id, count(*) AS repost_count,
+      SELECT repost_group_id, beds AS grp_beds, count(*) AS repost_count,
              min(LEAST(posted_at, first_seen)) AS group_start
       FROM listings
       WHERE repost_group_id IS NOT NULL AND hidden_at IS NULL
-      GROUP BY repost_group_id
+      GROUP BY repost_group_id, beds
     ),
     cuts AS (
       SELECT DISTINCT ON (cl_post_id)
@@ -854,12 +871,12 @@ _CTES = f"""
 
 # Shared joins for the list/detail row projection AND the count query. Requires
 # the _CTES.
-_ROW_JOINS = """
+_ROW_JOINS = f"""
     FROM listings l
     LEFT JOIN neighborhoods n ON n.id = l.neighborhood_id
     LEFT JOIN comps c ON c.neighborhood_id = l.neighborhood_id AND c.beds = l.beds
     LEFT JOIN cuts cu ON cu.cl_post_id = l.cl_post_id
-    LEFT JOIN groups g ON g.repost_group_id = l.repost_group_id
+    LEFT JOIN groups g ON g.repost_group_id = l.repost_group_id AND {_GROUP_JOIN}
     LEFT JOIN ph ON ph.cl_post_id = l.cl_post_id
 """
 
@@ -1063,7 +1080,7 @@ def listing_detail(conn: psycopg.Connection, cl_post_id: int) -> dict | None:
         "listing": listing,
         "price_timeline": timeline,
         "comps": _listing_comps(conn, hood, beds, price),
-        "repost_group": _repost_group(conn, gid, cl_post_id),
+        "repost_group": _repost_group(conn, gid, beds, cl_post_id),
         "lifecycle": {
             "posted_at": posted_at, "first_seen": first_seen,
             "last_seen": last_seen, "delisted_at": delisted_at,
@@ -1113,9 +1130,12 @@ def _listing_comps(conn: psycopg.Connection, hood: int | None, beds: int | None,
     }
 
 
-def _repost_group(conn: psycopg.Connection, gid, self_id: int) -> dict | None:
+def _repost_group(conn: psycopg.Connection, gid, beds: int | None,
+                  self_id: int) -> dict | None:
     """Repost cohort (active + delisted members), earliest first. group_first_seen
-    is the group's true market start (min LEAST(posted_at, first_seen))."""
+    is the group's true market start (min LEAST(posted_at, first_seen)). Scoped
+    to self's own beds (IS NOT DISTINCT FROM) so a mixed-beds group never shows
+    a different physical unit's members alongside this listing's (Finding D2)."""
     if gid is None:
         return None
     rows = conn.execute(
@@ -1123,12 +1143,14 @@ def _repost_group(conn: psycopg.Connection, gid, self_id: int) -> dict | None:
         SELECT cl_post_id, title, price, first_seen, delisted_at,
                min(LEAST(posted_at, first_seen)) OVER () AS group_start,
                count(*) OVER () AS total
-        FROM listings WHERE repost_group_id = %s AND hidden_at IS NULL
+        FROM listings
+        WHERE repost_group_id = %s AND beds IS NOT DISTINCT FROM %s
+          AND hidden_at IS NULL
         -- Deterministic across reloads: a bulk scrape can stamp many members the
         -- same first_seen, so cl_post_id is the required tiebreaker.
         ORDER BY first_seen ASC, cl_post_id ASC
         """,
-        (gid,),
+        (gid, beds),
     ).fetchall()
     if not rows:
         return None
@@ -1291,8 +1313,8 @@ def market(conn: psycopg.Connection) -> dict:
         agg_rows = cur.execute(
             f"""
             WITH g AS (
-              SELECT repost_group_id, count(*) AS rc FROM listings
-              WHERE repost_group_id IS NOT NULL AND hidden_at IS NULL GROUP BY 1
+              SELECT repost_group_id, beds AS grp_beds, count(*) AS rc FROM listings
+              WHERE repost_group_id IS NOT NULL AND hidden_at IS NULL GROUP BY 1, 2
             )
             SELECT
               GROUPING({BEDS_BUCKET_SQL}) AS rolled_up, {BEDS_BUCKET_SQL} AS bucket,
@@ -1318,7 +1340,7 @@ def market(conn: psycopg.Connection) -> dict:
                 / NULLIF(count(*), 0) AS cov_housing
               {amenity_select}
             FROM listings l
-            LEFT JOIN g ON g.repost_group_id = l.repost_group_id
+            LEFT JOIN g ON g.repost_group_id = l.repost_group_id AND {_GROUP_JOIN}
             WHERE l.delisted_at IS NULL AND l.hidden_at IS NULL
             GROUP BY GROUPING SETS ((), ({BEDS_BUCKET_SQL}))
             ORDER BY bucket

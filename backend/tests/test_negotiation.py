@@ -68,6 +68,28 @@ def test_negotiation_dtd_collapses_5_plus_bucket(db):
     assert abs(by_beds[5]["median_days"] - 10) < 0.5        # median{10,10,10,20,20}
 
 
+def test_negotiation_dtd_not_blended_across_mixed_beds_group(db):
+    """Finding D2: a drifted repost_group_id spanning two different physical
+    units (a 1BR and a 2BR sharing one group id, matcher-era NULL-beds bridge)
+    must not let one unit's market start pull the other's time-to-delist —
+    each beds bucket computes its own group_start (queries._NEG_DTD_CTE)."""
+    import uuid
+    a = hoods(db)[0]
+    g = uuid.uuid4()
+    # 2BR: posted 60d ago, delisted 30d ago -> dtd = 30d if scoped correctly.
+    ins(db, 1, a, beds=2, seen=60, posted=60, delisted=30, repost_group=g)
+    # 1BR sharing the SAME repost_group_id: posted 15d ago, delisted 5d ago
+    # -> dtd = 10d if scoped correctly; blended, either side would drift.
+    ins(db, 2, a, beds=1, seen=15, posted=15, delisted=5, repost_group=g)
+    db.commit()
+    refresh_matviews()
+
+    r = client.get("/api/stats/negotiation").json()
+    by_beds = {b["beds"]: b for b in r["time_to_delist"]["by_beds"]}
+    assert abs(by_beds[2]["median_days"] - 30) < 0.5
+    assert abs(by_beds[1]["median_days"] - 10) < 0.5
+
+
 def test_negotiation_dtd_excludes_outage_inflated_delist(db):
     """A delist whose last-observed-present timestamp trails delisted_at by a
     scraper-outage-sized gap must not pollute the time-to-delist median

@@ -926,6 +926,30 @@ def test_listings_repost_count_and_group_first_seen(db):
     assert rows[4]["group_first_seen"].startswith(ts(8).date().isoformat())
 
 
+def test_listings_repost_count_split_by_beds_within_group(db):
+    """Finding D2: a drifted repost_group_id whose members disagree on beds
+    (matcher-era NULL-beds bridge, now fixed at write time — see repost.py)
+    must not blend repost_count/group_first_seen across the two physical
+    units; each beds partition rolls up on its own (queries._GROUP_JOIN)."""
+    import uuid
+    a = hoods(db)[0]
+    g = uuid.uuid4()
+    ins(db, 1, a, beds=1, seen=20, repost_group=g)
+    ins(db, 2, a, beds=1, seen=5, repost_group=g)
+    ins(db, 3, a, beds=2, seen=50, repost_group=g)  # different unit, much older start
+    db.commit()
+
+    rows = {r["cl_post_id"]: r
+            for r in client.get("/api/listings", params={"status": "all"}).json()["data"]}
+    # The two 1BRs roll up together...
+    assert rows[1]["repost_count"] == 2 and rows[2]["repost_count"] == 2
+    # ...the 2BR is its own partition, not blended into the 1BRs' count.
+    assert rows[3]["repost_count"] == 1
+    # group_first_seen for the 1BR partition ignores the 2BR's older start.
+    assert rows[1]["group_first_seen"].startswith(ts(20).date().isoformat())
+    assert rows[3]["group_first_seen"].startswith(ts(50).date().isoformat())
+
+
 def test_listings_reposted_filter(db):
     import uuid
     a = hoods(db)[0]
