@@ -2,6 +2,7 @@
 // a rent ladder by size (the anchor), 14-day supply flow, deal/flag tiles, and
 // beds-standardized amenity premiums. Thin-data states are surfaced honestly.
 
+import { useMemo } from 'react';
 import { Chart } from './Chart';
 import { AsyncState, Card } from './ui';
 import { supplyOption } from './charts/options';
@@ -27,6 +28,9 @@ const shareOf = (amenities: MarketAmenity[], key: string): number | null =>
 export function MarketPulse() {
   const market = useMarketStats();
   const d = market.data;
+  // Chart.tsx uses notMerge — memoize on the data so a parent re-render
+  // doesn't force a needless ECharts teardown/rebuild.
+  const supplyChartOption = useMemo(() => d && supplyOption(d.supply), [d]);
 
   return (
     <section className="pulse">
@@ -59,9 +63,9 @@ export function MarketPulse() {
             skeleton="chart"
             skeletonProps={{ height: 300 }}
           >
-            {d && (
+            {supplyChartOption && (
               <Chart
-                option={supplyOption(d.supply)}
+                option={supplyChartOption}
                 height={300}
                 ariaLabel="Supply flow: new vs delisted listings, last 14 days"
               />

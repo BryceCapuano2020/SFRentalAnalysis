@@ -1,6 +1,7 @@
 // Dashboard: global filters drive trend, comparison, velocity, distribution,
 // inventory and scam-rate views (DESIGN.md §9).
 
+import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { Chart } from '../components/Chart';
 import { FilterBar } from '../components/FilterBar';
@@ -74,6 +75,34 @@ export function Dashboard() {
   const avgCut = priceCuts.data?.avg_cut_pct ?? null;
   const kpiLoading =
     inventoryKpi.isLoading || velocity.isLoading || scam.isLoading;
+
+  // Chart.tsx passes notMerge, so a new option object tears down and rebuilds
+  // the whole ECharts instance — memoize on the underlying data so parent
+  // re-renders (filters, KPI polling, etc.) don't force needless rebuilds.
+  const trendChartOption = useMemo(
+    () => trends.data && trendOption(trends.data),
+    [trends.data],
+  );
+  const inventoryChartOption = useMemo(
+    () => inventoryChart.data && inventoryOption(inventoryChart.data),
+    [inventoryChart.data],
+  );
+  const distributionChartOption = useMemo(
+    () => distribution.data && distributionOption(distribution.data),
+    [distribution.data],
+  );
+  const velocityChartOption = useMemo(
+    () => velocity.data && velocityOption(velocity.data),
+    [velocity.data],
+  );
+  const scamRateChartOption = useMemo(
+    () => scam.data && scamRateOption(scam.data),
+    [scam.data],
+  );
+  const priceCutsChartOption = useMemo(
+    () => priceCuts.data && priceCutsOption(priceCuts.data),
+    [priceCuts.data],
+  );
 
   return (
     <div>
@@ -161,9 +190,9 @@ export function Dashboard() {
               skeleton="chart"
               skeletonProps={{ height: 300 }}
             >
-              {trends.data && (
+              {trendChartOption && (
                 <Chart
-                  option={trendOption(trends.data)}
+                  option={trendChartOption}
                   height={300}
                   ariaLabel="Median rent trend over time, with p25 to p75 band"
                 />
@@ -183,9 +212,9 @@ export function Dashboard() {
               skeleton="chart"
               skeletonProps={{ height: 300 }}
             >
-              {inventoryChart.data && (
+              {inventoryChartOption && (
                 <Chart
-                  option={inventoryOption(inventoryChart.data)}
+                  option={inventoryChartOption}
                   height={300}
                   ariaLabel="Active listing inventory by bedroom count"
                 />
@@ -241,9 +270,9 @@ export function Dashboard() {
               skeleton="chart"
               skeletonProps={{ height: 300 }}
             >
-              {distribution.data && (
+              {distributionChartOption && (
                 <Chart
-                  option={distributionOption(distribution.data)}
+                  option={distributionChartOption}
                   height={300}
                   ariaLabel="Rent distribution histogram for the current filter"
                 />
@@ -289,9 +318,9 @@ export function Dashboard() {
               isEmpty={!velocity.data?.distribution.some((d) => d.count > 0)}
               skeleton="chart"
             >
-              {velocity.data && (
+              {velocityChartOption && (
                 <Chart
-                  option={velocityOption(velocity.data)}
+                  option={velocityChartOption}
                   height={260}
                   ariaLabel="Market velocity: days-on-market distribution"
                 />
@@ -309,9 +338,9 @@ export function Dashboard() {
               isError={scam.isError}
               skeleton="chart"
             >
-              {scam.data && (
+              {scamRateChartOption && (
                 <Chart
-                  option={scamRateOption(scam.data)}
+                  option={scamRateChartOption}
                   height={260}
                   ariaLabel="Scam-rate trend over time, SF-wide"
                 />
@@ -338,9 +367,9 @@ export function Dashboard() {
               }
               skeleton="chart"
             >
-              {priceCuts.data && (
+              {priceCutsChartOption && (
                 <Chart
-                  option={priceCutsOption(priceCuts.data)}
+                  option={priceCutsChartOption}
                   height={260}
                   ariaLabel="Price cuts and reposts over time, SF-wide"
                 />

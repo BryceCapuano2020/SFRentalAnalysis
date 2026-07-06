@@ -4,6 +4,7 @@
 // n, thin ones dim, and the cut watch shows one honest empty state until
 // cuts accrue — panels light up automatically.
 
+import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import type { ReactNode } from 'react';
 import type { EChartsOption } from 'echarts';
@@ -178,36 +179,41 @@ function Tile({
 // Median time-to-delist by beds — bars, n surfaced in the tooltip; thin buckets
 // render in hairline grey rather than pine.
 function DelistByBeds({ rows }: { rows: NegotiationBedsBucket[] }) {
-  const option: EChartsOption = {
-    grid: { left: 8, right: 16, top: 18, bottom: 26, containLabel: true },
-    tooltip: {
-      trigger: 'axis',
-      formatter: (p: unknown) => {
-        const i = (p as { dataIndex: number }[])[0].dataIndex;
-        const r = rows[i];
-        return `${bedsLabel(r.beds)}<br/>median ${r.median_days}d · n=${r.n}`;
-      },
-    },
-    xAxis: { type: 'category', data: rows.map((r) => bedsLabel(r.beds)) },
-    // √-scaled height so data-rich short buckets stay readable next to outliers;
-    // axis labels are hidden (transformed units) — real days ride the bar labels.
-    yAxis: { type: 'value', show: false },
-    series: [
-      {
-        type: 'bar',
-        barMaxWidth: 42,
-        label: {
-          show: true,
-          position: 'top',
-          formatter: (p) => `${rows[(p as { dataIndex: number }).dataIndex].median_days}d`,
+  // Chart.tsx uses notMerge — memoize on rows so parent re-renders don't
+  // force a needless ECharts teardown/rebuild.
+  const option = useMemo<EChartsOption>(
+    () => ({
+      grid: { left: 8, right: 16, top: 18, bottom: 26, containLabel: true },
+      tooltip: {
+        trigger: 'axis',
+        formatter: (p: unknown) => {
+          const i = (p as { dataIndex: number }[])[0].dataIndex;
+          const r = rows[i];
+          return `${bedsLabel(r.beds)}<br/>median ${r.median_days}d · n=${r.n}`;
         },
-        data: rows.map((r) => ({
-          value: Math.sqrt(r.median_days),
-          itemStyle: { color: r.n < MIN_N ? '#c9cdc7' : '#17604a' },
-        })),
       },
-    ],
-  };
+      xAxis: { type: 'category', data: rows.map((r) => bedsLabel(r.beds)) },
+      // √-scaled height so data-rich short buckets stay readable next to outliers;
+      // axis labels are hidden (transformed units) — real days ride the bar labels.
+      yAxis: { type: 'value', show: false },
+      series: [
+        {
+          type: 'bar',
+          barMaxWidth: 42,
+          label: {
+            show: true,
+            position: 'top',
+            formatter: (p) => `${rows[(p as { dataIndex: number }).dataIndex].median_days}d`,
+          },
+          data: rows.map((r) => ({
+            value: Math.sqrt(r.median_days),
+            itemStyle: { color: r.n < MIN_N ? '#c9cdc7' : '#17604a' },
+          })),
+        },
+      ],
+    }),
+    [rows],
+  );
   return (
     <>
       <Chart
@@ -277,6 +283,21 @@ function CutWatch({
   const isEmpty =
     firstCut.median_days == null && depthTotal === 0 && cuts.length === 0;
 
+  // Chart.tsx uses notMerge — memoize on depth. Hooks must run unconditionally,
+  // so this sits above the isEmpty early return below.
+  const option = useMemo<EChartsOption>(
+    () => ({
+      grid: { left: 8, right: 16, top: 16, bottom: 26, containLabel: true },
+      tooltip: { trigger: 'axis' },
+      xAxis: { type: 'category', data: depth.map(binLabel) },
+      yAxis: { type: 'value', name: 'listings', nameGap: 22 },
+      series: [
+        { type: 'bar', barMaxWidth: 44, itemStyle: { color: '#b3541e' }, data: depth.map((b) => b.count) },
+      ],
+    }),
+    [depth],
+  );
+
   if (isEmpty) {
     return (
       <div className="state cut-empty">
@@ -284,16 +305,6 @@ function CutWatch({
       </div>
     );
   }
-
-  const option: EChartsOption = {
-    grid: { left: 8, right: 16, top: 16, bottom: 26, containLabel: true },
-    tooltip: { trigger: 'axis' },
-    xAxis: { type: 'category', data: depth.map(binLabel) },
-    yAxis: { type: 'value', name: 'listings', nameGap: 22 },
-    series: [
-      { type: 'bar', barMaxWidth: 44, itemStyle: { color: '#b3541e' }, data: depth.map((b) => b.count) },
-    ],
-  };
 
   return (
     <div className="cut-watch">

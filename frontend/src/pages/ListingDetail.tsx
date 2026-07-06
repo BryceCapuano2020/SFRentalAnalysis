@@ -3,6 +3,7 @@
 // and works for active AND delisted listings (we're the record once the
 // Craigslist post dies).
 
+import { useMemo } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import type { EChartsOption } from 'echarts';
 import { Chart } from '../components/Chart';
@@ -171,6 +172,9 @@ function PostMortemBanner({ pm, d }: { pm: PostMortem; d: Detail }) {
 
 function Timeline({ points, days }: { points: PricePoint[]; days: number | null }) {
   const single = points.length <= 1;
+  // Chart.tsx uses notMerge — memoize above the conditional so it isn't
+  // rebuilt on unrelated parent re-renders when `single` is false.
+  const option = useMemo(() => timelineOption(points), [points]);
   return (
     <section className="ld-panel">
       <div className="eyebrow">Price timeline</div>
@@ -182,7 +186,7 @@ function Timeline({ points, days }: { points: PricePoint[]; days: number | null 
         </div>
       ) : (
         <Chart
-          option={timelineOption(points)}
+          option={option}
           height={240}
           ariaLabel="Listing price history over time"
         />

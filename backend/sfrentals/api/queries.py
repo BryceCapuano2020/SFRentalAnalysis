@@ -96,6 +96,11 @@ _SORT_COLS = {
     "beds": "l.beds",
     "sqft": "l.sqft",
     "posted": "l.posted_at",
+    # dom/vs_market/price_cut are computed over the joined/CTE'd result set with
+    # no supporting index, so these three do a full sort. Low priority: the
+    # frontend default (state/listingsFilters.ts DEFAULT_SORT) is 'posted', a
+    # plain indexed column — the expensive sorts only run on explicit user
+    # opt-in (clicking a column header).
     "dom": "days_on_market",
     "vs_market": "vs_market",
     "price_cut": _CUT_PCT,

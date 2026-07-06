@@ -35,6 +35,9 @@ const SORT_KEYS: SortKey[] = [
   'vs_market',
   'price_cut',
 ];
+// 'dom'/'vs_market'/'price_cut' are computed sorts with no supporting index
+// (backend queries.py _SORT_COLS) — keep the default off them so that cost
+// only lands on explicit user opt-in (clicking a column header).
 const DEFAULT_SORT: SortKey = 'posted';
 
 // Active listings on-market >= this many days read as stale (= negotiable).

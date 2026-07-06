@@ -76,6 +76,12 @@ export function Budget() {
     return `/listings?${qs.toString()}`;
   }, [state.maxPrice, state.beds]);
 
+  // Chart.tsx uses notMerge — memoize on data so re-renders (draft typing,
+  // preset clicks before the debounce lands) don't force a chart rebuild.
+  const hoodChartOption = useMemo(() => data && budgetHoodOption(data), [data]);
+  const bedsChartOption = useMemo(() => data && budgetBedsOption(data), [data]);
+  const sqftChartOption = useMemo(() => data && budgetSqftOption(data), [data]);
+
   return (
     <div>
       <h1 className="page-title">Budget Explorer</h1>
@@ -169,7 +175,7 @@ export function Budget() {
                   isEmpty={!data.neighborhoods.length || data.affordable === 0}
                 >
                   <Chart
-                    option={budgetHoodOption(data)}
+                    option={hoodChartOption!}
                     height={460}
                     onEvents={hoodBarEvents}
                     ariaLabel="Share of listings affordable by neighborhood"
@@ -188,7 +194,7 @@ export function Budget() {
                     isEmpty={!data.beds_mix.length}
                   >
                     <Chart
-                      option={budgetBedsOption(data)}
+                      option={bedsChartOption!}
                       height={210}
                       ariaLabel="Bedroom mix of affordable listings"
                     />
@@ -212,7 +218,7 @@ export function Budget() {
                     isEmpty={data.median_sqft_affordable == null}
                   >
                     <Chart
-                      option={budgetSqftOption(data)}
+                      option={sqftChartOption!}
                       height={210}
                       ariaLabel="Median size: affordable vs overall listings"
                     />
