@@ -15,6 +15,7 @@ from sfrentals.geo import neighborhoods
 from sfrentals.models import IndexItem, ParsedListing, Verdict
 from sfrentals.scam import llm, rules
 from sfrentals.scraper import detail, index, pipeline, repost
+from sfrentals.scraper.client import BlockedError
 
 pytestmark = pytest.mark.db
 
@@ -434,6 +435,103 @@ def test_run_cycle_releases_lock_after_completion(db, monkeypatch):
     finally:
         probe.execute("SELECT pg_advisory_unlock(%s)", (pipeline.SCRAPE_CYCLE_LOCK_KEY,))
         probe.close()
+
+
+class _FakeUrlOpen:
+    """Stand-in for urllib.request.urlopen: records requested urls, never
+    touches the network. Usable as a context manager (heartbeat.ping's `with`)."""
+
+    def __init__(self):
+        self.calls: list[str] = []
+
+    def __call__(self, url, timeout=None):
+        self.calls.append(url)
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc_info):
+        return False
+
+
+def test_run_cycle_pings_heartbeat_success_when_configured(db, monkeypatch):
+    # (a) URL configured + a clean run -> a success ping (no /fail suffix) to
+    # exactly that URL.
+    fake_urlopen = _FakeUrlOpen()
+    monkeypatch.setattr(pipeline.heartbeat.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(pipeline, "settings", dataclasses.replace(
+        settings, scrape_heartbeat_url="https://hc-ping.com/test-token"))
+    monkeypatch.setattr(index, "fetch", lambda client: [])
+
+    res = pipeline.run_cycle(client=_FakeClient({}), backend=_FailopenBackend())
+
+    assert res.status == "ok"
+    assert fake_urlopen.calls == ["https://hc-ping.com/test-token"]
+
+
+def test_run_cycle_no_heartbeat_ping_when_url_unset(db, monkeypatch):
+    # (b) URL unset -> no-op: urlopen must never be called at all.
+    monkeypatch.setattr(
+        pipeline.heartbeat.urllib.request, "urlopen",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("must not ping")))
+    monkeypatch.setattr(pipeline, "settings",
+                        dataclasses.replace(settings, scrape_heartbeat_url=None))
+    monkeypatch.setattr(index, "fetch", lambda client: [])
+
+    res = pipeline.run_cycle(client=_FakeClient({}), backend=_FailopenBackend())
+
+    assert res.status == "ok"  # unaffected -- heartbeat was a pure no-op
+
+
+def test_run_cycle_survives_heartbeat_ping_error(db, monkeypatch):
+    # (c) A ping that raises (network down, monitor unreachable) must be
+    # swallowed -- it must never fail or alter an otherwise-healthy cycle.
+    monkeypatch.setattr(
+        pipeline.heartbeat.urllib.request, "urlopen",
+        lambda *a, **k: (_ for _ in ()).throw(OSError("monitor unreachable")))
+    monkeypatch.setattr(pipeline, "settings", dataclasses.replace(
+        settings, scrape_heartbeat_url="https://hc-ping.com/test-token"))
+    monkeypatch.setattr(index, "fetch", lambda client: [])
+
+    res = pipeline.run_cycle(client=_FakeClient({}), backend=_FailopenBackend())
+
+    assert res.status == "ok" and res.run_id is not None
+
+
+def test_run_cycle_hard_failure_pings_heartbeat_fail(db, monkeypatch):
+    # (d) An exception that aborts the cycle must ping <URL>/fail before
+    # propagating, so a hard failure alerts fast rather than waiting on a
+    # missed heartbeat.
+    fake_urlopen = _FakeUrlOpen()
+    monkeypatch.setattr(pipeline.heartbeat.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(pipeline, "settings", dataclasses.replace(
+        settings, scrape_heartbeat_url="https://hc-ping.com/test-token"))
+    monkeypatch.setattr(
+        index, "fetch", lambda client: (_ for _ in ()).throw(RuntimeError("boom")))
+
+    with pytest.raises(RuntimeError, match="boom"):
+        pipeline.run_cycle(client=_FakeClient({}), backend=_FailopenBackend())
+
+    assert fake_urlopen.calls == ["https://hc-ping.com/test-token/fail"]
+
+
+def test_run_cycle_blocked_pings_heartbeat_fail(db, monkeypatch):
+    # Design choice: 'blocked' (repeated 403s, run aborted with nothing
+    # written) alerts like a hard failure, not a success -- it completes
+    # without raising but is not a healthy cycle.
+    fake_urlopen = _FakeUrlOpen()
+    monkeypatch.setattr(pipeline.heartbeat.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(pipeline, "settings", dataclasses.replace(
+        settings, scrape_heartbeat_url="https://hc-ping.com/test-token"))
+    monkeypatch.setattr(
+        index, "fetch",
+        lambda client: (_ for _ in ()).throw(BlockedError("3 consecutive 403s")))
+
+    res = pipeline.run_cycle(client=_FakeClient({}), backend=_FailopenBackend())
+
+    assert res.status == "blocked"
+    assert fake_urlopen.calls == ["https://hc-ping.com/test-token/fail"]
 
 
 def test_refresh_matviews(db):

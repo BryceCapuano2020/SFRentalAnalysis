@@ -21,8 +21,20 @@ OUTFILE="$BACKUP_DIR/sfrentals-$(date +%Y%m%d-%H%M).dump"
 TMPFILE="$(mktemp "$BACKUP_DIR/sfrentals-XXXXXX.tmp")"
 trap 'rm -f "$TMPFILE"' EXIT
 
+# Dead-man's-switch heartbeat (healthchecks.io/cronitor convention: hitting
+# <url> signals success, <url>/fail signals failure). Optional — unset is a
+# no-op — and best-effort: curl failure here must never change this script's
+# own exit code, or a monitoring feature could take down the backup it watches.
+_heartbeat() {
+    local url="${BACKUP_HEALTHCHECK_URL:-}"
+    [[ -z "$url" ]] && return 0
+    [[ "$1" == "fail" ]] && url="${url%/}/fail"
+    curl -fsS --max-time 10 --retry 3 -o /dev/null "$url" || true
+}
+
 if ! docker compose "${COMPOSE_ARGS[@]}" exec -T db pg_dump -U sfrentals -Fc sfrentals > "$TMPFILE"; then
     echo "backup.sh: pg_dump failed (compose files: $COMPOSE_FILES)" >&2
+    _heartbeat fail
     exit 1
 fi
 
@@ -35,11 +47,13 @@ fi
 # readable by an older major-version pg_restore than the pg_dump that made them.
 if [[ ! -s "$TMPFILE" ]] || ! docker compose "${COMPOSE_ARGS[@]}" exec -T db pg_restore --list < "$TMPFILE" >/dev/null 2>&1; then
     echo "backup.sh: dump failed verification (empty or unreadable archive)" >&2
+    _heartbeat fail
     exit 1
 fi
 
 mv "$TMPFILE" "$OUTFILE"
 trap - EXIT
+_heartbeat ok
 
 # Prune dumps older than 14 days (only reached once a verified-good dump landed).
 find "$BACKUP_DIR" -name "sfrentals-*.dump" -mtime +14 -delete

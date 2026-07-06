@@ -47,3 +47,9 @@ minutes after 03:30) once a remote is configured.
 
 Before considering backups "done," run the restore drill in
 `deploy/backup/restore.md` against a real dump this timer produced.
+
+## Dead-man's-switch heartbeat — do this too
+
+`backup.sh` pings `BACKUP_HEALTHCHECK_URL` (commented out in the `.service`
+file above) on a verified-good dump, `<url>/fail` on any failure. Without it
+a wedged/failing timer is silent forever. See `deploy/monitoring.md`.

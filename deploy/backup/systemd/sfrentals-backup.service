@@ -14,6 +14,9 @@ Type=oneshot
 WorkingDirectory=/opt/sfrentals/SFRentalAnalysis
 Environment="COMPOSE_FILES=docker-compose.yml docker-compose.prod.yml"
 Environment=BACKUP_DIR=/var/backups/sfrentals
+# Dead-man's-switch heartbeat (deploy/monitoring.md), optional -- uncomment
+# and fill in once a healthchecks.io/cronitor "backup" check exists:
+#Environment=BACKUP_HEALTHCHECK_URL=https://hc-ping.com/your-backup-check-uuid
 ExecStart=/usr/bin/env bash /opt/sfrentals/SFRentalAnalysis/deploy/backup/backup.sh
 
 # Light hardening only — the job needs unrestricted access to /run/docker.sock

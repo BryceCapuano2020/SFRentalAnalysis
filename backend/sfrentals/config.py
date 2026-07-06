@@ -91,6 +91,10 @@ class Settings:
     max_image_listings_per_batch: int = 10
     # Scheduler
     scrape_interval_hours: int = 2
+    # Dead-man's-switch heartbeat (healthchecks.io/cronitor; see heartbeat.py):
+    # pinged at the end of every completed scrape cycle. Optional -- unset is
+    # a no-op, so dev/local is unaffected.
+    scrape_heartbeat_url: str | None = None
     # API docs (/docs, /redoc, /openapi.json): off by default (prod-safe).
     api_docs_enabled: bool = False
     # CORS allow-list (DESIGN §2): dev origins by default. In production the
@@ -124,6 +128,7 @@ class Settings:
             max_images_per_listing=_int_env("MAX_IMAGES_PER_LISTING", 2),
             max_image_listings_per_batch=_int_env("MAX_IMAGE_LISTINGS_PER_BATCH", 10),
             api_docs_enabled=_bool_env("API_DOCS"),
+            scrape_heartbeat_url=os.environ.get("SCRAPE_HEARTBEAT_URL"),
             cors_origins=_tuple_env(
                 "CORS_ORIGINS", ("http://localhost:5173", "http://localhost:8080")
             ),

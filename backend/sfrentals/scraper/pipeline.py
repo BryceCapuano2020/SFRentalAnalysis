@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 
 import structlog
 
-from .. import maintenance, persist, sweep
+from .. import heartbeat, maintenance, persist, sweep
 from ..config import settings
 from ..db import connect
 from ..geo import neighborhoods
@@ -208,7 +208,12 @@ def run_cycle(client: PoliteClient | None = None, backend=None,
     runs against a given database at a time. If another process already holds
     it, this call logs a warning and returns immediately — no run row is
     created, no scraping or writes happen, so a skip is never mistaken for a
-    (non-)run in scrape_runs."""
+    (non-)run in scrape_runs.
+
+    Best-effort dead-man's-switch heartbeat (heartbeat.py, settings.
+    scrape_heartbeat_url) fires on every genuinely completed cycle -- never on
+    a skipped_locked early return, since nothing ran. See inline comments below
+    for the ok/blocked/exception -> success/fail mapping."""
     own_client = client is None
     client = client or PoliteClient()
     backend = backend or scam_backend.resolve()
@@ -221,7 +226,21 @@ def run_cycle(client: PoliteClient | None = None, backend=None,
                 log.warning("scrape_cycle_skipped_locked", key=SCRAPE_CYCLE_LOCK_KEY)
                 return CycleResult(run_id=None, status="skipped_locked")
             try:
-                return _run(client, backend, dsn)
+                try:
+                    res = _run(client, backend, dsn)
+                except Exception:
+                    # Hard failure: nothing this cycle can be trusted. Alert fast
+                    # via /fail rather than waiting on a missed heartbeat.
+                    heartbeat.ping(settings.scrape_heartbeat_url, ok=False, name="scrape")
+                    raise
+                # 'blocked' aborted without writing anything this cycle (repeated
+                # 403s) -- alert like a hard failure. 'ok'/'degraded' both
+                # completed and persisted data (degraded just means the scam
+                # gate or parser was less trustworthy this cycle, not that the
+                # process died) -- ping success either way.
+                heartbeat.ping(settings.scrape_heartbeat_url,
+                               ok=(res.status != "blocked"), name="scrape")
+                return res
             finally:
                 lock_conn.execute("SELECT pg_advisory_unlock(%s)", (SCRAPE_CYCLE_LOCK_KEY,))
     finally:

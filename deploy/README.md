@@ -14,6 +14,7 @@ the running system references them yet. See `REVIEW.md` #5–#7 and
 | [`db/roles.sql`](db/roles.sql) | one superuser role does DDL + writes + reads | Once, against the provisioned DB, after its first `runner migrate` |
 | [`backup/systemd/`](backup/systemd/README.md) | prod DB (VPS, `docker-compose.prod.yml`) had **zero** backup coverage — `backup.sh` + the Mac's LaunchAgent only ever touched the dev DB | VPS exists; install + first verified restore before calling backups done |
 | [`backup/offsite.md`](backup/offsite.md) (+ optional `backup/offsite-sync.sh`) | dumps live only on the same VPS as the DB they'd need to survive | Once the VPS backup timer above is installed and an offsite remote/second host is chosen |
+| [`monitoring.md`](monitoring.md) | **zero** outbound alerting -- every failure (dead scraper, expired CLI login, wedged backup) fails silently today | Anytime -- cheap, optional, no infra dependency; do it now, don't wait for the VPS |
 
 Order of operations at provisioning: bring up Postgres on the VPS -> run
 `sfrentals.runner migrate` once (creates the schema) -> apply `db/roles.sql`

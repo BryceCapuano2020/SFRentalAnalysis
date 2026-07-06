@@ -30,6 +30,10 @@
         <string>__CLAUDE_DIR__:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
         <key>SCAM_LLM_BACKEND</key>
         <string>claude-cli</string>
+        <!-- Dead-man's-switch heartbeat (deploy/monitoring.md), optional:
+        <key>SCRAPE_HEARTBEAT_URL</key>
+        <string>https://hc-ping.com/your-scrape-check-uuid</string>
+        -->
     </dict>
 
     <!-- Fire every 2h. RunAtLoad off: install doesn't force a cycle. -->
