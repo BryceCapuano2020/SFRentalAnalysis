@@ -109,19 +109,40 @@ and launchd retries on the next 2h tick.
 
 ## Production deployment
 
+The canonical prod architecture is **Mac launchd → VPS Postgres over a
+Tailscale tailnet**: the VPS runs only `db` + `api` + `web`; the Mac's
+`com.sfrentals.scrape` launchd agent (see [Scheduling](#scheduling) above)
+is the sole scraper, writing remotely via the tailnet. Provision per
+[`deploy/README.md`](deploy/README.md) and [`deploy/tailscale/README.md`](deploy/tailscale/README.md)
+before pointing the agent's `DATABASE_URL` at the VPS.
+
 ```sh
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 ```
 
 `docker-compose.prod.yml` drops `api`'s published `8000:8000` host port — in
 prod `api` is reachable only over the internal compose network (`web` proxies
-`/api` → `api:8000`) — and re-enables `scraper` (there's no host launchd
-agent in prod, so the container is the sole scraper; needs `SCAM_LLM_BACKEND=api`
-+ a real `ANTHROPIC_API_KEY`). Containers run non-root with resource limits,
-healthchecks, and digest-pinned images. Tune per env: `CORS_ORIGINS`
-(allow-list), `API_DOCS` (expose `/docs`, off by default). Schema changes need
-an explicit `runner migrate`; the per-cycle `runner once`/`serve` paths are
-DDL-free.
+`/api` → `api:8000`). The container `scraper` service stays profile-gated off
+by this command, same as the host/dev default. Containers run non-root with
+resource limits, healthchecks, and digest-pinned images. Tune per env:
+`CORS_ORIGINS` (allow-list), `API_DOCS` (expose `/docs`, off by default).
+Schema changes need an explicit `runner migrate`; the per-cycle
+`runner once`/`serve` paths are DDL-free.
+
+**Container scraper (opt-in, non-Mac/self-contained deployments only):** if
+there's no Mac to run the launchd agent, the container scraper can run
+instead — explicitly:
+
+```sh
+POSTGRES_PASSWORD=... SCAM_LLM_BACKEND=api ANTHROPIC_API_KEY=... \
+  docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile scraper up -d --build
+```
+
+requires `SCAM_LLM_BACKEND=api` + a real `ANTHROPIC_API_KEY` (no `claude` CLI
+in the container). **Exactly one scraper may write to a given database at a
+time** — never run the container scraper and the Mac launchd agent against
+the same DB simultaneously; doing so double-writes (double Craigslist
+volume/ban risk, double LLM spend, interleaved `scrape_runs`).
 
 Hardening runbooks + a ready-to-apply (unwired) kit live in [`deploy/`](deploy/):
 edge TLS and private-network access (`tailscale/`), least-privilege DB roles

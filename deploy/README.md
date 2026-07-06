@@ -19,6 +19,14 @@ Order of operations at provisioning: bring up Postgres on the VPS -> run
 tailnet address + least-privilege roles -> point backups offsite per
 `backup/offsite.md`.
 
+**The Mac's `com.sfrentals.scrape` launchd agent is the sole prod scraper,**
+writing to the VPS over the tailnet set up above. The VPS itself runs only
+`db` + `api` + `web` (`docker-compose.prod.yml`); its container `scraper`
+service must stay profile-gated off — never enable it (`--profile scraper` /
+`COMPOSE_PROFILES=scraper`) on the VPS. Running the container scraper and the
+Mac agent against the same database at once double-writes: double
+Craigslist volume (ban risk), double LLM spend, interleaved `scrape_runs`.
+
 [`hardening.md`](hardening.md) is different: container hardening (non-root,
 resource limits, healthchecks, digest pins, log caps) already applied in
 `docker-compose.yml`/`Dockerfile`s, plus patch-cadence and deploy-key-perms

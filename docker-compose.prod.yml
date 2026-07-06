@@ -8,11 +8,16 @@
 # no-op against the base file's "8000:8000". The `!override` tag forces
 # replace-not-merge semantics so the published port list ends up genuinely empty.
 #
-# Clears the scraper's `profiles` gate. Prod has no host launchd agent, so
-# the container is the sole scraper; the base file profile-gates it off by
-# default for host/dev, where the launchd agent scrapes instead. Plain
-# `profiles: []` would NOT do this for the same merge-vs-replace reason as
-# above, so `!override` is required here too.
+# Prod's scraper is the Mac launchd agent (`com.sfrentals.scrape`), writing
+# to this VPS's Postgres over a Tailscale tailnet — see deploy/tailscale/.
+# The container `scraper` service stays profile-gated off here exactly like
+# the base file's host/dev default: it is an explicit opt-in for
+# self-contained/non-Mac deployments only (`--profile scraper` /
+# `COMPOSE_PROFILES=scraper`), never a default-on prod path. Its
+# `environment.DATABASE_URL` below is inert while gated off but still guards
+# the opt-in case. NEVER run the container scraper and the Mac agent against
+# the same database at once — both writing means double Craigslist volume
+# (ban risk), double LLM spend, and interleaved scrape_runs.
 #
 # Guards POSTGRES_PASSWORD with compose's `:?` (fail-if-unset) syntax so prod
 # refuses to start on the base file's `sfrentals` default. Environment maps
@@ -29,6 +34,8 @@ services:
     environment:
       DATABASE_URL: postgresql://sfrentals:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set to a strong value in production}@db:5432/sfrentals
   scraper:
-    profiles: !override []
+    # Opt-in only path (see header) — profile gate is inherited unchanged
+    # from docker-compose.yml. This env override just carries the guard
+    # forward in case the profile is ever explicitly enabled.
     environment:
       DATABASE_URL: postgresql://sfrentals:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set to a strong value in production}@db:5432/sfrentals

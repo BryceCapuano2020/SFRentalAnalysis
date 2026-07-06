@@ -8,6 +8,13 @@ Goal: the scraper's write path (`Mac -> VPS:5432`) never touches the public
 internet — it rides an encrypted WireGuard tailnet, and Postgres itself
 refuses connections from anywhere else.
 
+The Mac's `com.sfrentals.scrape` launchd agent is the sole prod scraper; it
+writes to the VPS over this tailnet. The VPS's container `scraper` service
+(`docker-compose.prod.yml`) must stay profile-gated off — do not run it
+alongside the Mac agent. Two scrapers writing to the same database at once
+double-writes: double Craigslist volume (ban risk), double LLM spend,
+interleaved `scrape_runs`.
+
 ## 1. Install + join the tailnet
 
 On both the Mac and the VPS:
