@@ -13,6 +13,9 @@ const ListingDetail = lazy(() =>
 );
 const Gone = lazy(() => import('./pages/Gone').then((m) => ({ default: m.Gone })));
 const MapView = lazy(() => import('./pages/MapView').then((m) => ({ default: m.MapView })));
+const Methodology = lazy(() =>
+  import('./pages/Methodology').then((m) => ({ default: m.Methodology })),
+);
 
 // Minimal, dependency-free placeholder shown while a page chunk loads.
 // Layout (chrome) renders eagerly; only the routed content suspends.
@@ -38,6 +41,7 @@ export function App() {
         <Route path="listing" element={<Navigate to="/listings" replace />} />
         <Route path="gone" element={page(<Gone />)} />
         <Route path="map" element={page(<MapView />)} />
+        <Route path="methodology" element={page(<Methodology />)} />
         <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>

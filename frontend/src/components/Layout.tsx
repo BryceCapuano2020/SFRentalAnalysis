@@ -13,6 +13,7 @@ const ROUTE_TITLES: Record<string, string> = {
   '/listings': 'Listings',
   '/gone': 'Gone',
   '/map': 'Map',
+  '/methodology': 'Methodology',
 };
 
 export function Layout() {
@@ -93,13 +94,16 @@ export function Layout() {
       </main>
       <footer className="footer">
         <div className="footer-meta">
+          <NavLink to="/methodology">Methodology</NavLink>
+          <span className="footer-dot">·</span>
           <span>data refreshed every 2h</span>
           <span className="footer-dot">·</span>
           <span>listings from Craigslist, analysis ours</span>
         </div>
         <div className="footer-legal">
           Unofficial tool — not affiliated with, endorsed by, or sponsored by
-          Craigslist. Removal requests:{' '}
+          Craigslist. Informational only, not professional or financial
+          advice — accuracy not guaranteed. Removal requests:{' '}
           <a href="mailto:bryce.capuano@gmail.com">bryce.capuano@gmail.com</a>
         </div>
       </footer>
