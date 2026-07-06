@@ -322,6 +322,60 @@ def test_null_rates_recorded_on_normal_run(db, monkeypatch):
     assert null_rates == {"price": 0.0, "beds": 0.0, "sqft": 0.0, "lat": 0.0, "lng": 0.0}
 
 
+def test_run_cycle_records_matview_refresh_success(db, monkeypatch):
+    # A clean cycle's post-write refresh succeeds -- must be recorded on the
+    # run row, and api.queries.last_run must report the snapshot fresh.
+    item = IndexItem(cl_post_id=1, subarea="sfc", url="u/1", price=2200)
+    parsed = ParsedListing(cl_post_id=1, subarea="sfc", url="u/1", title="Cozy 1BR",
+                           body=_UNIT_BODY, price=2200, beds=1, baths=1.0, sqft=650,
+                           lat=37.7749, lng=-122.4194, image_count=0)
+    monkeypatch.setattr(index, "fetch", lambda client: [item])
+    monkeypatch.setattr(detail, "classify_removal", lambda code, html: detail.UNKNOWN)
+    monkeypatch.setattr(detail, "parse", lambda html, it: parsed)
+    monkeypatch.setattr(pipeline, "_capture_images", lambda *a, **k: ([], 0))
+
+    client = _FakeClient({"u/1": (200, "<html></html>")})
+    res = pipeline.run_cycle(client=client, backend=_CleanBackend())
+
+    assert res.status == "ok"
+    assert db.execute(
+        "SELECT matviews_refreshed FROM scrape_runs WHERE id=%s", (res.run_id,)
+    ).fetchone()[0] is True
+    last = queries.last_run(db)
+    assert last["matviews_refreshed"] is True and last["snapshot_stale"] is False
+
+
+def _boom(conn):
+    raise RuntimeError("boom")
+
+
+def test_run_cycle_records_matview_refresh_failure_without_failing_cycle(db, monkeypatch):
+    # A broken refresh (bad matview def, lock contention, ...) must not unwind
+    # the cycle's already-committed writes or mark the run 'error' -- the
+    # cycle still completes 'ok', just with the refresh outcome recorded so
+    # api.queries.last_run can flag the served snapshot as stale even though
+    # the scraper itself is healthy.
+    item = IndexItem(cl_post_id=1, subarea="sfc", url="u/1", price=2200)
+    parsed = ParsedListing(cl_post_id=1, subarea="sfc", url="u/1", title="Cozy 1BR",
+                           body=_UNIT_BODY, price=2200, beds=1, baths=1.0, sqft=650,
+                           lat=37.7749, lng=-122.4194, image_count=0)
+    monkeypatch.setattr(index, "fetch", lambda client: [item])
+    monkeypatch.setattr(detail, "classify_removal", lambda code, html: detail.UNKNOWN)
+    monkeypatch.setattr(detail, "parse", lambda html, it: parsed)
+    monkeypatch.setattr(pipeline, "_capture_images", lambda *a, **k: ([], 0))
+    monkeypatch.setattr(pipeline.persist, "refresh_matviews", _boom)
+
+    client = _FakeClient({"u/1": (200, "<html></html>")})
+    res = pipeline.run_cycle(client=client, backend=_CleanBackend())
+
+    assert res.status == "ok"  # refresh failure never escalates to a run failure
+    assert db.execute(
+        "SELECT new_count, matviews_refreshed FROM scrape_runs WHERE id=%s", (res.run_id,)
+    ).fetchone() == (1, False)
+    last = queries.last_run(db)
+    assert last["status"] == "ok" and last["snapshot_stale"] is True
+
+
 def test_parser_drift_degrades_run_and_warns(db, monkeypatch):
     # review #26: a renamed price selector NULLs price on every parsed listing
     # this cycle while nothing else looks wrong -- must warn AND degrade the

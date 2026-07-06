@@ -1,0 +1,12 @@
+-- pipeline.py's _try_refresh_matviews deliberately swallows a matview-refresh
+-- failure (a refresh failure must never discard the cycle's already-committed
+-- writes -- see its docstring), but until now that left no trace on the run
+-- row: api/queries.last_run's freshness signal reflected scraper health only,
+-- so a run could finish 'ok'/'degraded' while the dashboard's neighborhood
+-- snapshot / trend charts kept serving pre-refresh (stale) matview data under
+-- a green "Live" chip.
+--
+-- NULL = refresh not attempted this run (cycle errored/blocked before the
+-- write transaction committed, so _try_refresh_matviews was never reached).
+-- true/false = attempted, with its outcome.
+ALTER TABLE scrape_runs ADD COLUMN IF NOT EXISTS matviews_refreshed boolean;

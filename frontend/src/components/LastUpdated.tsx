@@ -41,6 +41,16 @@ export function LastUpdated() {
             Stale
           </span>
         )}
+        {data?.snapshot_stale && (
+          <span
+            className="chip"
+            style={{ color: 'var(--warn)' }}
+            title="The scrape completed, but refreshing the dashboard's aggregated stats afterward failed — neighborhood snapshot and trend charts may show the previous cycle's numbers"
+          >
+            <span className="dot" style={{ background: 'var(--warn)' }} />
+            Showing last good snapshot
+          </span>
+        )}
         <span className="chip error">
           <span className="dot" />
           Unreachable
@@ -66,6 +76,16 @@ export function LastUpdated() {
         >
           <span className="dot" style={{ background: 'var(--neg)' }} />
           Stale
+        </span>
+      )}
+      {data.snapshot_stale && (
+        <span
+          className="chip"
+          style={{ color: 'var(--warn)' }}
+          title="The scrape completed, but refreshing the dashboard's aggregated stats afterward failed — neighborhood snapshot and trend charts may show the previous cycle's numbers"
+        >
+          <span className="dot" style={{ background: 'var(--warn)' }} />
+          Showing last good snapshot
         </span>
       )}
       <span className={`chip ${data.status}`}>

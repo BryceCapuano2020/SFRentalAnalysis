@@ -1393,7 +1393,7 @@ def last_run(conn: psycopg.Connection) -> dict | None:
         """
         SELECT id, started_at, finished_at, status, pages_fetched, new_count,
                delisted_count, rejected_rule, rejected_regate, rejected_llm,
-               parse_errors, llm_failopen, error
+               parse_errors, llm_failopen, error, matviews_refreshed
         FROM scrape_runs ORDER BY started_at DESC, id DESC LIMIT 1
         """
     ).fetchone()
@@ -1401,7 +1401,8 @@ def last_run(conn: psycopg.Connection) -> dict | None:
         return None
     keys = ("id", "started_at", "finished_at", "status", "pages_fetched",
             "new_count", "delisted_count", "rejected_rule", "rejected_regate",
-            "rejected_llm", "parse_errors", "llm_failopen", "error")
+            "rejected_llm", "parse_errors", "llm_failopen", "error",
+            "matviews_refreshed")
     out = dict(zip(keys, row))
     # Stale = a dead scraper: the run's reference time (finished_at, or
     # started_at while still 'running') is older than 2x the scheduled
@@ -1409,6 +1410,14 @@ def last_run(conn: psycopg.Connection) -> dict | None:
     reference = out["finished_at"] or out["started_at"]
     threshold = timedelta(hours=2 * settings.scrape_interval_hours)
     out["stale"] = (datetime.now(timezone.utc) - reference) > threshold
+    # Snapshot stale = a different failure mode: the scraper is healthy but its
+    # post-write matview refresh failed (pipeline.py's _try_refresh_matviews
+    # swallows that error so the cycle still completes) -- the dashboard's
+    # neighborhood snapshot / trend charts then serve the previous cycle's
+    # numbers despite a healthy-looking run. None (not attempted, e.g. an
+    # errored/blocked cycle) is not treated as stale here -- run status
+    # already surfaces that case.
+    out["snapshot_stale"] = out["matviews_refreshed"] is False
     return out
 
 

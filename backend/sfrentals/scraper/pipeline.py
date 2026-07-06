@@ -538,12 +538,22 @@ def _try_refresh_matviews(dsn: str | None, run_id: int) -> None:
     cycle data: a refresh failure (or its non-concurrent-fallback rollback,
     see persist.refresh_matviews) can therefore only ever discard this refresh
     attempt — never the cycle's already-committed writes — and is logged, not
-    escalated to a run failure."""
+    escalated to a run failure. The outcome is still recorded on the run row
+    (matviews_refreshed) so api.queries.last_run can tell the difference
+    between a healthy scraper and a healthy scraper serving a stale snapshot —
+    this function must never raise, whatever happens."""
     try:
         with connect(dsn) as conn:
             persist.refresh_matviews(conn)
+            persist.record_matview_refresh(conn, run_id, True)
+        return
     except Exception as exc:  # noqa: BLE001 — staleness is logged, not fatal
         log.error("matview_refresh_failed", run_id=run_id, err=str(exc))
+    try:
+        with connect(dsn) as conn:
+            persist.record_matview_refresh(conn, run_id, False)
+    except Exception as exc:  # noqa: BLE001 — best-effort flag write only
+        log.error("matview_refresh_flag_write_failed", run_id=run_id, err=str(exc))
 
 
 def _fail(dsn, run_id, res: CycleResult, error: str) -> None:

@@ -203,6 +203,8 @@ class LastRun(BaseModel):
     llm_failopen: int
     error: str | None
     stale: bool  # True when the reference timestamp is older than 2x the scrape interval
+    matviews_refreshed: bool | None  # None = not attempted this run; else the refresh outcome
+    snapshot_stale: bool  # True when the latest run's post-write matview refresh failed
 
 
 class ConcessionNeighborhood(BaseModel):

@@ -40,4 +40,18 @@ describe('LastUpdated', () => {
     expect(screen.getByText('Stale')).toBeTruthy();
     expect(screen.getByText('Live')).toBeTruthy();
   });
+
+  it('surfaces a distinct snapshot-stale treatment when the matview refresh failed', () => {
+    useLastRun.mockReturnValue({
+      data: { ...baseRun, matviews_refreshed: false, snapshot_stale: true },
+      isLoading: false,
+      isError: false,
+    });
+    render(<LastUpdated />);
+    // Healthy scraper (still "Live"), but the post-write refresh failed, so
+    // the aggregated dashboard stats are known to lag behind.
+    expect(screen.getByText('Live')).toBeTruthy();
+    expect(screen.getByText('Showing last good snapshot')).toBeTruthy();
+    expect(screen.queryByText('Stale')).toBeNull();
+  });
 });

@@ -51,6 +51,16 @@ def finish_run(conn: psycopg.Connection, run_id: int, status: str,
     )
 
 
+def record_matview_refresh(conn: psycopg.Connection, run_id: int, ok: bool) -> None:
+    """Record this run's post-commit matview-refresh outcome (pipeline.py's
+    _try_refresh_matviews). A separate UPDATE, not a finish_run column: the
+    refresh is attempted only after finish_run has already closed the row out
+    on its own transaction."""
+    conn.execute(
+        "UPDATE scrape_runs SET matviews_refreshed = %s WHERE id = %s", (ok, run_id)
+    )
+
+
 def previous_null_rates(conn: psycopg.Connection, before_run_id: int) -> dict[str, float] | None:
     """Parser-drift baseline (review #26): the most recent completed run's
     per-field NULL rates before ``before_run_id``. None with no prior

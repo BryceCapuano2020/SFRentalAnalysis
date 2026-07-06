@@ -24,6 +24,8 @@ export interface LastRun {
   llm_failopen: number;
   error: string | null;
   stale?: boolean; // last run older than 2x the scrape interval — dead scraper
+  matviews_refreshed?: boolean | null; // null = not attempted this run
+  snapshot_stale?: boolean; // scraper is fine, but its matview refresh failed — dashboard stats lag behind
 }
 
 export interface TrendPoint {

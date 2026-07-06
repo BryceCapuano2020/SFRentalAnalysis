@@ -979,6 +979,42 @@ def test_last_run_stale_when_still_running_and_old(db):
     assert r["status"] == "running" and r["finished_at"] is None and r["stale"] is True
 
 
+def test_last_run_snapshot_stale_when_matview_refresh_failed(db):
+    # A healthy, recent run whose post-write matview refresh failed: the
+    # scraper itself isn't stale, but the served snapshot is.
+    db.execute(
+        "INSERT INTO scrape_runs (started_at, finished_at, status, matviews_refreshed) "
+        "VALUES (%s, %s, 'ok', false)", (ts(0.05), ts(0.01)))
+    db.commit()
+    r = client.get("/api/meta/last-run").json()
+    assert r["stale"] is False
+    assert r["matviews_refreshed"] is False
+    assert r["snapshot_stale"] is True
+
+
+def test_last_run_snapshot_not_stale_when_matview_refresh_ok(db):
+    db.execute(
+        "INSERT INTO scrape_runs (started_at, finished_at, status, matviews_refreshed) "
+        "VALUES (%s, %s, 'ok', true)", (ts(0.05), ts(0.01)))
+    db.commit()
+    r = client.get("/api/meta/last-run").json()
+    assert r["matviews_refreshed"] is True
+    assert r["snapshot_stale"] is False
+
+
+def test_last_run_snapshot_not_stale_when_refresh_not_attempted(db):
+    # NULL matviews_refreshed (e.g. a run that errored/blocked before reaching
+    # the refresh step) isn't itself a stale-snapshot signal -- run status
+    # already surfaces that failure mode.
+    db.execute(
+        "INSERT INTO scrape_runs (started_at, finished_at, status) "
+        "VALUES (%s, %s, 'ok')", (ts(0.05), ts(0.01)))
+    db.commit()
+    r = client.get("/api/meta/last-run").json()
+    assert r["matviews_refreshed"] is None
+    assert r["snapshot_stale"] is False
+
+
 def test_meta_neighborhoods_dropdown(db):
     r = client.get("/api/meta/neighborhoods").json()
     assert len(r) > 0
