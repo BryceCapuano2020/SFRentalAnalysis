@@ -27,7 +27,7 @@ def test_once_skips_schema_bootstrap_but_checks_backend(monkeypatch):
 
 def test_migrate_command_runs_schema_bootstrap_only(monkeypatch):
     migrate_calls = _spy(monkeypatch, runner.migrate, "run")
-    monkeypatch.setattr(runner, "connect", lambda: _NullConn())
+    monkeypatch.setattr(runner, "connect", lambda *a, **k: _NullConn())
     seed_calls = _spy(monkeypatch, runner.neighborhoods, "seed")
     backend_calls = _spy(monkeypatch, runner.scam_backend, "resolve")
     cycle_calls = []
@@ -41,7 +41,7 @@ def test_migrate_command_runs_schema_bootstrap_only(monkeypatch):
 
 def test_serve_command_bootstraps_schema_once_then_serves(monkeypatch):
     migrate_calls = _spy(monkeypatch, runner.migrate, "run")
-    monkeypatch.setattr(runner, "connect", lambda: _NullConn())
+    monkeypatch.setattr(runner, "connect", lambda *a, **k: _NullConn())
     seed_calls = _spy(monkeypatch, runner.neighborhoods, "seed")
     serve_calls = []
     monkeypatch.setattr(runner, "serve", lambda: serve_calls.append(True))

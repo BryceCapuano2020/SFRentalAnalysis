@@ -14,17 +14,20 @@
 # the base file's host/dev default: it is an explicit opt-in for
 # self-contained/non-Mac deployments only (`--profile scraper` /
 # `COMPOSE_PROFILES=scraper`), never a default-on prod path. Its
-# `environment.DATABASE_URL` below is inert while gated off but still guards
+# `environment.DATABASE_URL_*` below is inert while gated off but still guards
 # the opt-in case. NEVER run the container scraper and the Mac agent against
 # the same database at once — both writing means double Craigslist volume
 # (ban risk), double LLM spend, and interleaved scrape_runs.
 #
-# Guards POSTGRES_PASSWORD with compose's `:?` (fail-if-unset) syntax so prod
-# refuses to start on the base file's `sfrentals` default. Environment maps
-# merge key-by-key across files (unlike the list fields above), so redeclaring
-# just this key here is enough to replace the base file's `:-sfrentals`
-# fallback for these three services; DATABASE_URL repeats the full DSN since
-# the `:?` has to sit on the POSTGRES_PASSWORD substitution itself.
+# Guards POSTGRES_PASSWORD and the three role passwords with compose's `:?`
+# (fail-if-unset) syntax so prod refuses to start on the base file's dev-only
+# fallbacks (`sfrentals` / `sfr_*_dev`) -- see deploy/db/roles.sql for the role
+# split (sfr_api SELECT-only, sfr_writer scrape writes, sfr_migrate DDL) that
+# these DSNs point at. Environment maps merge key-by-key across files (unlike
+# the list fields above), so redeclaring just these keys here is enough to
+# replace the base file's `:-` fallbacks for these three services; each
+# DATABASE_URL_* repeats the full DSN since the `:?` has to sit on the
+# password substitution itself.
 #
 # TLS edge: `caddy` is the only service with a published host port in prod —
 # see deploy/caddy/README.md for the provisioning runbook (DNS, SITE_DOMAIN /
@@ -42,13 +45,15 @@ services:
   api:
     ports: !override []
     environment:
-      DATABASE_URL: postgresql://sfrentals:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set to a strong value in production}@db:5432/sfrentals
+      DATABASE_URL: postgresql://sfr_api:${SFR_API_PASSWORD:?SFR_API_PASSWORD must be set to a strong value in production}@db:5432/sfrentals
+      DATABASE_URL_MIGRATE: postgresql://sfr_migrate:${SFR_MIGRATE_PASSWORD:?SFR_MIGRATE_PASSWORD must be set to a strong value in production}@db:5432/sfrentals
   scraper:
     # Opt-in only path (see header) — profile gate is inherited unchanged
     # from docker-compose.yml. This env override just carries the guard
     # forward in case the profile is ever explicitly enabled.
     environment:
-      DATABASE_URL: postgresql://sfrentals:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set to a strong value in production}@db:5432/sfrentals
+      DATABASE_URL_WRITER: postgresql://sfr_writer:${SFR_WRITER_PASSWORD:?SFR_WRITER_PASSWORD must be set to a strong value in production}@db:5432/sfrentals
+      DATABASE_URL_MIGRATE: postgresql://sfr_migrate:${SFR_MIGRATE_PASSWORD:?SFR_MIGRATE_PASSWORD must be set to a strong value in production}@db:5432/sfrentals
   web:
     ports: !override []
 

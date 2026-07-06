@@ -21,6 +21,7 @@ cp .env.example .env          # set ANTHROPIC_API_KEY (only the scraper needs it
 
 docker compose up -d --build  # db + api + web only — or: make up
 docker compose run --rm api python -m sfrentals.runner migrate   # schema + neighborhoods
+docker compose exec -T db psql -U sfrentals -d sfrentals -f - < deploy/db/roles.sql  # least-privilege roles
 make seed-demo ARGS=--wipe    # synthetic demo data (see below)
 ```
 
@@ -114,7 +115,7 @@ Tailscale tailnet**: the VPS runs only `db` + `api` + `web`; the Mac's
 `com.sfrentals.scrape` launchd agent (see [Scheduling](#scheduling) above)
 is the sole scraper, writing remotely via the tailnet. Provision per
 [`deploy/README.md`](deploy/README.md) and [`deploy/tailscale/README.md`](deploy/tailscale/README.md)
-before pointing the agent's `DATABASE_URL` at the VPS.
+before pointing the agent's `DATABASE_URL_WRITER` at the VPS.
 
 ```sh
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
@@ -126,8 +127,10 @@ prod `api` is reachable only over the internal compose network (`web` proxies
 by this command, same as the host/dev default. Containers run non-root with
 resource limits, healthchecks, and digest-pinned images. Tune per env:
 `CORS_ORIGINS` (allow-list), `API_DOCS` (expose `/docs`, off by default).
-Schema changes need an explicit `runner migrate`; the per-cycle
-`runner once`/`serve` paths are DDL-free.
+Schema changes need an explicit `runner migrate` (as `sfr_migrate`); the
+per-cycle `runner once`/`serve` paths run as `sfr_writer` and are DDL-free —
+see [`deploy/db/roles.sql`](deploy/db/roles.sql) for the role split, which
+must be applied (with real `SFR_*_PASSWORD` secrets) before first prod `up`.
 
 **Container scraper (opt-in, non-Mac/self-contained deployments only):** if
 there's no Mac to run the launchd agent, the container scraper can run
@@ -144,10 +147,10 @@ time** — never run the container scraper and the Mac launchd agent against
 the same DB simultaneously; doing so double-writes (double Craigslist
 volume/ban risk, double LLM spend, interleaved `scrape_runs`).
 
-Hardening runbooks + a ready-to-apply (unwired) kit live in [`deploy/`](deploy/):
-edge TLS and private-network access (`tailscale/`), least-privilege DB roles
-(`db/roles.sql`), off-box backups (`backup/`), plus `hardening.md` /
-`maintenance.md`.
+Hardening runbooks + a ready-to-apply kit live in [`deploy/`](deploy/): edge
+TLS and private-network access (`tailscale/`), least-privilege DB roles
+(`db/roles.sql` — wired into compose/`config.py` today; apply the SQL once per
+database), off-box backups (`backup/`), plus `hardening.md` / `maintenance.md`.
 
 ## Testing & verification
 

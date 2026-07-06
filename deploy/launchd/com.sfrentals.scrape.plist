@@ -30,6 +30,14 @@
         <string>__CLAUDE_DIR__:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
         <key>SCAM_LLM_BACKEND</key>
         <string>claude-cli</string>
+        <!-- Least-privilege DB role (deploy/db/roles.sql): unset falls back to
+        `runner`'s default DSN (the db superuser on localhost:5432), which
+        still works against a fresh compose db. Set this to run the cycle as
+        sfr_writer instead (no DDL grants) once roles.sql has been applied,
+        or to point at a remote (VPS) db over Tailscale in prod:
+        <key>DATABASE_URL_WRITER</key>
+        <string>postgresql://sfr_writer:CHANGE-ME@localhost:5432/sfrentals</string>
+        -->
         <!-- Dead-man's-switch heartbeat (deploy/monitoring.md), optional:
         <key>SCRAPE_HEARTBEAT_URL</key>
         <string>https://hc-ping.com/your-scrape-check-uuid</string>

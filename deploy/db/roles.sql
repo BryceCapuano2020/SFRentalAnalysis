@@ -1,35 +1,51 @@
--- PROVISIONING-GATED — apply manually during VPS setup, not auto-run.
--- Not referenced by migrate.py, compose, or any LaunchAgent; stays a manual
--- runbook step. Splits today's single superuser DB role (REVIEW.md #6) into
--- three least-privilege roles:
+-- Least-privilege DB roles, splitting today's single superuser (`sfrentals`)
+-- into three: sfr_api (SELECT-only), sfr_writer (scrape writes + matview
+-- refresh), sfr_migrate (DDL owner). A compromised public API or scraper can
+-- then never write schema or, for the API, write data at all.
 --
---   sfr_api     SELECT-only, the read-only FastAPI's entire read surface.
---   sfr_writer  INSERT/UPDATE on scrape-written tables + matview refresh.
+--   sfr_api     SELECT-only -- the read-only FastAPI's entire read surface.
+--   sfr_writer  INSERT/UPDATE/DELETE on scrape-written tables + matview
+--               refresh (REFRESH MATERIALIZED VIEW requires ownership, not
+--               just a grant -- see the matview section below).
 --   sfr_migrate DDL owner: base tables, sequences, schema_migrations.
 --
--- Precondition: run this AFTER `python -m sfrentals.runner migrate` has
--- created the schema at least once (so the objects below already exist).
--- Object names verified against backend/sfrentals/migrations/*.sql (see
--- 0001_init.sql, 0002_matviews.sql, 0006_hidden.sql) and migrate.py.
+-- Precondition: run this AFTER `python -m sfrentals.runner migrate` (as the
+-- superuser) has created the schema at least once, so the objects granted
+-- below already exist. Re-running this script (e.g. after a schema change)
+-- is safe -- every statement is idempotent.
 --
--- Apply:  psql "$SUPERUSER_DSN" -d sfrentals -f deploy/db/roles.sql
--- Then set passwords out-of-band (never commit them):
---   ALTER ROLE sfr_api     WITH PASSWORD '<from secret manager>';
---   ALTER ROLE sfr_writer  WITH PASSWORD '<from secret manager>';
---   ALTER ROLE sfr_migrate WITH PASSWORD '<from secret manager>';
--- Then point each component's DATABASE_URL at the matching role: api ->
--- sfr_api, the scraper's `serve`/`once` DSN -> sfr_writer, and the one-off
--- `runner migrate` invocation -> sfr_migrate.
+-- Apply (superuser), with dev-default passwords (fine on localhost only):
+--   psql "$SUPERUSER_DSN" -d sfrentals -f deploy/db/roles.sql
+-- Apply with real passwords (required for any non-local deployment):
+--   psql "$SUPERUSER_DSN" -d sfrentals \
+--     -v api_pw="$SFR_API_PASSWORD" \
+--     -v writer_pw="$SFR_WRITER_PASSWORD" \
+--     -v migrate_pw="$SFR_MIGRATE_PASSWORD" \
+--     -f deploy/db/roles.sql
+-- Local compose db:
+--   docker compose exec -T db psql -U sfrentals -d sfrentals -f - < deploy/db/roles.sql
+-- Then point each component's DATABASE_URL_* (backend/sfrentals/config.py) at
+-- the matching role: api -> DATABASE_URL_API (sfr_api), the scraper's
+-- `serve`/`once` cycle -> DATABASE_URL_WRITER (sfr_writer), and `runner
+-- migrate` -> DATABASE_URL_MIGRATE (sfr_migrate). Each falls back to
+-- DATABASE_URL when unset, so a single-DSN dev/test setup is unaffected.
 --
--- Caveat (code follow-up, not solved by this file): runner.py's bootstrap()
--- -- migrate.run() + neighborhoods.seed() -- currently runs on EVERY
--- invocation (`serve`/`once` included), not just `migrate`. Pointing the
--- continuous scraper DSN at sfr_writer will break that bootstrap() call
--- (no DDL/schema_migrations access) until runner.py stops calling bootstrap()
--- for serve/once, or serve/once keeps using sfr_migrate until it does.
---
--- Statements below are safe to re-run (ALTER OWNER/GRANT are idempotent);
--- only CREATE ROLE needs the existence guard.
+-- Object names verified against backend/sfrentals/migrations/*.sql (schema
+-- currently at 0022) and every INSERT/UPDATE/DELETE in persist/*.py,
+-- scraper/pipeline.py, maintenance.py, geo/neighborhoods.py.
+
+\if :{?api_pw}
+\else
+\set api_pw 'sfr_api_dev'
+\endif
+\if :{?writer_pw}
+\else
+\set writer_pw 'sfr_writer_dev'
+\endif
+\if :{?migrate_pw}
+\else
+\set migrate_pw 'sfr_migrate_dev'
+\endif
 
 DO $$
 BEGIN
@@ -44,8 +60,14 @@ BEGIN
   END IF;
 END $$;
 
--- Baseline connect/usage. Adjust the database name if not using managed
--- Postgres's default (compose names it 'sfrentals').
+-- Passwords: re-set on every run (cheap, idempotent) so rotating a secret is
+-- just re-running this script with a new -v value.
+ALTER ROLE sfr_api     WITH LOGIN PASSWORD :'api_pw';
+ALTER ROLE sfr_writer  WITH LOGIN PASSWORD :'writer_pw';
+ALTER ROLE sfr_migrate WITH LOGIN PASSWORD :'migrate_pw';
+
+-- Baseline connect/usage. Adjust the database name if not using compose's
+-- default ('sfrentals').
 GRANT CONNECT ON DATABASE sfrentals TO sfr_api, sfr_writer, sfr_migrate;
 GRANT USAGE ON SCHEMA public TO sfr_api, sfr_writer, sfr_migrate;
 GRANT CREATE ON SCHEMA public TO sfr_migrate;  -- new tables/matviews/indexes
@@ -55,16 +77,21 @@ GRANT CREATE ON SCHEMA public TO sfr_migrate;  -- new tables/matviews/indexes
 -- without superuser (matches every existing migration's ALTER TABLE / CREATE
 -- INDEX / DROP CONSTRAINT pattern). schema_migrations is migrate.py's own
 -- bookkeeping table -- migrate-owned, not readable by api/writer.
-ALTER TABLE neighborhoods      OWNER TO sfr_migrate;
-ALTER TABLE listings           OWNER TO sfr_migrate;
-ALTER TABLE price_history      OWNER TO sfr_migrate;
-ALTER TABLE rejected_listings  OWNER TO sfr_migrate;
-ALTER TABLE scrape_runs        OWNER TO sfr_migrate;
-ALTER TABLE schema_migrations  OWNER TO sfr_migrate;
+ALTER TABLE neighborhoods         OWNER TO sfr_migrate;
+ALTER TABLE listings              OWNER TO sfr_migrate;
+ALTER TABLE price_history         OWNER TO sfr_migrate;
+ALTER TABLE rejected_listings     OWNER TO sfr_migrate;
+ALTER TABLE scrape_runs           OWNER TO sfr_migrate;
+ALTER TABLE listings_archive      OWNER TO sfr_migrate;  -- 0015: retention archive
+ALTER TABLE price_history_archive OWNER TO sfr_migrate;
+ALTER TABLE schema_migrations     OWNER TO sfr_migrate;
 
 -- Serial PK sequences (neighborhoods.id, price_history.id, scrape_runs.id)
 -- follow their table's DDL ownership; nextval() access for writer-inserted
--- tables is granted separately below.
+-- tables is granted separately below. listings/rejected_listings have no
+-- sequence (bigint PK supplied by the scraper, not serial); the archive
+-- tables' `id` default reuses price_history_id_seq (0015: `LIKE ... INCLUDING
+-- DEFAULTS`), so no separate sequence exists for them either.
 ALTER SEQUENCE neighborhoods_id_seq  OWNER TO sfr_migrate;
 ALTER SEQUENCE price_history_id_seq  OWNER TO sfr_migrate;
 ALTER SEQUENCE scrape_runs_id_seq    OWNER TO sfr_migrate;
@@ -76,26 +103,32 @@ ALTER SEQUENCE scrape_runs_id_seq    OWNER TO sfr_migrate;
 -- --- Materialized views: owned by sfr_writer, not sfr_migrate --------------
 -- REFRESH MATERIALIZED VIEW has no grantable ACL privilege pre-PG17 (the
 -- MAINTAIN privilege lands in PG17; this stack pins postgis/postgis:16) --
--- only the owner (or superuser) may refresh. persist.py's refresh loop runs
--- unmodified once sfr_writer owns these, so ownership beats a superuser
--- workaround. sfr_migrate still needs to DROP/CREATE them across schema
--- changes (0006_hidden.sql did exactly this) -- solved by granting sfr_migrate
--- membership in sfr_writer just below, which lets it act as owner without
--- sfr_writer gaining any DDL rights back.
+-- only the owner (or superuser) may refresh. persist/matviews.py's refresh
+-- loop runs unmodified once sfr_writer owns these, so ownership beats a
+-- superuser workaround. sfr_migrate still needs to DROP/CREATE them across
+-- schema changes (0006_hidden.sql, 0021_dedupe_neighborhood_stats.sql both
+-- did exactly this) -- solved by granting sfr_migrate membership in
+-- sfr_writer just below, which lets it act as owner (DROP/CREATE) without
+-- sfr_writer gaining any DDL rights back. mv_delist_norms (0004) was DROPped
+-- in migration 0020 and no longer exists -- not listed here.
+--
+-- IMPORTANT for future migrations: any migration that DROPs+CREATEs one of
+-- these matviews resets its owner to whoever runs the migration
+-- (sfr_migrate) -- CREATE MATERIALIZED VIEW always sets owner = current
+-- user, membership doesn't carry through DDL the way it does for DML. That
+-- migration must re-run `ALTER MATERIALIZED VIEW <name> OWNER TO sfr_writer;`
+-- at its end, or this script must be re-applied before the next refresh.
 ALTER MATERIALIZED VIEW mv_price_trends       OWNER TO sfr_writer;
 ALTER MATERIALIZED VIEW mv_neighborhood_stats OWNER TO sfr_writer;
-ALTER MATERIALIZED VIEW mv_delist_norms       OWNER TO sfr_writer;
 GRANT sfr_writer TO sfr_migrate;
-
--- A future migration that adds a new matview must also run
--- `ALTER MATERIALIZED VIEW <name> OWNER TO sfr_writer;` for its REFRESH to
--- work under the writer role -- mirror the three lines above.
 
 -- --- sfr_api: SELECT-only, the API's read surface ---------------------------
 -- Matches every FROM/JOIN in backend/sfrentals/api/queries.py + routes/meta.py.
+-- listings_archive/price_history_archive are retention cold storage, not read
+-- by the API -- no grant.
 GRANT SELECT ON
   neighborhoods, listings, price_history, rejected_listings, scrape_runs,
-  mv_price_trends, mv_neighborhood_stats, mv_delist_norms
+  mv_price_trends, mv_neighborhood_stats
 TO sfr_api;
 -- mv_price_trends has no current API caller (queries.py favors direct
 -- aggregates for trends) but persist.py refreshes it each cycle as a public
@@ -104,25 +137,34 @@ TO sfr_api;
 -- --- sfr_writer: scrape-cycle writes + matview refresh ----------------------
 -- SELECT is needed too: pipeline.py/persist.py read back listings/rejected
 -- state for diffing, repost-group chaining, and idempotency checks.
-GRANT SELECT ON neighborhoods TO sfr_writer;                    -- resolve() only
-GRANT SELECT, INSERT, UPDATE ON listings TO sfr_writer;
-GRANT SELECT, INSERT ON price_history, rejected_listings TO sfr_writer;
+GRANT SELECT ON neighborhoods TO sfr_writer;                          -- resolve() only
+GRANT SELECT, INSERT, UPDATE, DELETE ON listings TO sfr_writer;
+-- DELETE: maintenance.archive_old_delisted (retention) and
+-- maintenance.purge_expired_quarantine (DESIGN §6 TTL purge, run every
+-- scrape cycle via scraper/pipeline.py) both hard-delete rows.
+GRANT SELECT, INSERT, DELETE ON price_history TO sfr_writer;
+GRANT SELECT, INSERT, DELETE ON rejected_listings TO sfr_writer;
+-- DELETE: persist/lifecycle.py's exonerate() removes the 'retro' ledger row
+-- once a wrongful hide is reversed (DESIGN §6).
 GRANT SELECT, INSERT, UPDATE ON scrape_runs TO sfr_writer;
+GRANT INSERT ON listings_archive, price_history_archive TO sfr_writer; -- maintenance.py retention job
 GRANT USAGE, SELECT ON SEQUENCE price_history_id_seq, scrape_runs_id_seq
   TO sfr_writer;
 -- No neighborhoods INSERT/UPDATE: seeding (geo/neighborhoods.seed) runs inside
--- runner.py's bootstrap() alongside migrate -- treated as migrate-owned
--- reference-data maintenance, not routine scrape traffic.
+-- runner.py's bootstrap_schema() under sfr_migrate (DATABASE_URL_MIGRATE),
+-- alongside migrate -- treated as migrate-owned reference-data maintenance,
+-- not routine scrape traffic.
 -- Matview REFRESH needs no explicit grant here: sfr_writer owns them (above).
 
 -- --- Default privileges for future migrations -------------------------------
 -- Applies automatically to new tables/sequences sfr_migrate creates (Postgres
 -- buckets materialized views under "TABLES" for this purpose too). Baseline
 -- assumes new tables follow the existing pattern (api-readable, scraper-
--- written); REVOKE explicitly in the migration if a future table shouldn't be.
+-- written incl. delete); REVOKE explicitly in the migration if a future table
+-- shouldn't be.
 ALTER DEFAULT PRIVILEGES FOR ROLE sfr_migrate IN SCHEMA public
   GRANT SELECT ON TABLES TO sfr_api;
 ALTER DEFAULT PRIVILEGES FOR ROLE sfr_migrate IN SCHEMA public
-  GRANT SELECT, INSERT, UPDATE ON TABLES TO sfr_writer;
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO sfr_writer;
 ALTER DEFAULT PRIVILEGES FOR ROLE sfr_migrate IN SCHEMA public
   GRANT USAGE, SELECT ON SEQUENCES TO sfr_writer;

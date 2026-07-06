@@ -30,9 +30,11 @@ def _configure(conn: psycopg.Connection) -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Read database_url here (not at import) so tests can repoint settings first.
+    # Read database_url_api here (not at import) so tests can repoint settings
+    # first. Least-privilege: the API is entirely read-only (deploy/db/roles.sql
+    # grants sfr_api SELECT-only), so it never needs the writer/migrate DSNs.
     pool = ConnectionPool(
-        settings.database_url,
+        settings.database_url_api,
         min_size=2,
         max_size=8,
         open=False,

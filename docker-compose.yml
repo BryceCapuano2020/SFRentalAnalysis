@@ -31,6 +31,11 @@ services:
   # Opt-in: on the host the launchd agent scrapes (host `claude` CLI, no API
   # key needed). This container is only for prod / non-host envs; enable with
   # `docker compose --profile scraper up` or `COMPOSE_PROFILES=scraper`.
+  #
+  # Least-privilege (deploy/db/roles.sql): `serve` (this container's default
+  # CMD) self-migrates once at startup as sfr_migrate, then loops scrape
+  # cycles as sfr_writer -- never as the db superuser. Both roles must exist
+  # first (apply deploy/db/roles.sql against `db` once).
   scraper:
     build: ./backend
     profiles: ["scraper"]
@@ -40,7 +45,8 @@ services:
         condition: service_healthy
     env_file: .env
     environment:
-      DATABASE_URL: postgresql://sfrentals:${POSTGRES_PASSWORD:-sfrentals}@db:5432/sfrentals
+      DATABASE_URL_WRITER: postgresql://sfr_writer:${SFR_WRITER_PASSWORD:-sfr_writer_dev}@db:5432/sfrentals
+      DATABASE_URL_MIGRATE: postgresql://sfr_migrate:${SFR_MIGRATE_PASSWORD:-sfr_migrate_dev}@db:5432/sfrentals
     deploy:
       resources:
         limits:
@@ -53,6 +59,12 @@ services:
         max-file: "3"
 
   # Read-only analytics API. Shares the backend image; scraper owns schema/refresh.
+  #
+  # Least-privilege (deploy/db/roles.sql): runs as sfr_api (SELECT-only) --
+  # never the db superuser, so a compromised API can't write or alter schema.
+  # DATABASE_URL_MIGRATE is only read when this same image is invoked as a
+  # one-off (`docker compose run --rm api python -m sfrentals.runner migrate`);
+  # the uvicorn process itself never touches it.
   api:
     build: ./backend
     restart: unless-stopped
@@ -61,7 +73,8 @@ services:
       db:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgresql://sfrentals:${POSTGRES_PASSWORD:-sfrentals}@db:5432/sfrentals
+      DATABASE_URL: postgresql://sfr_api:${SFR_API_PASSWORD:-sfr_api_dev}@db:5432/sfrentals
+      DATABASE_URL_MIGRATE: postgresql://sfr_migrate:${SFR_MIGRATE_PASSWORD:-sfr_migrate_dev}@db:5432/sfrentals
     ports:
       - "8000:8000"
     healthcheck:

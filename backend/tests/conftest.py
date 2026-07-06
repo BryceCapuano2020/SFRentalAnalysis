@@ -73,8 +73,14 @@ def _schema() -> str:
             conn.commit()
     except psycopg.OperationalError as exc:
         pytest.skip(f"Postgres unavailable ({exc}); run `docker compose up -d db`")
-    # frozen dataclass singleton; mutate in place so all importers see the test DB.
+    # frozen dataclass singleton; mutate in place so all importers see the test
+    # DB. Repoint the per-role DSNs too (app.py reads database_url_api) --
+    # tests exercise one shared (superuser-equivalent) test role across all
+    # paths rather than provisioning sfr_api/sfr_writer/sfr_migrate per suite.
     object.__setattr__(settings, "database_url", dsn)
+    object.__setattr__(settings, "database_url_api", dsn)
+    object.__setattr__(settings, "database_url_writer", dsn)
+    object.__setattr__(settings, "database_url_migrate", dsn)
     return dsn
 
 

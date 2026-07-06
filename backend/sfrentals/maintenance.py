@@ -122,13 +122,15 @@ def _main(argv: list[str] | None = None) -> None:
                              f"(default: {settings.quarantine_ttl_days})")
     args = parser.parse_args(argv)
 
+    # Same writes as the per-cycle path (DELETE/INSERT on listings +
+    # price_history) -- runs as sfr_writer, no DDL grants needed.
     if args.purge_quarantine:
-        with connect() as conn:
+        with connect(settings.database_url_writer) as conn:
             purged = purge_expired_quarantine(conn, days=args.quarantine_days)
         print(f"purged {purged} quarantined listing(s) older than {args.quarantine_days}d")
         return
 
-    with connect() as conn:
+    with connect(settings.database_url_writer) as conn:
         moved = archive_old_delisted(conn, days=args.days, dry_run=not args.apply)
 
     if args.apply:

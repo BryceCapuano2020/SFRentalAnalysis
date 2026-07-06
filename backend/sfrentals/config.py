@@ -30,6 +30,13 @@ def _float_env(name: str, default: float) -> float:
 @dataclass(frozen=True)
 class Settings:
     database_url: str
+    # Per-role DSN overrides (deploy/db/roles.sql): least-privilege roles for
+    # each execution path. Each defaults to `database_url` when unset, so a
+    # single-DSN dev/test setup (one superuser) keeps working unchanged; prod
+    # sets all three to the matching sfr_api/sfr_writer/sfr_migrate DSNs.
+    database_url_api: str
+    database_url_writer: str
+    database_url_migrate: str
     anthropic_api_key: str | None
     # Craigslist target
     hostname: str = "sfbay"
@@ -104,11 +111,15 @@ class Settings:
 
     @classmethod
     def from_env(cls) -> "Settings":
+        database_url = os.environ.get(
+            "DATABASE_URL",
+            "postgresql://sfrentals:sfrentals@localhost:5432/sfrentals",
+        )
         return cls(
-            database_url=os.environ.get(
-                "DATABASE_URL",
-                "postgresql://sfrentals:sfrentals@localhost:5432/sfrentals",
-            ),
+            database_url=database_url,
+            database_url_api=os.environ.get("DATABASE_URL_API", database_url),
+            database_url_writer=os.environ.get("DATABASE_URL_WRITER", database_url),
+            database_url_migrate=os.environ.get("DATABASE_URL_MIGRATE", database_url),
             anthropic_api_key=os.environ.get("ANTHROPIC_API_KEY"),
             max_delist_rechecks=_int_env("MAX_DELIST_RECHECKS", 20),
             max_hidden_rechecks=_int_env("MAX_HIDDEN_RECHECKS", 10),
