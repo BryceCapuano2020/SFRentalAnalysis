@@ -25,6 +25,16 @@ _PATTERNS: dict[str, str] = {
 _COMPILED = {label: re.compile(pat, re.I) for label, pat in _PATTERNS.items()}
 
 
+def to_sql_pattern(pattern: str) -> str:
+    """Mechanically translate a Python `_PATTERNS` regex to the Postgres ARE form
+    used in migrations/0003_concessions.sql: `\\b` word boundaries become `\\y`
+    and non-capturing groups `(?:...)` become plain groups `(...)` (Postgres
+    ARE supports `(?:...)` too, but the migration was written with plain groups).
+    Tests assert every SQL pattern equals `to_sql_pattern(_PATTERNS[label])`
+    byte-for-byte, so the two can't silently drift apart."""
+    return pattern.replace("(?:", "(").replace(r"\b", r"\y")
+
+
 def detect(title: str | None, body: str | None) -> list[str]:
     """Return canonical concession labels found in title+body (sorted; [] = none)."""
     text = f"{title or ''} {body or ''}"
