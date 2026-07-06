@@ -5,10 +5,12 @@ import uuid
 from collections import Counter
 from types import SimpleNamespace
 
+import psycopg
 import pytest
 
 from sfrentals import comps, persist
 from sfrentals.api import queries
+from sfrentals.config import settings
 from sfrentals.geo import neighborhoods
 from sfrentals.models import IndexItem, ParsedListing, Verdict
 from sfrentals.scam import llm, rules
@@ -334,6 +336,52 @@ def test_run_cycle_reconciles_orphan_before_starting(db, monkeypatch):
         "SELECT status, finished_at FROM scrape_runs WHERE id=%s", (orphan_id,)
     ).fetchone()
     assert row[0] == "interrupted" and row[1] is not None
+
+
+def test_run_cycle_skips_when_advisory_lock_held(db, monkeypatch):
+    # Simulates a second concurrent scraper process (operator error, a stray
+    # container, an overlapping manual run): it already holds the cycle's
+    # advisory lock on its own connection, so this call must skip cleanly --
+    # no scrape, no new scrape_runs row, no block -- rather than double-write.
+    holder = psycopg.connect(settings.database_url, autocommit=True)
+    holder.execute("SELECT pg_try_advisory_lock(%s)", (pipeline.SCRAPE_CYCLE_LOCK_KEY,))
+    try:
+        before = db.execute("SELECT count(*) FROM scrape_runs").fetchone()[0]
+        spy = _LogSpy()
+        monkeypatch.setattr(pipeline, "log", spy)
+        monkeypatch.setattr(
+            index, "fetch",
+            lambda client: (_ for _ in ()).throw(AssertionError("must not scrape while locked")))
+
+        res = pipeline.run_cycle(client=_FakeClient({}), backend=_FailopenBackend())
+
+        assert res.status == "skipped_locked" and res.run_id is None
+        after = db.execute("SELECT count(*) FROM scrape_runs").fetchone()[0]
+        assert after == before
+        assert any(event == "scrape_cycle_skipped_locked" for event, kw in spy.warnings)
+    finally:
+        holder.execute("SELECT pg_advisory_unlock(%s)", (pipeline.SCRAPE_CYCLE_LOCK_KEY,))
+        holder.close()
+
+
+def test_run_cycle_releases_lock_after_completion(db, monkeypatch):
+    # The normal (lock-free) path must still run a full cycle unchanged, and
+    # must release the advisory lock afterward -- otherwise every scheduled
+    # run after the first would find the lock still held and starve forever.
+    monkeypatch.setattr(index, "fetch", lambda client: [])
+
+    res = pipeline.run_cycle(client=_FakeClient({}), backend=_FailopenBackend())
+
+    assert res.status == "ok" and res.run_id is not None
+    probe = psycopg.connect(settings.database_url, autocommit=True)
+    try:
+        acquired = probe.execute(
+            "SELECT pg_try_advisory_lock(%s)", (pipeline.SCRAPE_CYCLE_LOCK_KEY,)
+        ).fetchone()[0]
+        assert acquired is True
+    finally:
+        probe.execute("SELECT pg_advisory_unlock(%s)", (pipeline.SCRAPE_CYCLE_LOCK_KEY,))
+        probe.close()
 
 
 def test_refresh_matviews(db):

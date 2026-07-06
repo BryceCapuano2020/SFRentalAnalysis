@@ -33,6 +33,12 @@ log = structlog.get_logger(__name__)
 # the prior run's baseline (settings.drift_jump_threshold).
 DRIFT_FIELDS = ("price", "beds", "sqft", "lat", "lng")
 
+# Cross-process mutex (P0 defense-in-depth): guards against two scraper
+# processes racing the same database (operator error, a stray container, an
+# overlapping manual run) and double-writing. Arbitrary but fixed forever —
+# it's just a session-lock identity, not derived from anything.
+SCRAPE_CYCLE_LOCK_KEY = 847_362_951_004
+
 
 def _capture_images(client: PoliteClient, urls: list[str], post_id: int,
                     budget: int) -> tuple[list[int], int]:
@@ -153,7 +159,7 @@ def _drifted_fields(rates: dict[str, float],
 
 @dataclass
 class CycleResult:
-    run_id: int
+    run_id: int | None  # None when a concurrent cycle held the lock (nothing ran)
     status: str
     pages: int = 0
     new: int = 0
@@ -195,12 +201,29 @@ class _Gathered:
 
 def run_cycle(client: PoliteClient | None = None, backend=None,
               dsn: str | None = None) -> CycleResult:
-    """Run one full scrape cycle. Uses its own PoliteClient if none supplied."""
+    """Run one full scrape cycle. Uses its own PoliteClient if none supplied.
+
+    Guarded by a session-level pg_try_advisory_lock (SCRAPE_CYCLE_LOCK_KEY)
+    held on a dedicated connection for the whole cycle, so at most one cycle
+    runs against a given database at a time. If another process already holds
+    it, this call logs a warning and returns immediately — no run row is
+    created, no scraping or writes happen, so a skip is never mistaken for a
+    (non-)run in scrape_runs."""
     own_client = client is None
     client = client or PoliteClient()
     backend = backend or scam_backend.resolve()
     try:
-        return _run(client, backend, dsn)
+        with connect(dsn, autocommit=True) as lock_conn:
+            acquired = lock_conn.execute(
+                "SELECT pg_try_advisory_lock(%s)", (SCRAPE_CYCLE_LOCK_KEY,)
+            ).fetchone()[0]
+            if not acquired:
+                log.warning("scrape_cycle_skipped_locked", key=SCRAPE_CYCLE_LOCK_KEY)
+                return CycleResult(run_id=None, status="skipped_locked")
+            try:
+                return _run(client, backend, dsn)
+            finally:
+                lock_conn.execute("SELECT pg_advisory_unlock(%s)", (SCRAPE_CYCLE_LOCK_KEY,))
     finally:
         if own_client:
             client.__exit__(None, None, None)
