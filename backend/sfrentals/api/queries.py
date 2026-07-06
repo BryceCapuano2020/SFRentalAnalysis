@@ -105,6 +105,14 @@ def beds_bucket_label(b: int) -> str:
     bucket (b == 5), else the plain integer."""
     return "5+" if b == 5 else str(b)
 
+
+def beds_filter_sql(col: str = "beds") -> str:
+    """WHERE-clause equality predicate for a caller-supplied `beds` filter
+    param: mirrors BEDS_BUCKET_SQL so beds=5 matches the "5+" bucket
+    (col >= 5) while 0-4 match exactly. Callers wrap this with the usual
+    `%(beds)s::int IS NULL OR ...` null-passthrough."""
+    return f"LEAST({col}, 5) = %(beds)s"
+
 _SORT_COLS = {
     "price": "l.price",
     "beds": "l.beds",
@@ -160,9 +168,9 @@ def trends(conn: psycopg.Connection, hood: int | None, beds: int | None,
     # basis: a later day's repost is a new data point, not a duplicate.
     day_expr = _day_bucket("first_seen")
     dedup_sql = comps.dedupe_units_sql(
-        """price IS NOT NULL AND beds IS NOT NULL AND hidden_at IS NULL
+        f"""price IS NOT NULL AND beds IS NOT NULL AND hidden_at IS NULL
           AND (%(hood)s::int IS NULL OR neighborhood_id = %(hood)s)
-          AND (%(beds)s::int IS NULL OR beds = %(beds)s)
+          AND (%(beds)s::int IS NULL OR {beds_filter_sql()})
           AND (%(since)s::timestamptz IS NULL OR first_seen >= %(since)s)""",
         extra_select=f"{day_expr} AS day", extra_group=day_expr,
     )
@@ -247,7 +255,7 @@ def velocity(conn: psycopg.Connection, hood: int | None, beds: int | None,
           WHERE l.delisted_at IS NOT NULL AND l.hidden_at IS NULL
             AND {NOT_OUTAGE_INFLATED_SQL}
             AND (%(hood)s::int IS NULL OR l.neighborhood_id = %(hood)s)
-            AND (%(beds)s::int IS NULL OR l.beds = %(beds)s)
+            AND (%(beds)s::int IS NULL OR {beds_filter_sql('l.beds')})
             AND (%(since)s::timestamptz IS NULL OR l.delisted_at >= %(since)s)
         )
         SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY dom) AS median_dom,
@@ -275,7 +283,7 @@ _DIST_SCOPE = f"""
     SELECT price FROM ({comps.dedupe_units_sql(
         "price IS NOT NULL AND hidden_at IS NULL"
         " AND (%(hood)s::int IS NULL OR neighborhood_id = %(hood)s)"
-        " AND (%(beds)s::int IS NULL OR beds = %(beds)s)"
+        f" AND (%(beds)s::int IS NULL OR {beds_filter_sql()})"
         " AND (%(since)s::timestamptz IS NULL OR first_seen >= %(since)s)"
     )}) deduped
 """
@@ -335,7 +343,7 @@ def budget(conn: psycopg.Connection, max_price: int, beds: int | None) -> dict:
     must not inflate the affordable count/share any more than the gate's own
     median."""
     p = {"max": max_price, "beds": beds}
-    beds_filter = "(%(beds)s::int IS NULL OR beds = %(beds)s)"
+    beds_filter = f"(%(beds)s::int IS NULL OR {beds_filter_sql()})"
     sqft_sql = ("percentile_cont(0.5) WITHIN GROUP (ORDER BY sqft) "
                 "FILTER (WHERE sqft > 0) AS sqft")
     dedup_sql = comps.dedupe_units_sql(
@@ -409,7 +417,7 @@ def inventory(conn: psycopg.Connection, hood: int | None,
     of per-bed medians."""
     p = {"hood": hood, "beds": beds}
     hood_beds_filter = ("(%(hood)s::int IS NULL OR neighborhood_id = %(hood)s) "
-                         "AND (%(beds)s::int IS NULL OR beds = %(beds)s)")
+                         f"AND (%(beds)s::int IS NULL OR {beds_filter_sql()})")
     # Beds mix doesn't require a price (an unpriced active listing is still an
     # available unit); the median below does, matching ACTIVE_PRICED_SQL.
     counts_dedup = comps.dedupe_units_sql(
@@ -642,7 +650,7 @@ _NEG_DTD_CTE = f"""
         AND {NOT_OUTAGE_INFLATED_SQL}
         AND l.beds IS NOT NULL
         AND (%(hood)s::int IS NULL OR l.neighborhood_id = %(hood)s)
-        AND (%(beds)s::int IS NULL OR l.beds = %(beds)s)
+        AND (%(beds)s::int IS NULL OR {beds_filter_sql('l.beds')})
     )
 """
 
@@ -681,7 +689,7 @@ def negotiation(conn: psycopg.Connection, hood: int | None,
 
     # Days from market start to the FIRST observed price decrease, per listing.
     fc_med, fc_n = conn.execute(
-        """
+        f"""
         WITH g AS (
           SELECT repost_group_id, min(LEAST(posted_at, first_seen)) AS gs
           FROM listings WHERE repost_group_id IS NOT NULL AND hidden_at IS NULL GROUP BY 1
@@ -706,7 +714,7 @@ def negotiation(conn: psycopg.Connection, hood: int | None,
           LEFT JOIN g ON g.repost_group_id = l.repost_group_id
           WHERE fc.at IS NOT NULL AND l.hidden_at IS NULL
             AND (%(hood)s::int IS NULL OR l.neighborhood_id = %(hood)s)
-            AND (%(beds)s::int IS NULL OR l.beds = %(beds)s)
+            AND (%(beds)s::int IS NULL OR {beds_filter_sql('l.beds')})
         ) x
         """, p).fetchone()
     days_to_first_cut = {
@@ -733,7 +741,7 @@ def negotiation(conn: psycopg.Connection, hood: int | None,
           FROM tot t JOIN listings l ON l.cl_post_id = t.cl_post_id
           WHERE t.n >= 2 AND t.last_price < t.first_price AND l.hidden_at IS NULL
             AND (%(hood)s::int IS NULL OR l.neighborhood_id = %(hood)s)
-            AND (%(beds)s::int IS NULL OR l.beds = %(beds)s)
+            AND (%(beds)s::int IS NULL OR {beds_filter_sql('l.beds')})
         )
         SELECT {filters} FROM cut
         """, p).fetchone()
@@ -748,7 +756,7 @@ def negotiation(conn: psycopg.Connection, hood: int | None,
          "initial_price": init, "cut_pct": round(pct, 4) if pct is not None else None,
          "neighborhood": name, "days_on_market": round(dom) if dom is not None else None}
         for cid, title, price, init, pct, name, dom in conn.execute(
-            """
+            f"""
             WITH g AS (
               SELECT repost_group_id, min(LEAST(posted_at, first_seen)) AS gs
               FROM listings WHERE repost_group_id IS NOT NULL AND hidden_at IS NULL GROUP BY 1
@@ -773,7 +781,7 @@ def negotiation(conn: psycopg.Connection, hood: int | None,
             WHERE l.delisted_at IS NULL AND l.hidden_at IS NULL
               AND t.n >= 2 AND t.last_price < t.first_price
               AND (%(hood)s::int IS NULL OR l.neighborhood_id = %(hood)s)
-              AND (%(beds)s::int IS NULL OR l.beds = %(beds)s)
+              AND (%(beds)s::int IS NULL OR {beds_filter_sql('l.beds')})
             ORDER BY cut_pct ASC, l.cl_post_id
             LIMIT 10
             """, p).fetchall()
@@ -911,7 +919,7 @@ def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
     if hood is not None:
         where.append("l.neighborhood_id = %(hood)s"); params["hood"] = hood
     if beds is not None:
-        where.append("l.beds = %(beds)s"); params["beds"] = beds
+        where.append(beds_filter_sql("l.beds")); params["beds"] = beds
     if min_price is not None:
         where.append("l.price >= %(min_price)s"); params["min_price"] = min_price
     if max_price is not None:
@@ -1124,7 +1132,7 @@ def listings_geo(conn: psycopg.Connection, *, beds: int | None,
     where = [ACTIVE_SQL, NOT_HIDDEN_SQL, "l.geom IS NOT NULL"]
     params: dict = {}
     if beds is not None:
-        where.append("l.beds = %(beds)s"); params["beds"] = beds
+        where.append(beds_filter_sql("l.beds")); params["beds"] = beds
     if min_price is not None:
         where.append("l.price >= %(min_price)s"); params["min_price"] = min_price
     if max_price is not None:

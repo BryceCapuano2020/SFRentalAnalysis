@@ -33,6 +33,7 @@ import {
   BED_MULT,
   NEIGHBORHOODS,
   isoDay,
+  matchesBeds,
   medianRent,
   rng,
   windowDays,
@@ -168,7 +169,7 @@ export const mockClient: ApiClient = {
         l.price != null &&
         (l.days_on_market ?? 0) <= 90 &&
         (f.hood === undefined || hoodId(l.neighborhood) === f.hood) &&
-        (f.beds === undefined || l.beds === f.beds),
+        matchesBeds(l.beds, f.beds),
     );
     return delay({ counts, median_rent: median(active.map((l) => l.price)) });
   },
@@ -183,7 +184,7 @@ export const mockClient: ApiClient = {
       (l) =>
         (l.days_on_market ?? 0) <= 90 &&
         l.price != null &&
-        (f.beds === undefined || l.beds === f.beds),
+        matchesBeds(l.beds, f.beds),
     );
     const under = (l: Listing) => (l.price ?? Infinity) <= f.max_price;
     const affordableRows = universe.filter(under);
@@ -286,7 +287,7 @@ export const mockClient: ApiClient = {
     const all = buildListings();
     let rows = all.filter((l) => {
       if (f.hood && hoodId(l.neighborhood) !== f.hood) return false;
-      if (f.beds !== undefined && l.beds !== f.beds) return false;
+      if (!matchesBeds(l.beds, f.beds)) return false;
       if (f.min_price && (l.price ?? 0) < f.min_price) return false;
       if (f.max_price && (l.price ?? Infinity) > f.max_price) return false;
       if (f.min_sqft && (l.sqft ?? 0) < f.min_sqft) return false;
@@ -320,7 +321,7 @@ export const mockClient: ApiClient = {
 
   async listingsGeo(f: GeoFilter): Promise<GeoListing[]> {
     const rows = buildGeoListings().filter((l) => {
-      if (f.beds !== undefined && l.beds !== f.beds) return false;
+      if (!matchesBeds(l.beds, f.beds)) return false;
       if (f.min_price && (l.price ?? 0) < f.min_price) return false;
       if (f.max_price && (l.price ?? Infinity) > f.max_price) return false;
       return true;
@@ -789,7 +790,7 @@ mockClient.listings = async (f) => {
     status === 'all' ? [...buildDelisted(), ...buildListings()] : buildDelisted();
   const rows = universe.filter((l) => {
     if (f.hood && hoodId(l.neighborhood) !== f.hood) return false;
-    if (f.beds !== undefined && l.beds !== f.beds) return false;
+    if (!matchesBeds(l.beds, f.beds)) return false;
     if (f.min_price && (l.price ?? 0) < f.min_price) return false;
     if (f.max_price && (l.price ?? Infinity) > f.max_price) return false;
     return true;
@@ -816,7 +817,7 @@ export function mockNegotiation(
     (l) =>
       (l.days_on_market ?? 0) <= 90 &&
       (f.hood === undefined || hoodId(l.neighborhood) === f.hood) &&
-      (f.beds === undefined || l.beds === f.beds),
+      matchesBeds(l.beds, f.beds),
   );
 
   // Time-to-delist proxy: days_on_market medians by beds and by hood.

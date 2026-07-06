@@ -11,7 +11,7 @@ export interface Filters {
 }
 
 export const WINDOWS: Window[] = ['30d', '90d', '180d', '365d'];
-export const BED_OPTIONS = [0, 1, 2, 3, 4];
+export const BED_OPTIONS = [0, 1, 2, 3, 4, 5]; // 5 = "5+" bucket (LEAST(beds,5))
 
 export function parseFilters(p: URLSearchParams): Filters {
   const hoodRaw = p.get('hood');

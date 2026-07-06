@@ -14,6 +14,17 @@ describe('mockClient.listings', () => {
     expect(res.data.every((l) => (l.price ?? 0) >= 4000 && (l.price ?? 0) <= 5000)).toBe(true);
   });
 
+  it('beds=5 matches the "5+" bucket (raw beds 5 and 6), beds=4 matches exactly', async () => {
+    const bucket = await mockClient.listings({ beds: 5, status: 'all' });
+    expect(bucket.total).toBeGreaterThan(0);
+    expect(bucket.data.every((l) => (l.beds ?? 0) >= 5)).toBe(true);
+    expect(bucket.data.some((l) => l.beds === 6)).toBe(true);
+
+    const exact = await mockClient.listings({ beds: 4, status: 'all' });
+    expect(exact.total).toBeGreaterThan(0);
+    expect(exact.data.every((l) => l.beds === 4)).toBe(true);
+  });
+
   it('filters stale listings by min_dom', async () => {
     const res = await mockClient.listings({ min_dom: 30 });
     expect(res.total).toBeGreaterThan(0);

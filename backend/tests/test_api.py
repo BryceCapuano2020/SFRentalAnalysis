@@ -683,6 +683,21 @@ def test_listings_sort_and_filters(db):
     assert priced["total"] == 1 and priced["data"][0]["cl_post_id"] == 3
 
 
+def test_listings_beds_filter_matches_5_plus_bucket(db):
+    h = hoods(db)[0]
+    ins(db, 1, h, beds=4, price=4000, seen=1)
+    ins(db, 2, h, beds=5, price=5000, seen=1)
+    ins(db, 3, h, beds=6, price=6000, seen=1)
+    ins(db, 4, h, beds=7, price=7000, seen=1)
+    db.commit()
+
+    exact = client.get("/api/listings", params={"beds": 4, "status": "all"}).json()
+    assert {d["cl_post_id"] for d in exact["data"]} == {1}
+
+    bucket = client.get("/api/listings", params={"beds": 5, "status": "all"}).json()
+    assert {d["cl_post_id"] for d in bucket["data"]} == {2, 3, 4}
+
+
 def test_listings_first_seen_hours_window(db):
     h = hoods(db)[0]
     ins(db, 1, h, seen=0.2)                       # ~5h ago → within 24h
