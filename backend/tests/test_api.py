@@ -807,7 +807,8 @@ def test_listings_geo_active_and_geocoded_only(db):
     assert {row["cl_post_id"] for row in r} == {1, 2}     # active + geocoded
     row = next(x for x in r if x["cl_post_id"] == 1)
     assert (row["lat"], row["lng"], row["price"], row["beds"]) == (37.76, -122.44, 3000, 1)
-    assert row["title"] and row["url"]
+    # Bulk feed: no CL title/url republished (litigation-risk pattern — see 2ad0eb3).
+    assert "title" not in row and "url" not in row
 
 
 def test_listings_geo_filters(db):

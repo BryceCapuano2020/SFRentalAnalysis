@@ -207,7 +207,7 @@ export function Gone() {
                         <td>{fmtDate(l.delisted_at)}</td>
                         <td>
                           <Link className="link-title" to={`/listing/${l.cl_post_id}`}>
-                            {l.title}
+                            Listing #{l.cl_post_id}
                           </Link>
                         </td>
                         <td className="num">{fmtUsd(l.final_price)}</td>
@@ -241,7 +241,7 @@ export function Gone() {
               {rows.map((l: DelistedListing) => (
                 <div key={l.cl_post_id} className="listing-card">
                   <Link className="lc-title link-title" to={`/listing/${l.cl_post_id}`}>
-                    {l.title}
+                    Listing #{l.cl_post_id}
                   </Link>
                   <div className="lc-price mono">{fmtUsd(l.final_price)}</div>
                   <div className="lc-meta">

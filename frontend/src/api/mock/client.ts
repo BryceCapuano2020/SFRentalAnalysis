@@ -532,8 +532,6 @@ function buildGeoListings(): GeoListing[] {
     lng: +(SF.lngMin + rand() * (SF.lngMax - SF.lngMin)).toFixed(6),
     price: l.price,
     beds: l.beds,
-    title: l.title,
-    url: l.url,
   }));
   return geoCache;
 }

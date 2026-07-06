@@ -302,12 +302,8 @@ function CutLeaderboard({ cuts }: { cuts: NegotiationActiveCut[] }) {
           {cuts.map((c) => (
             <tr key={c.cl_post_id}>
               <td>
-                <Link
-                  className="link-title"
-                  to={`/listing/${c.cl_post_id}`}
-                  title={c.title}
-                >
-                  {c.title}
+                <Link className="link-title" to={`/listing/${c.cl_post_id}`}>
+                  Listing #{c.cl_post_id}
                 </Link>
               </td>
               <td>{c.neighborhood ?? '—'}</td>

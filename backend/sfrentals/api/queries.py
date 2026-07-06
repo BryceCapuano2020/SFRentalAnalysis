@@ -1068,7 +1068,7 @@ def listings_geo(conn: psycopg.Connection, *, beds: int | None,
         f"""
         SELECT l.cl_post_id,
                round(l.lat::numeric, 3) AS lat, round(l.lng::numeric, 3) AS lng,
-               l.price, l.beds, l.title, l.url
+               l.price, l.beds
         FROM listings l
         WHERE {" AND ".join(where)}
         ORDER BY l.cl_post_id
@@ -1077,9 +1077,12 @@ def listings_geo(conn: psycopg.Connection, *, beds: int | None,
     ).fetchall()
     # Served coords rounded to 3dp (~110m) for privacy; full precision stays in storage
     # for neighborhoods.resolve() / repost.geohash(), which query lat/lng directly.
+    # No title/url: this is a bulk feed of the whole active inventory, and
+    # republishing scraped CL titles/links in bulk is the litigation-risk
+    # pattern (3Taps/Radpad) — markers link to our own /listing/:id instead.
     return [
         {"cl_post_id": r[0], "lat": float(r[1]), "lng": float(r[2]), "price": r[3],
-         "beds": r[4], "title": r[5], "url": r[6]}
+         "beds": r[4]}
         for r in rows
     ]
 

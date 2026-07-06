@@ -177,14 +177,15 @@ class ListingsResponse(BaseModel):
 
 
 class GeoListing(BaseModel):
-    """Compact map marker — active, geo-coded listings only."""
+    """Compact map marker — active, geo-coded listings only. No title/url: this
+    is a bulk feed of the whole inventory, and republishing scraped CL titles
+    in bulk is the litigation-risk pattern (3Taps/Radpad); the detail page
+    (/listing/:id) is the sole surviving surface for the original title."""
     cl_post_id: int
     lat: float
     lng: float
     price: int | None
     beds: int | None
-    title: str
-    url: str
 
 
 class LastRun(BaseModel):

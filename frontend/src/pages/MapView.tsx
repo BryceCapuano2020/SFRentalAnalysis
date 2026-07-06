@@ -196,6 +196,15 @@ export function MapView() {
           .setLngLat(f.geometry.coordinates as [number, number])
           .setHTML(popupHTML(p))
           .addTo(map);
+        // Popup content is raw HTML (not React), so the internal link needs a
+        // manual click handler to route via the SPA instead of a full reload.
+        popupRef.current
+          .getElement()
+          .querySelector('.mp-title')
+          ?.addEventListener('click', (ev) => {
+            ev.preventDefault();
+            navigate(`/listing/${p.cl_post_id}`);
+          });
       });
       const setCursor = (c: string) => () => (map.getCanvas().style.cursor = c);
       map.on('mouseenter', 'listing-dots', setCursor('pointer'));
@@ -380,13 +389,14 @@ export function MapView() {
   );
 }
 
+// Neutral 'Listing #<id>' link to our own detail page — no CL title/url (see
+// GeoListing / Listings.tsx rowLabel: bulk feeds must not republish CL titles).
 function popupHTML(p: Record<string, unknown>): string {
   const price = p.price == null ? '—' : fmtUsd(Number(p.price));
   const beds = bedsLabel(p.beds == null ? null : Number(p.beds));
-  const title = escapeHtml(String(p.title ?? ''));
-  const url = escapeHtml(String(p.url ?? '#'));
+  const id = escapeHtml(String(p.cl_post_id ?? ''));
   return `<div class="map-popup">
     <div class="mp-top"><span class="mp-price mono">${price}</span><span class="mp-beds">${beds}</span></div>
-    <a class="mp-title" href="${url}" target="_blank" rel="noreferrer">${title}</a>
+    <a class="mp-title" href="/listing/${id}">Listing #${id}</a>
   </div>`;
 }

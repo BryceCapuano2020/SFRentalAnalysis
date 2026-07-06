@@ -89,11 +89,12 @@ describe('Gone row links', () => {
         ]),
       ),
     );
-    const links = screen.getAllByRole('link', { name: delisted.title });
+    const links = screen.getAllByRole('link', { name: `Listing #${delisted.cl_post_id}` });
     expect(links.length).toBeGreaterThan(0); // table row + mobile card
     for (const link of links) {
       expect(link.getAttribute('href')).toBe(`/listing/${delisted.cl_post_id}`);
     }
+    expect(screen.queryByText(delisted.title)).toBeNull();
     // A real <a href> would attempt a full navigation jsdom can't perform;
     // a router Link instead swaps the route in place.
     fireEvent.click(links[0]!);

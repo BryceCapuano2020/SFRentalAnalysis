@@ -233,15 +233,14 @@ export interface Paginated<T> {
   total: number;
 }
 
-// Compact active + geo-coded listing for the map markers.
+// Compact active + geo-coded listing for the map markers. No title/url — this
+// is a bulk inventory feed; markers link to our own /listing/:id detail page.
 export interface GeoListing {
   cl_post_id: number;
   lat: number;
   lng: number;
   price: number | null;
   beds: number | null;
-  title: string;
-  url: string;
 }
 
 export interface GeoFilter {

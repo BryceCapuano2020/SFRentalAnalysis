@@ -8,8 +8,6 @@ const listing = (over: Partial<GeoListing>): GeoListing => ({
   lng: -122.44,
   price: 3000,
   beds: 1,
-  title: 'Flat',
-  url: 'https://cl/1',
   ...over,
 });
 
