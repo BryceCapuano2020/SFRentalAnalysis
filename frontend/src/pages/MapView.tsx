@@ -116,6 +116,18 @@ export function MapView() {
   const { data: listings, isLoading, isError } = useListingsGeo(filter);
   const { data: hoods } = useNeighborhoodsGeo();
   const scale = useMemo(() => rentScale(hoods), [hoods]);
+  // Same choropleth data, as a keyboard/screen-reader/touch-reachable table —
+  // the fill color ramp has no non-mouse equivalent otherwise. Alphabetical
+  // so it's scannable without the map's spatial layout.
+  const hoodRows = useMemo(
+    () =>
+      hoods
+        ? [...hoods.features].sort((a, b) =>
+            a.properties.name.localeCompare(b.properties.name),
+          )
+        : [],
+    [hoods],
+  );
 
   // Read inside the once-registered map click handler below without going stale.
   const filterRef = useRef(filter);
@@ -385,6 +397,39 @@ export function MapView() {
           </div>
         )}
       </div>
+
+      {hoodRows.length > 0 && (
+        // Non-mouse path to the choropleth's data: the fill color ramp has no
+        // touch or keyboard equivalent, so the same neighborhood → median
+        // figures are always reachable here as a real table.
+        <details className="hood-table-fallback">
+          <summary className="eyebrow">Neighborhood median rents (table)</summary>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Neighborhood</th>
+                  <th scope="col" className="num">
+                    Median rent
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {hoodRows.map((f) => (
+                  <tr key={f.properties.id}>
+                    <td>{f.properties.name}</td>
+                    <td className="num mono">
+                      {f.properties.median_rent == null
+                        ? 'Too few comps'
+                        : `${fmtUsd(f.properties.median_rent)}/mo`}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      )}
     </div>
   );
 }

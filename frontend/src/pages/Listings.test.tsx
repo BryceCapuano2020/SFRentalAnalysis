@@ -106,6 +106,35 @@ describe('Listings sortable headers', () => {
   });
 });
 
+// Native `title` tooltips aren't keyboard-reachable or reliably exposed to
+// screen readers (REVIEW.md a11y gap) — DOM/VS MKT must use the focusable
+// InfoTip affordance instead, with the header keeping a clean accessible name.
+describe('Listings DOM/VS MKT header tooltips', () => {
+  beforeEach(() => {
+    useNeighborhoods.mockReturnValue({ data: [{ id: 1, name: 'Mission' }] });
+    useListings.mockReturnValue({ data, isLoading: false, isError: false });
+  });
+
+  it('exposes DOM/VS MKT explanations via a focusable InfoTip, not a bare title', () => {
+    render(
+      <MemoryRouter initialEntries={['/listings']}>
+        <Listings />
+      </MemoryRouter>,
+    );
+
+    const dom = screen.getByRole('button', { name: 'DOM' });
+    expect(dom.hasAttribute('title')).toBe(false);
+    const domTip = screen.getByRole('button', { name: 'What is DOM?' });
+    expect(domTip.tagName).toBe('BUTTON');
+    expect(dom.contains(domTip)).toBe(true);
+
+    const vsMkt = screen.getByRole('button', { name: 'VS MKT' });
+    expect(vsMkt.hasAttribute('title')).toBe(false);
+    const vsMktTip = screen.getByRole('button', { name: 'What is VS MKT?' });
+    expect(vsMkt.contains(vsMktTip)).toBe(true);
+  });
+});
+
 // Data-driven quick-filter chips (REVIEW.md P2): each toggles its own
 // ListingFilters boolean via the URL, independent of the others.
 describe('Listings quick-filter chips', () => {

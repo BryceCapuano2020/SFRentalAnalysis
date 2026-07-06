@@ -775,6 +775,24 @@ tbody tr:hover {
   color: var(--dim);
 }
 
+/* Keyboard/touch/screen-reader fallback for the choropleth: same data as a
+   native disclosure + table, no JS toggle needed. */
+.hood-table-fallback {
+  margin-top: 12px;
+}
+.hood-table-fallback summary {
+  cursor: pointer;
+  padding: 6px 2px;
+  width: fit-content;
+}
+.hood-table-fallback summary:focus-visible {
+  outline: 2px solid var(--pine);
+  outline-offset: 2px;
+}
+.hood-table-fallback .table-wrap {
+  margin-top: 8px;
+}
+
 .map-tip {
   position: absolute;
   z-index: 6;
@@ -1373,6 +1391,7 @@ a.filter-chip.rss-link:hover {
   display: inline-flex;
   vertical-align: middle;
   margin-left: 5px;
+  text-transform: none; /* table headers are uppercase; the tip text isn't */
 }
 .infotip-trigger {
   width: 15px;

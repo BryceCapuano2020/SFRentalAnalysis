@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useListings, useNeighborhoods } from '../api/queries';
 import { AsyncState } from '../components/ui';
+import { InfoTip } from '../components/InfoTip';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { BED_OPTIONS } from '../state/filters';
 import {
@@ -30,11 +31,10 @@ import {
 } from '../utils/format';
 import type { HousingType, Listing } from '../api/types';
 
-const DOM_TITLE = 'DOM = Days on market — days since first tracked, to delisting or now';
-const VS_MKT_TITLE =
-  'VS MKT = price vs. the market median for the same neighborhood & bed count';
+const DOM_TIP = 'Days on market — days since first tracked, to delisting or now';
+const VS_MKT_TIP = 'Price vs. the market median for the same neighborhood & bed count';
 
-const HEADERS: { label: string; key?: SortKey; num?: boolean; title?: string }[] = [
+const HEADERS: { label: string; key?: SortKey; num?: boolean; tip?: string }[] = [
   { label: 'Title' },
   { label: 'Price', key: 'price', num: true },
   { label: 'Beds', key: 'beds', num: true },
@@ -42,8 +42,8 @@ const HEADERS: { label: string; key?: SortKey; num?: boolean; title?: string }[]
   { label: 'Sqft', key: 'sqft', num: true },
   { label: 'Neighborhood' },
   { label: 'Posted', key: 'posted' },
-  { label: 'DOM', key: 'dom', num: true, title: DOM_TITLE },
-  { label: 'VS MKT', key: 'vs_market', num: true, title: VS_MKT_TITLE },
+  { label: 'DOM', key: 'dom', num: true, tip: DOM_TIP },
+  { label: 'VS MKT', key: 'vs_market', num: true, tip: VS_MKT_TIP },
   { label: 'Δ PRICE', key: 'price_cut', num: true },
 ];
 
@@ -273,7 +273,10 @@ export function Listings() {
                             <th
                               key={h.label}
                               className={`${h.key ? 'sortable' : ''} ${h.num ? 'num' : ''}`}
-                              title={h.title}
+                              // Explicit name so the InfoTip's own nested
+                              // trigger (below) doesn't get folded into the
+                              // header's accessible name-from-content.
+                              aria-label={h.tip ? h.label : undefined}
                               aria-sort={ariaSort}
                               tabIndex={h.key ? 0 : undefined}
                               role={h.key ? 'button' : undefined}
@@ -290,6 +293,17 @@ export function Listings() {
                               {sorted && (
                                 <span className="arrow">
                                   {filters.sortDesc ? '▼' : '▲'}
+                                </span>
+                              )}
+                              {h.tip && (
+                                // Nested trigger would otherwise inherit the
+                                // header's sort click/keydown — keep the tip
+                                // independent of the sortable header behavior.
+                                <span
+                                  onClick={(e) => e.stopPropagation()}
+                                  onKeyDown={(e) => e.stopPropagation()}
+                                >
+                                  <InfoTip label={`What is ${h.label}?`}>{h.tip}</InfoTip>
                                 </span>
                               )}
                             </th>
