@@ -43,6 +43,17 @@ import {
 const delay = <T>(v: T, ms = 120): Promise<T> =>
   new Promise((r) => setTimeout(() => r(v), ms));
 
+// Demo toggle for the freshness/degraded UI: ?mockRun=degraded|stale exercises
+// LastUpdated's non-happy paths in the public build (no backend to fake it
+// against). Default stays a healthy 'ok' run.
+type MockRunState = 'ok' | 'degraded' | 'stale';
+function mockRunState(): MockRunState {
+  const v = window.location.search
+    ? new URLSearchParams(window.location.search).get('mockRun')
+    : null;
+  return v === 'degraded' || v === 'stale' ? v : 'ok';
+}
+
 function trendSeries(hoodId: number, beds: number, days: number): TrendPoint[] {
   const rand = rng(hoodId * 1000 + beds * 97 + days);
   const pts: TrendPoint[] = [];
@@ -364,22 +375,34 @@ export const mockClient: ApiClient = {
   },
 
   async lastRun(): Promise<LastRun> {
+    const state = mockRunState();
+    const intervalHours = 2;
     const now = new Date('2026-07-01T14:30:00Z');
-    const started = new Date(now.getTime() - 7 * 60 * 1000);
+    // stale: last run finished well past 2x the scrape interval — dead scraper.
+    const finished =
+      state === 'stale'
+        ? new Date(now.getTime() - (intervalHours * 2 + 1) * 60 * 60 * 1000)
+        : new Date(now.getTime() - 4 * 60 * 1000);
+    const started = new Date(finished.getTime() - 7 * 60 * 1000);
     return delay({
       id: 4821,
       started_at: started.toISOString(),
-      finished_at: new Date(now.getTime() - 4 * 60 * 1000).toISOString(),
-      status: 'ok',
+      finished_at: finished.toISOString(),
+      status: state === 'degraded' ? 'degraded' : 'ok',
       pages_fetched: 6,
       new_count: 142,
       delisted_count: 61,
       rejected_rule: 11,
       rejected_llm: 5,
-      parse_errors: 2,
-      llm_failopen: 0,
+      parse_errors: state === 'degraded' ? 9 : 2,
+      llm_failopen: state === 'degraded' ? 3 : 0,
       error: null,
-      scrape_interval_hours: 2,
+      scrape_interval_hours: intervalHours,
+      stale: state === 'stale',
+      // degraded: scrape itself succeeded but its post-write matview refresh
+      // failed — dashboard stats lag behind the fresh run.
+      matviews_refreshed: state === 'degraded' ? false : true,
+      snapshot_stale: state === 'degraded',
     });
   },
 

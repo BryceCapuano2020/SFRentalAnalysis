@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { mockClient, mockNegotiation } from './client';
 
 describe('mockClient.listings', () => {
@@ -224,5 +224,38 @@ describe('mockClient.listings visibility (status)', () => {
     const res = await mockClient.listings({ status: 'delisted', beds: 1 });
     expect(res.total).toBeGreaterThan(0);
     expect(res.data.every((l) => l.beds === 1)).toBe(true);
+  });
+});
+
+describe('mockClient.lastRun', () => {
+  afterEach(() => {
+    window.history.pushState({}, '', '/');
+  });
+
+  it('defaults to a healthy, non-stale run', async () => {
+    const run = (await mockClient.lastRun())!;
+    expect(run.status).toBe('ok');
+    expect(run.stale).toBe(false);
+    expect(run.snapshot_stale).toBe(false);
+    expect(run.matviews_refreshed).toBe(true);
+  });
+
+  it('?mockRun=degraded exercises the snapshot-stale banner path', async () => {
+    window.history.pushState({}, '', '?mockRun=degraded');
+    const run = (await mockClient.lastRun())!;
+    expect(run.status).toBe('degraded');
+    expect(run.snapshot_stale).toBe(true);
+    expect(run.matviews_refreshed).toBe(false);
+  });
+
+  it('?mockRun=stale exercises the dead-scraper banner path', async () => {
+    const ok = (await mockClient.lastRun())!;
+    window.history.pushState({}, '', '?mockRun=stale');
+    const stale = (await mockClient.lastRun())!;
+    expect(stale.stale).toBe(true);
+    const gapHours =
+      (new Date(ok.finished_at!).getTime() - new Date(stale.finished_at!).getTime()) /
+      3.6e6;
+    expect(gapHours).toBeGreaterThan(stale.scrape_interval_hours! * 2);
   });
 });
