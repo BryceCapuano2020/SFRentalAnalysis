@@ -96,19 +96,28 @@ def since_of(window: str | None) -> datetime | None:
 
 def trends(conn: psycopg.Connection, hood: int | None, beds: int | None,
            since: datetime | None) -> dict:
+    # Day-bucketed history (not an active-only snapshot — reposts legitimately
+    # span many days, each a real observation), so collapse only same-day
+    # repost-farm duplicates (comps.dedupe_units_sql with day riding through
+    # as an extra grouping dimension) rather than the fixed ACTIVE_PRICED_SQL
+    # basis: a later day's repost is a new data point, not a duplicate.
+    day_expr = "date_trunc('day', first_seen)::date"
+    dedup_sql = comps.dedupe_units_sql(
+        """price IS NOT NULL AND beds IS NOT NULL AND hidden_at IS NULL
+          AND (%(hood)s::int IS NULL OR neighborhood_id = %(hood)s)
+          AND (%(beds)s::int IS NULL OR beds = %(beds)s)
+          AND (%(since)s::timestamptz IS NULL OR first_seen >= %(since)s)""",
+        extra_select=f"{day_expr} AS day", extra_group=day_expr,
+    )
     rows = conn.execute(
-        """
-        SELECT beds, date_trunc('day', first_seen)::date AS day,
+        f"""
+        SELECT beds, day,
                percentile_cont(0.25) WITHIN GROUP (ORDER BY price) AS p25,
                percentile_cont(0.50) WITHIN GROUP (ORDER BY price) AS median,
                percentile_cont(0.75) WITHIN GROUP (ORDER BY price) AS p75,
                count(*) AS n
-        FROM listings
-        WHERE price IS NOT NULL AND beds IS NOT NULL AND hidden_at IS NULL
-          AND (%(hood)s::int IS NULL OR neighborhood_id = %(hood)s)
-          AND (%(beds)s::int IS NULL OR beds = %(beds)s)
-          AND (%(since)s::timestamptz IS NULL OR first_seen >= %(since)s)
-        GROUP BY beds, date_trunc('day', first_seen)::date
+        FROM ({dedup_sql}) deduped
+        GROUP BY beds, day
         ORDER BY beds, day
         """,
         {"hood": hood, "beds": beds, "since": since},
@@ -201,12 +210,16 @@ def velocity(conn: psycopg.Connection, hood: int | None, beds: int | None,
     return {"median_dom": median, "n": row[1], "distribution": distribution}
 
 
-_DIST_SCOPE = """
-    SELECT price FROM listings
-    WHERE price IS NOT NULL AND hidden_at IS NULL
-      AND (%(hood)s::int IS NULL OR neighborhood_id = %(hood)s)
-      AND (%(beds)s::int IS NULL OR beds = %(beds)s)
-      AND (%(since)s::timestamptz IS NULL OR first_seen >= %(since)s)
+# One row per physical unit (comps.dedupe_units_sql) over the same windowed
+# scope as before — a repost farm's dupes must not manufacture extra points in
+# the histogram any more than in the gate's own median.
+_DIST_SCOPE = f"""
+    SELECT price FROM ({comps.dedupe_units_sql(
+        "price IS NOT NULL AND hidden_at IS NULL"
+        " AND (%(hood)s::int IS NULL OR neighborhood_id = %(hood)s)"
+        " AND (%(beds)s::int IS NULL OR beds = %(beds)s)"
+        " AND (%(since)s::timestamptz IS NULL OR first_seen >= %(since)s)"
+    )}) deduped
 """
 
 
@@ -259,20 +272,26 @@ def budget(conn: psycopg.Connection, max_price: int, beds: int | None) -> dict:
     """"What does $X get me?" over ACTIVE, priced listings (optionally one bed
     count): affordable count + share of market, per-neighborhood affordability,
     beds mix under budget, and median sqft under budget vs the whole market. The
-    market universe = active listings with a price (matching the beds filter)."""
+    market universe = active listings with a price (matching the beds filter),
+    ONE ROW PER PHYSICAL UNIT (comps.dedupe_units_sql) — a repost farm's dupes
+    must not inflate the affordable count/share any more than the gate's own
+    median."""
     p = {"max": max_price, "beds": beds}
+    beds_filter = "(%(beds)s::int IS NULL OR beds = %(beds)s)"
+    sqft_sql = ("percentile_cont(0.5) WITHIN GROUP (ORDER BY sqft) "
+                "FILTER (WHERE sqft > 0) AS sqft")
+    dedup_sql = comps.dedupe_units_sql(
+        f"{comps.ACTIVE_PRICED_SQL} AND {beds_filter}", extra_select=sqft_sql)
 
     total, affordable, sqft_aff, sqft_all = conn.execute(
-        """
+        f"""
         SELECT count(*),
                count(*) FILTER (WHERE price <= %(max)s),
                percentile_cont(0.5) WITHIN GROUP (ORDER BY sqft)
                  FILTER (WHERE price <= %(max)s AND sqft IS NOT NULL),
                percentile_cont(0.5) WITHIN GROUP (ORDER BY sqft)
                  FILTER (WHERE sqft IS NOT NULL)
-        FROM listings
-        WHERE delisted_at IS NULL AND hidden_at IS NULL AND price IS NOT NULL
-          AND (%(beds)s::int IS NULL OR beds = %(beds)s)
+        FROM ({dedup_sql}) deduped
         """,
         p,
     ).fetchone()
@@ -281,27 +300,25 @@ def budget(conn: psycopg.Connection, max_price: int, beds: int | None) -> dict:
     # markets rank ahead of thin ones (BUDGET_MIN_SAMPLE), then by share, then by
     # raw affordable count so a big market outranks a 1/1 = 100% fluke.
     hoods = conn.execute(
-        """
+        f"""
         SELECT n.id, n.name,
-               count(*) FILTER (WHERE l.price <= %(max)s) AS affordable,
+               count(*) FILTER (WHERE d.price <= %(max)s) AS affordable,
                count(*) AS total
-        FROM listings l JOIN neighborhoods n ON n.id = l.neighborhood_id
-        WHERE l.delisted_at IS NULL AND l.hidden_at IS NULL AND l.price IS NOT NULL
-          AND (%(beds)s::int IS NULL OR l.beds = %(beds)s)
+        FROM ({dedup_sql}) d JOIN neighborhoods n ON n.id = d.neighborhood_id
         GROUP BY n.id, n.name
         ORDER BY (count(*) >= %(min_sample)s) DESC,
-                 (count(*) FILTER (WHERE l.price <= %(max)s))::float / count(*) DESC,
-                 count(*) FILTER (WHERE l.price <= %(max)s) DESC, n.name
+                 (count(*) FILTER (WHERE d.price <= %(max)s))::float / count(*) DESC,
+                 count(*) FILTER (WHERE d.price <= %(max)s) DESC, n.name
         """,
         {**p, "min_sample": BUDGET_MIN_SAMPLE},
     ).fetchall()
 
+    beds_mix_dedup = comps.dedupe_units_sql(
+        f"{comps.ACTIVE_PRICED_SQL} AND beds IS NOT NULL AND {beds_filter}")
     beds_mix = conn.execute(
-        """
-        SELECT beds, count(*) FROM listings
-        WHERE delisted_at IS NULL AND hidden_at IS NULL
-          AND price IS NOT NULL AND price <= %(max)s AND beds IS NOT NULL
-          AND (%(beds)s::int IS NULL OR beds = %(beds)s)
+        f"""
+        SELECT beds, count(*) FROM ({beds_mix_dedup}) deduped
+        WHERE price <= %(max)s
         GROUP BY beds ORDER BY beds
         """,
         p,
@@ -326,26 +343,32 @@ def budget(conn: psycopg.Connection, max_price: int, beds: int | None) -> dict:
 
 def inventory(conn: psycopg.Connection, hood: int | None,
               beds: int | None) -> dict:
-    """Active-listing beds mix + the headline median rent under the same
-    hood/beds filter. median_rent is the true median of active prices (null when
-    no priced rows) — the Dashboard KPI, not a mean of per-bed medians."""
+    """Active AVAILABLE-UNITS beds mix + the headline median rent under the same
+    hood/beds filter, ONE ROW PER PHYSICAL UNIT (comps.dedupe_units_sql) — a
+    repost farm's dupes must not manufacture extra "available units" any more
+    than extra comps in the gate's own median. median_rent is the true median
+    of active prices (null when no priced rows) — the Dashboard KPI, not a mean
+    of per-bed medians."""
     p = {"hood": hood, "beds": beds}
+    hood_beds_filter = ("(%(hood)s::int IS NULL OR neighborhood_id = %(hood)s) "
+                         "AND (%(beds)s::int IS NULL OR beds = %(beds)s)")
+    # Beds mix doesn't require a price (an unpriced active listing is still an
+    # available unit); the median below does, matching ACTIVE_PRICED_SQL.
+    counts_dedup = comps.dedupe_units_sql(
+        f"delisted_at IS NULL AND hidden_at IS NULL AND beds IS NOT NULL "
+        f"AND {hood_beds_filter}")
     rows = conn.execute(
-        """
-        SELECT beds, count(*) FROM listings
-        WHERE delisted_at IS NULL AND hidden_at IS NULL AND beds IS NOT NULL
-          AND (%(hood)s::int IS NULL OR neighborhood_id = %(hood)s)
-          AND (%(beds)s::int IS NULL OR beds = %(beds)s)
+        f"""
+        SELECT beds, count(*) FROM ({counts_dedup}) deduped
         GROUP BY beds ORDER BY beds
         """,
         p,
     ).fetchall()
+    median_dedup = comps.deduped_comps_sql(hood_beds_filter)
     median = conn.execute(
-        """
-        SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY price) FROM listings
-        WHERE delisted_at IS NULL AND hidden_at IS NULL AND price IS NOT NULL
-          AND (%(hood)s::int IS NULL OR neighborhood_id = %(hood)s)
-          AND (%(beds)s::int IS NULL OR beds = %(beds)s)
+        f"""
+        SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY price)
+        FROM ({median_dedup}) deduped
         """,
         p,
     ).fetchone()[0]

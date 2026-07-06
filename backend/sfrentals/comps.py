@@ -17,24 +17,40 @@ ACTIVE_PRICED_SQL = "delisted_at IS NULL AND hidden_at IS NULL AND price IS NOT 
 MEDIAN_PRICE_SQL = "percentile_cont(0.5) WITHIN GROUP (ORDER BY price)"
 
 
-def deduped_comps_sql(extra_where: str = "") -> str:
-    """Base comp relation, ONE ROW PER PHYSICAL UNIT: a repost farm posting the
-    same unit N times must not manufacture N comps, so rows sharing a
-    repost_group_id collapse to a single representative priced at their
-    group's OWN median (a farm's own dupes can't drag their group's price
-    below what a single post of theirs would have shown). A NULL
-    repost_group_id (no detected repost) counts on its own, keyed by
-    cl_post_id. neighborhood_id/beds ride along in the GROUP BY — constant
-    across a group since reposts are the same physical unit — so callers can
-    still bucket by them. ``extra_where`` narrows the underlying listings scan
-    (e.g. a specific beds/neighborhood) before the collapse."""
-    where = ACTIVE_PRICED_SQL if not extra_where else f"{ACTIVE_PRICED_SQL} AND {extra_where}"
+def dedupe_units_sql(where: str, extra_select: str = "", extra_group: str = "") -> str:
+    """THE repost-group collapse, ONE ROW PER PHYSICAL UNIT: a repost farm
+    posting the same unit N times must not manufacture N comps (or N headline
+    data points), so rows sharing a repost_group_id collapse to a single
+    representative priced at their group's OWN median (a farm's own dupes
+    can't drag their group's price below what a single post of theirs would
+    have shown). A NULL repost_group_id (no detected repost) counts on its
+    own, keyed by cl_post_id. neighborhood_id/beds ride along in the GROUP BY
+    — constant across a group since reposts are the same physical unit — so
+    callers can still bucket by them.
+
+    Generic over ``where`` (unlike ``deduped_comps_sql``, not pinned to
+    ACTIVE_PRICED_SQL) so callers whose scope legitimately differs — a
+    windowed/historical surface, or one that doesn't require a price — collapse
+    reposts on their OWN predicate instead of duplicating this GROUP BY under a
+    subtly different shape. ``extra_select``/``extra_group`` let a caller ride
+    an extra dimension through the collapse (e.g. a day bucket, for a surface
+    where a later repost is a new observation, not a duplicate) — pass a raw
+    (non-aggregate) expression in both, an aggregate expression in
+    ``extra_select`` alone."""
     return f"""SELECT COALESCE(repost_group_id::text, cl_post_id::text) AS comp_key,
-                 neighborhood_id, beds,
+                 neighborhood_id, beds{', ' + extra_select if extra_select else ''},
                  {MEDIAN_PRICE_SQL} AS price
           FROM listings
           WHERE {where}
-          GROUP BY comp_key, neighborhood_id, beds"""
+          GROUP BY comp_key, neighborhood_id, beds{', ' + extra_group if extra_group else ''}"""
+
+
+def deduped_comps_sql(extra_where: str = "") -> str:
+    """Base comp relation over ACTIVE_PRICED_SQL — see ``dedupe_units_sql`` for
+    the collapse itself. ``extra_where`` narrows the underlying listings scan
+    (e.g. a specific beds/neighborhood) before the collapse."""
+    where = ACTIVE_PRICED_SQL if not extra_where else f"{ACTIVE_PRICED_SQL} AND {extra_where}"
+    return dedupe_units_sql(where)
 
 
 def hood_beds_median_cte(min_sample_param: str) -> str:

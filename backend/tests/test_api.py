@@ -79,6 +79,22 @@ def test_trends_percentiles_beds_and_window(db):
     assert (p["p25"], p["median"], p["p75"], p["n"]) == (3100, 3200, 3300, 3)
 
 
+def test_trends_collapses_same_day_repost_group_to_one_unit(db):
+    # A farm double-posting one unit the same day must contribute ONE point to
+    # that day's median, not one per duplicate post.
+    import uuid
+    h = hoods(db)[0]
+    g = uuid.uuid4()
+    for i, price in enumerate((3000, 3000)):
+        ins(db, 80 + i, h, price=price, beds=1, seen=5, repost_group=g)
+    ins(db, 90, h, price=5000, beds=1, seen=5)          # distinct, same day
+    db.commit()
+    r = client.get("/api/stats/trends", params={"beds": 1}).json()
+    p = r["series"][0]["points"][0]
+    assert p["n"] == 2                                  # not 3
+    assert p["median"] == 4000                           # median {3000, 5000}
+
+
 def test_trends_all_beds_gives_series_per_bed(db):
     h = hoods(db)[0]
     ins(db, 1, h, price=3000, beds=0, seen=2)
@@ -109,6 +125,28 @@ def test_neighborhood_stats_snapshot_and_wow(db):
     assert row["median_rent"] == 3000          # median of {2000, 3000, 5000}
     assert row["median_ppsf"] is not None
     assert row["wow_change"] == 0.5            # (3000-2000)/2000, unaffected by 3rd listing
+
+
+def test_neighborhood_stats_collapses_repost_group_to_one_unit(db):
+    # mv_neighborhood_stats must count UNITS: a 3-listing repost group of one
+    # physical unit is ONE inventory row, priced at the group's own median —
+    # not 3 rows dragging the neighborhood median toward the farm's price. Two
+    # more distinct units keep deduped n=3 (at NEIGHBORHOOD_MIN_SAMPLE) so the
+    # median isn't suppressed as noise.
+    import uuid
+    h = hoods(db)[1]
+    g = uuid.uuid4()
+    for i, price in enumerate((2000, 2000, 2000)):
+        ins(db, 40 + i, h, price=price, beds=1, sqft=1000, seen=1, repost_group=g)
+    ins(db, 50, h, price=6000, beds=1, sqft=1000, seen=1)   # distinct, ungrouped
+    ins(db, 51, h, price=6000, beds=1, sqft=1000, seen=1)   # distinct, ungrouped
+    db.commit()
+    refresh_matviews()
+
+    rows = client.get("/api/stats/neighborhoods").json()
+    row = next(r for r in rows if r["neighborhood_id"] == h)
+    assert row["inventory"] == 3                        # not 5 raw rows
+    assert row["median_rent"] == 6000                    # median {2000, 6000, 6000}
 
 
 def test_neighborhood_stats_suppressed_below_min_sample(db):
@@ -176,6 +214,21 @@ def test_distribution_buckets_cover_all(db):
     assert sum(b["count"] for b in r["buckets"]) == len(prices)
 
 
+def test_distribution_collapses_repost_group_to_one_unit(db):
+    # A repost group must contribute ONE price point to the histogram (its own
+    # median), not one per row — otherwise a farm's dupes skew the bucket.
+    import uuid
+    h = hoods(db)[0]
+    g = uuid.uuid4()
+    for i, price in enumerate((1000, 1000, 1000)):
+        ins(db, 200 + i, h, price=price, seen=2, repost_group=g)
+    ins(db, 210, h, price=3000, seen=2)                 # distinct, ungrouped
+    db.commit()
+    r = client.get("/api/stats/distribution").json()
+    assert r["n"] == 2                                  # not 4
+    assert sum(b["count"] for b in r["buckets"]) == 2
+
+
 def test_distribution_clamps_outlier_to_top_bucket(db):
     # A lone typo'd/miscategorized price ($1.5M for-sale post) must not stretch
     # the axis and flatten every real bucket. Real rents spread across the band;
@@ -207,6 +260,22 @@ def test_inventory_active_by_beds(db):
     r = client.get("/api/stats/inventory").json()
     assert {c["beds"]: c["count"] for c in r["counts"]} == {1: 2, 2: 1}
     assert r["median_rent"] == 5000            # median {3000, 5000, 9000}
+
+
+def test_inventory_collapses_repost_group_to_one_unit(db):
+    # A farm reposting one physical unit 3x must count as ONE available unit,
+    # not 3 — the KPI's core "available units" claim — and its price must be
+    # the group's OWN median (4000), not diluted across the raw rows.
+    import uuid
+    h = hoods(db)[0]
+    g = uuid.uuid4()
+    for i, price in enumerate((3000, 4000, 5000)):
+        ins(db, 10 + i, h, beds=1, price=price, seen=1, repost_group=g)
+    ins(db, 20, h, beds=1, price=6000, seen=1)          # distinct, ungrouped unit
+    db.commit()
+    r = client.get("/api/stats/inventory", params={"beds": 1}).json()
+    assert {c["beds"]: c["count"] for c in r["counts"]} == {1: 2}   # not 4
+    assert r["median_rent"] == 5000     # median of {4000 (group), 6000}, not {3000,4000,5000,6000}
 
 
 def test_inventory_beds_filter_and_median(db):
@@ -272,6 +341,20 @@ def test_budget_beds_filter_scopes_universe(db):
                    params={"max_price": 3500, "beds": 1}).json()
     assert r["total_active"] == 2 and r["affordable"] == 1   # only 1-beds counted
     assert {c["beds"] for c in r["beds_mix"]} == {1}
+
+
+def test_budget_collapses_repost_group_to_one_unit(db):
+    # A farm reposting one affordable unit 3x must count as ONE affordable
+    # unit in the universe/share, not 3.
+    import uuid
+    h = hoods(db)[0]
+    g = uuid.uuid4()
+    for i in range(3):
+        ins(db, 60 + i, h, price=2000, sqft=600, seen=1, repost_group=g)
+    ins(db, 70, h, price=5000, sqft=900, seen=1)        # distinct, over budget
+    db.commit()
+    r = client.get("/api/stats/budget", params={"max_price": 3500}).json()
+    assert r["total_active"] == 2 and r["affordable"] == 1      # not 4 / 3
 
 
 def test_budget_requires_positive_price(db):
