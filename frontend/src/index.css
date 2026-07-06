@@ -1824,18 +1824,6 @@ select:focus-visible {
   }
 }
 
-/* CL out-link: small external arrow after the title/badges — muted until hover. */
-.cl-out {
-  margin-left: 7px;
-  color: var(--faint);
-  font-size: 11px;
-  text-decoration: none;
-  vertical-align: middle;
-}
-.cl-out:hover {
-  color: var(--pine);
-  text-decoration: none;
-}
 /* Gone (recently-delisted feed): negative lifetime cut in the report red. */
 .delta-cut {
   color: var(--neg);

@@ -154,9 +154,11 @@ export interface Amenities {
   housing_type: string | null; // apartment | condo | house | ... | other
 }
 
+// Bulk list/archive row. No title/url — republishing scraped CL titles/links
+// across the whole paginated inventory is the litigation-risk pattern
+// (3Taps/Radpad); DetailListing below is the sole surviving surface for them.
 export interface Listing {
   cl_post_id: number;
-  title: string;
   price: number | null;
   beds: number | null;
   baths: number | null;
@@ -165,7 +167,6 @@ export interface Listing {
   posted_at: string | null;
   first_seen: string;
   days_on_market: number | null;
-  url: string;
   concessions: string[]; // canonical labels, e.g. ['month_free','no_deposit']
   vs_market: number | null; // price vs hood×beds comp median; -0.12 = 12% below
   comp_count: number | null; // size of that comp bucket (null when no comps)
@@ -373,6 +374,14 @@ export interface RepostMember {
   is_self: boolean;
 }
 
+// Single-listing detail view: adds title/url back on top of the bulk Listing
+// shape (one fetch, one attributed CL post — not the bulk-redistribution
+// pattern the list feed avoids).
+export interface DetailListing extends Listing {
+  title: string;
+  url: string;
+}
+
 export interface RepostGroup {
   group_id: string;
   total_listings: number;
@@ -397,7 +406,7 @@ export interface PostMortem {
 }
 
 export interface ListingDetail {
-  listing: Listing;
+  listing: DetailListing;
   price_timeline: PricePoint[]; // ascending
   comps: CompStats;
   repost_group: RepostGroup | null;

@@ -4,14 +4,14 @@ import { render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { ListingDetail } from './ListingDetail';
-import type { Listing, ListingDetail as Detail } from '../api/types';
+import type { DetailListing, ListingDetail as Detail } from '../api/types';
 
 vi.mock('echarts-for-react/lib/core', () => ({ default: () => null }));
 
 const { useListingDetail } = vi.hoisted(() => ({ useListingDetail: vi.fn() }));
 vi.mock('../api/queries', () => ({ useListingDetail }));
 
-const listing: Listing = {
+const listing: DetailListing = {
   cl_post_id: 777,
   title: 'HUGE SUNNY LOFT!! Won\'t last!!',
   price: 4200,

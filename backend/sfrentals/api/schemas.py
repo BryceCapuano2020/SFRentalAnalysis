@@ -142,8 +142,12 @@ class Amenities(BaseModel):
 
 
 class Listing(BaseModel):
+    """Bulk list/archive row. No title/url: this is a paginated feed of the
+    whole active+delisted inventory, and republishing scraped CL titles/links
+    at that scale is the litigation-risk pattern (3Taps/Radpad) — see
+    GeoListing below. ListingDetail (single-item) is the sole surviving
+    surface for the original title/link."""
     cl_post_id: int
-    title: str
     price: int | None
     beds: int | None
     baths: float | None
@@ -152,7 +156,6 @@ class Listing(BaseModel):
     posted_at: datetime | None
     first_seen: datetime
     days_on_market: int | None
-    url: str
     concessions: list[str]
     vs_market: float | None  # price vs neighborhood x beds comp median; null if thin
     comp_count: int | None   # size of that comp bucket (for the tooltip)
@@ -328,8 +331,16 @@ class PostMortem(BaseModel):
     days_tracked: int                # whole days first_seen → delisted_at
 
 
+class ListingDetail(Listing):
+    """Single-listing view: adds title/url back on top of the bulk Listing
+    shape. Per-listing detail (one fetch, one attributed CL post) isn't the
+    bulk-redistribution pattern the list feed avoids."""
+    title: str
+    url: str
+
+
 class ListingDetailResponse(BaseModel):
-    listing: Listing
+    listing: ListingDetail
     price_timeline: list[PriceTimelinePoint]  # ascending
     comps: ListingComps
     repost_group: RepostGroup | None          # null when ungrouped

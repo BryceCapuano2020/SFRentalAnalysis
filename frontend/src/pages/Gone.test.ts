@@ -36,7 +36,6 @@ vi.mock('../api/queries', () => ({ useDelistedListings, useNeighborhoods }));
 
 const delisted: DelistedListing = {
   cl_post_id: 999,
-  title: 'Charming delisted 1BR',
   price: 2800,
   beds: 1,
   baths: 1,
@@ -45,7 +44,6 @@ const delisted: DelistedListing = {
   posted_at: '2026-06-01T00:00:00Z',
   first_seen: '2026-06-01T00:00:00Z',
   days_on_market: 12,
-  url: 'https://sfbay.craigslist.org/sfc/apa/d/listing/999.html',
   concessions: [],
   vs_market: null,
   comp_count: null,
@@ -94,7 +92,8 @@ describe('Gone row links', () => {
     for (const link of links) {
       expect(link.getAttribute('href')).toBe(`/listing/${delisted.cl_post_id}`);
     }
-    expect(screen.queryByText(delisted.title)).toBeNull();
+    // No CL title on the archive row at all — enforced by DelistedListing's
+    // shape (bulk feed), not just by what happens to render.
     // A real <a href> would attempt a full navigation jsdom can't perform;
     // a router Link instead swaps the route in place.
     fireEvent.click(links[0]!);

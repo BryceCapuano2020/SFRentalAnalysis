@@ -15,7 +15,6 @@ vi.mock('../api/queries', () => ({ useListings, useNeighborhoods }));
 
 const listing: Listing = {
   cl_post_id: 12345,
-  title: 'GORGEOUS SUNNY 2BR W/ PARKING!! MUST SEE steps from BART',
   price: 3200,
   beds: 2,
   baths: 1,
@@ -24,7 +23,6 @@ const listing: Listing = {
   posted_at: '2026-06-30T00:00:00Z',
   first_seen: '2026-06-30T00:00:00Z',
   days_on_market: 3,
-  url: 'https://sfbay.craigslist.org/sfc/apa/d/listing/12345.html',
   concessions: [],
   vs_market: null,
   comp_count: null,
@@ -65,17 +63,8 @@ describe('Listings row label', () => {
       expect(link.getAttribute('href')).toBe('/listing/12345');
       expect(link.hasAttribute('title')).toBe(false);
     }
-    expect(screen.queryByText(listing.title)).toBeNull();
-  });
-
-  it('keeps the outbound Craigslist icon link on the row', () => {
-    render(
-      <MemoryRouter initialEntries={['/listings']}>
-        <Listings />
-      </MemoryRouter>,
-    );
-    const clLink = screen.getByRole('link', { name: 'View original Craigslist post' });
-    expect(clLink.getAttribute('href')).toBe(listing.url);
+    // No CL title on the list row at all — enforced by Listing's shape (bulk
+    // feed), not just by what happens to render.
   });
 });
 

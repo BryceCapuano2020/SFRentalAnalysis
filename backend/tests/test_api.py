@@ -657,6 +657,25 @@ def test_listings_pagination_and_flatten(db):
     assert len(r2["data"]) == 5
 
 
+def test_listings_bulk_list_omits_title_and_url(db):
+    # Bulk list feed: no CL title/url republished at scale (litigation-risk
+    # pattern — see the /listings/geo precedent). The detail endpoint for the
+    # same listing keeps both (attribution, one fetch at a time).
+    h = hoods(db)[0]
+    ins(db, 600, h, price=3000, beds=1, seen=1)
+    ins(db, 601, h, price=3200, beds=1, seen=2, delisted=1)
+    db.commit()
+    for status in ("active", "delisted", "all"):
+        rows = client.get(
+            "/api/listings", params={"status": status}).json()["data"]
+        assert rows
+        for row in rows:
+            assert "title" not in row and "url" not in row
+
+    detail = client.get("/api/listings/600").json()["listing"]
+    assert detail["title"] == "Listing 600" and detail["url"] == "https://cl/600"
+
+
 def test_listings_sort_and_filters(db):
     h = hoods(db)
     ins(db, 1, h[0], price=2000, beds=1, sqft=500, seen=1)

@@ -7,6 +7,7 @@ import type {
   BudgetNeighborhood,
   BudgetResponse,
   DelistedListing,
+  DetailListing,
   DistributionResponse,
   GeoFilter,
   GeoListing,
@@ -285,7 +286,7 @@ export const mockClient: ApiClient = {
 
   async listings(f: ListingsFilter): Promise<Paginated<Listing>> {
     const all = buildListings();
-    let rows = all.filter((l) => {
+    let rows: Listing[] = all.filter((l) => {
       if (f.hood && hoodId(l.neighborhood) !== f.hood) return false;
       if (!matchesBeds(l.beds, f.beds)) return false;
       if (f.min_price && (l.price ?? 0) < f.min_price) return false;
@@ -546,8 +547,8 @@ function buildGeoListings(): GeoListing[] {
   return geoCache;
 }
 
-let cache: Listing[] | null = null;
-function buildListings(): Listing[] {
+let cache: DetailListing[] | null = null;
+function buildListings(): DetailListing[] {
   if (cache) return cache;
   const rand = rng(9001);
   const titles = [
@@ -561,7 +562,7 @@ function buildListings(): Listing[] {
     'Light-filled corner unit, great views',
   ];
   const CONCESSIONS = ['month_free', 'no_deposit', 'reduced_deposit', 'dollars_off'];
-  const rows: Listing[] = [];
+  const rows: DetailListing[] = [];
   for (let i = 0; i < 380; i++) {
     const hood = NEIGHBORHOODS[Math.floor(rand() * NEIGHBORHOODS.length)];
     const beds = BEDS[Math.floor(rand() * BEDS.length)];
@@ -649,7 +650,7 @@ function buildListings(): Listing[] {
   // Fair-price gauge: price vs the median of same hood×beds comps (>= 4 rows),
   // mirroring the backend. Thin buckets stay null.
   const COMP_MIN = 4;
-  const buckets = new Map<string, Listing[]>();
+  const buckets = new Map<string, DetailListing[]>();
   for (const l of rows) {
     if (l.neighborhood == null || l.beds == null || l.price == null) continue;
     const key = `${l.neighborhood}|${l.beds}`;
@@ -726,7 +727,7 @@ function buildDetail(id: number): ListingDetail | null {
   };
 }
 
-function buildGroup(l: Listing): ListingDetail['repost_group'] {
+function buildGroup(l: DetailListing): ListingDetail['repost_group'] {
   const size = l.repost_count;
   const startDays = daysSinceIso(l.group_first_seen);
   const members = Array.from({ length: size }, (_, i) => {

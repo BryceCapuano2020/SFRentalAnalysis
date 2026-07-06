@@ -149,8 +149,8 @@ export function Listings() {
     <div>
       <h1 className="page-title">Listings</h1>
       <p className="page-desc">
-        Clean listings only — scams are gated at ingest. Rows link to the
-        original Craigslist post.
+        Clean listings only — scams are gated at ingest. Open a listing for
+        the original Craigslist post.
       </p>
 
       <div className="filterbar">
@@ -331,16 +331,6 @@ export function Listings() {
                                 REPOSTED x{l.repost_count}
                               </span>
                             )}
-                            <a
-                              className="cl-out"
-                              href={l.url}
-                              target="_blank"
-                              rel="noreferrer"
-                              title="View original Craigslist post"
-                              aria-label="View original Craigslist post"
-                            >
-                              ↗
-                            </a>
                           </td>
                           <td className="num">{fmtUsd(l.price)}</td>
                           <td className="num">{bedsLabel(l.beds)}</td>

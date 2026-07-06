@@ -889,14 +889,15 @@ _ROW_SELECT = f"""
 
 
 def _row(r: tuple) -> dict:
-    """Map a _ROW_SELECT tuple to the Listing shape. final_price/total_cut_pct
-    are surfaced only for delisted rows (a "final" price is meaningless while
-    active); delisted_at is the raw column (null on actives)."""
+    """Map a _ROW_SELECT tuple to the bulk Listing shape (no title/url — see
+    schemas.Listing). final_price/total_cut_pct are surfaced only for delisted
+    rows (a "final" price is meaningless while active); delisted_at is the raw
+    column (null on actives)."""
     delisted = r[20]
     return {
-        "cl_post_id": r[0], "title": r[1], "price": r[2], "beds": r[3],
+        "cl_post_id": r[0], "price": r[2], "beds": r[3],
         "baths": r[4], "sqft": r[5], "neighborhood": r[6], "posted_at": r[7],
-        "first_seen": r[8], "days_on_market": r[9], "url": r[10],
+        "first_seen": r[8], "days_on_market": r[9],
         "concessions": r[11], "vs_market": r[12],
         "comp_count": r[13] if r[12] is not None else None,
         # Low-confidence caveat for vs_market: thin (< COMP_MIN_SAMPLE, comp_count
@@ -911,6 +912,12 @@ def _row(r: tuple) -> dict:
         "final_price": r[2] if delisted is not None else None,
         "total_cut_pct": r[21] if delisted is not None else None,
     }
+
+
+def _detail_row(r: tuple) -> dict:
+    """_row() plus title/url — the single-listing detail shape (schemas.
+    ListingDetail). Only the detail endpoint may surface these."""
+    return {**_row(r), "title": r[1], "url": r[10]}
 
 
 def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
@@ -1024,7 +1031,7 @@ def listing_detail(conn: psycopg.Connection, cl_post_id: int) -> dict | None:
     ).fetchone()
     if row is None:  # unknown, rejected, or hidden
         return None
-    listing = _row(row)
+    listing = _detail_row(row)
 
     hood, beds, price, posted_at, first_seen, last_seen, delisted_at, gid = \
         conn.execute(
