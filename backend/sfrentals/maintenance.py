@@ -7,7 +7,11 @@ older than a threshold out of the hot tables, into `*_archive` (migration
 
 Archives, never hard-deletes: a listing's detail page is the surviving record
 once it's gone from Craigslist, so retired rows move to `listings_archive` /
-`price_history_archive` rather than being dropped.
+`price_history_archive` rather than being dropped. Exception: the raw ad
+`body` text is dropped (set NULL) at archive time, not carried over -- it's
+only needed while a listing is active/recently-delisted (repost matching,
+scam gate, exoneration all query active rows only), and it can carry a
+poster's phone/email verbatim, so it isn't retained indefinitely.
 
 ``purge_expired_quarantine`` (below) is the one exception to "never hard-
 delete": quarantine rows (DESIGN §6) are a deliberately time-bounded audit
@@ -70,6 +74,21 @@ def archive_old_delisted(conn: psycopg.Connection, days: int = DEFAULT_RETENTION
     )
     conn.execute(
         f"INSERT INTO listings_archive SELECT * FROM listings WHERE {_OLD_DELISTED}", (days,)
+    )
+    # Retention (REVIEW.md P2): raw ad body is only needed while a listing is
+    # active or recently delisted -- repost/simhash matching and the gate only
+    # query ACTIVE rows (delisted_at IS NULL; see scam_corpus.body_dup_signal,
+    # sweep.py), and the review/exoneration window closes long before `days`.
+    # A poster's phone/email can be embedded in the body (rules.redact_contact
+    # only strips it for the outbound LLM call, never at rest), so once a row
+    # is old enough to archive, drop the archive copy's body rather than
+    # retain it forever. Separate UPDATE (not folded into the INSERT above) to
+    # keep the INSERT...SELECT * column-parity contract intact; source row is
+    # removed outright by the DELETE below, so nothing raw survives in either
+    # table.
+    conn.execute(
+        "UPDATE listings_archive SET body = NULL WHERE cl_post_id IN "
+        f"(SELECT cl_post_id FROM listings WHERE {_OLD_DELISTED})", (days,),
     )
     conn.execute(
         "DELETE FROM price_history WHERE cl_post_id IN "

@@ -98,6 +98,20 @@ export function Methodology() {
           many reasons.
         </p>
       </section>
+
+      <section className="section">
+        <div className="section-head">
+          <div className="eyebrow">Data retention</div>
+          <h2 className="section-title">Listing text isn&apos;t kept forever</h2>
+        </div>
+        <p>
+          The full ad text behind a listing is retained only while it&apos;s
+          relevant — active, or recently delisted — for duplicate-listing
+          detection and scam review. Once a listing has been off Craigslist
+          long enough to be archived, its ad text is dropped; only the
+          structured fields (price, beds, location, dates) are kept.
+        </p>
+      </section>
     </div>
   );
 }

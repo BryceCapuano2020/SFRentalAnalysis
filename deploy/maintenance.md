@@ -23,6 +23,15 @@ python -m sfrentals.maintenance --days 365
 python -m sfrentals.maintenance --days 365 --apply
 ```
 
+**Body retention (REVIEW.md P2, privacy):** archiving also drops the raw ad
+`body` text — `listings_archive.body` is set NULL at the same time a row
+moves, rather than carried over. A listing's body is only genuinely needed
+while it's active or recently delisted (repost/simhash matching and the scam
+gate only query active rows; the exoneration/review window closes well before
+the archive threshold), and it can contain a poster's phone number or email
+verbatim, so it isn't kept indefinitely. `listings.body` isn't separately
+cleared since the source row is deleted outright by the same archive pass.
+
 Nothing qualifies yet — the dataset is only days old — so this is a no-op in
 production today, proven with a synthetic backdated row in
 `tests/test_maintenance.py`. Add a cron/launchd entry once retention actually

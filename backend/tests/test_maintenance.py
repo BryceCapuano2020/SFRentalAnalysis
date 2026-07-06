@@ -72,6 +72,31 @@ def test_apply_moves_old_listing_and_history_leaves_recent(db):
     ).fetchone()[0] == 1
 
 
+def test_apply_drops_body_in_archive_but_keeps_recent_and_active_bodies(db):
+    _persist(db, 1)  # old delisted: archived, body must be dropped
+    _backdate_delist(db, 1, 400)
+    _persist(db, 2)  # recent delisted: stays hot, body untouched
+    _backdate_delist(db, 2, 10)
+    _persist(db, 3)  # active: never delisted, body untouched
+    body_before = mk(1).body
+
+    assert maintenance.archive_old_delisted(db, days=365, dry_run=False) == 1
+
+    assert db.execute(
+        "SELECT body FROM listings_archive WHERE cl_post_id = 1"
+    ).fetchone() == (None,)
+    # Source row is deleted outright, not left with a raw body anywhere.
+    assert db.execute(
+        "SELECT count(*) FROM listings WHERE cl_post_id = 1"
+    ).fetchone()[0] == 0
+    assert db.execute(
+        "SELECT body FROM listings WHERE cl_post_id = 2"
+    ).fetchone() == (body_before,)
+    assert db.execute(
+        "SELECT body FROM listings WHERE cl_post_id = 3"
+    ).fetchone() == (body_before,)
+
+
 # --- quarantine purge (DESIGN §6 bounded reversal) --------------------------
 
 def _quarantine(db, pid: int, days_ago: int, reason: str = "implausible_price") -> None:
