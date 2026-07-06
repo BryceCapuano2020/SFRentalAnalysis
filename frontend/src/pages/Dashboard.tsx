@@ -20,7 +20,6 @@ import {
 } from '../components/charts/options';
 import {
   useDistribution,
-  useGateAccuracy,
   useInventory,
   useLastRun,
   useNeighborhoodStats,
@@ -55,7 +54,6 @@ export function Dashboard() {
   const inventoryChart = useInventory({ hood: filters.hood });
   const inventoryKpi = useInventory({ hood: filters.hood, beds: filters.beds });
   const scam = useScamRate(filters.window);
-  const gateAccuracy = useGateAccuracy();
   const priceCuts = usePriceCuts(filters.window);
   const lastRun = useLastRun();
 
@@ -75,8 +73,7 @@ export function Dashboard() {
     (domN != null ? ` · n=${domN}` : '');
   const avgCut = priceCuts.data?.avg_cut_pct ?? null;
   const kpiLoading =
-    inventoryKpi.isLoading || velocity.isLoading || scam.isLoading ||
-    gateAccuracy.isLoading;
+    inventoryKpi.isLoading || velocity.isLoading || scam.isLoading;
 
   return (
     <div>
@@ -98,7 +95,7 @@ export function Dashboard() {
 
         <div className="metrics-strip">
           {kpiLoading ? (
-            Array.from({ length: 5 }, (_, i) => (
+            Array.from({ length: 4 }, (_, i) => (
               <div className="metric" key={i}>
                 <KpiSkeleton />
               </div>
@@ -123,24 +120,6 @@ export function Dashboard() {
                   lastRun.data
                     ? `${lastRun.data.rejected_rule + lastRun.data.rejected_llm} rejected last run · SF-wide`
                     : 'gated at ingest · SF-wide'
-                }
-              />
-              <Stat
-                label="Gate accuracy"
-                value={
-                  gateAccuracy.data
-                    ? `M1 ${fmtPct(gateAccuracy.data.m1_escape_rate)} · M2 ${fmtPct(gateAccuracy.data.m2_wrongful_hide_rate)}`
-                    : '—'
-                }
-                sub={
-                  gateAccuracy.data ? (
-                    <>
-                      escape {gateAccuracy.data.m1_flagged_after_accept}/
-                      {gateAccuracy.data.m1_accepted} · wrongful{' '}
-                      {gateAccuracy.data.m2_proven_legit}/
-                      {gateAccuracy.data.m2_hidden_non_flagged} (30d)
-                    </>
-                  ) : undefined
                 }
               />
             </>

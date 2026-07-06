@@ -14,7 +14,6 @@ import type {
   BudgetResponse,
   DelistedListing,
   DistributionResponse,
-  GateAccuracyResponse,
   GeoFilter,
   GeoListing,
   GoneFilter,
@@ -159,14 +158,6 @@ export function useScamRate(window: Window): UseQueryResult<ScamRateResponse> {
     queryFn: () => api.scamRate({ window }),
     staleTime: STALE,
     placeholderData: keepPreviousData,
-  });
-}
-
-export function useGateAccuracy(): UseQueryResult<GateAccuracyResponse> {
-  return useQuery({
-    queryKey: ['gate-accuracy'],
-    queryFn: () => api.gateAccuracy(),
-    staleTime: STALE,
   });
 }
 

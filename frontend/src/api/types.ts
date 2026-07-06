@@ -130,20 +130,6 @@ export interface ScamRateResponse {
   overall_rate: number;
 }
 
-// Gate-accuracy (§6 persistence tradeoff): M1 escape rate is a scam we accepted
-// that Craigslist later caught (retro-hidden as cl_flagged); M2 wrongful-hide
-// rate is one of our own hides later proven legit (delisted organically or
-// still live 30d+ after the hide, per the hidden-recheck pass).
-export interface GateAccuracyResponse {
-  days: number;
-  m1_escape_rate: number;
-  m1_flagged_after_accept: number;
-  m1_accepted: number;
-  m2_wrongful_hide_rate: number;
-  m2_proven_legit: number;
-  m2_hidden_non_flagged: number;
-}
-
 // Latest price decrease vs the listing's previous observed price. Null when the
 // last change was a raise / no change — a motivated-landlord signal.
 export interface PriceCut {
@@ -348,7 +334,6 @@ export interface ApiClient {
   budget(f: BudgetFilter): Promise<BudgetResponse>;
   priceCuts(f: Pick<StatsFilter, 'window'>): Promise<PriceCutsResponse>;
   scamRate(f: Pick<StatsFilter, 'window'>): Promise<ScamRateResponse>;
-  gateAccuracy(): Promise<GateAccuracyResponse>;
   listings(f: ListingsFilter): Promise<Paginated<Listing>>;
   listingDetail(id: number): Promise<ListingDetail>;
   listingsGeo(f: GeoFilter): Promise<GeoListing[]>;

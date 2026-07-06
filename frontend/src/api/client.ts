@@ -7,9 +7,6 @@
 //   - /stats/inventory    → { counts: [{beds,count}] }
 //   - /stats/price-cuts   → { events: [{day,reposts,price_cuts}], avg_cut_pct }
 //   - /stats/scam-rate    → { points: [{day,rejected_rule,rejected_llm,accepted,scam_rate}], overall_rate }
-//   - /stats/gate-accuracy → { days, m1_escape_rate, m1_flagged_after_accept,
-//                             m1_accepted, m2_wrongful_hide_rate, m2_proven_legit,
-//                             m2_hidden_non_flagged }
 //   - /listings           → { data, page, total } envelope; each row flattens
 //                           neighborhood name + days_on_market.
 // A later integration agent adjusts these mappings if the API diverges.
@@ -20,7 +17,6 @@ import type {
   BudgetFilter,
   BudgetResponse,
   DistributionResponse,
-  GateAccuracyResponse,
   GeoFilter,
   GeoListing,
   HoodCollection,
@@ -52,7 +48,6 @@ export const httpClient: ApiClient = {
   budget: (f: BudgetFilter) => get<BudgetResponse>('/stats/budget', f),
   priceCuts: (f) => get<PriceCutsResponse>('/stats/price-cuts', f),
   scamRate: (f) => get<ScamRateResponse>('/stats/scam-rate', f),
-  gateAccuracy: () => get<GateAccuracyResponse>('/stats/gate-accuracy'),
   listings: (f: ListingsFilter) => get<Paginated<Listing>>('/listings', f),
   listingDetail: (id: number) => get<ListingDetail>(`/listings/${id}`),
   listingsGeo: (f: GeoFilter) => get<GeoListing[]>('/listings/geo', f),
