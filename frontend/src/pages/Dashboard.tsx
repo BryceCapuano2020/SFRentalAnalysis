@@ -21,8 +21,8 @@ import {
 } from '../components/charts/options';
 import {
   useDistribution,
+  useGateAccuracy,
   useInventory,
-  useLastRun,
   useNeighborhoodStats,
   usePriceCuts,
   useScamRate,
@@ -55,11 +55,15 @@ export function Dashboard() {
   const inventoryChart = useInventory({ hood: filters.hood });
   const inventoryKpi = useInventory({ hood: filters.hood, beds: filters.beds });
   const scam = useScamRate(filters.window);
+  const gateAccuracy = useGateAccuracy();
   const priceCuts = usePriceCuts(filters.window);
-  const lastRun = useLastRun();
 
   const bedsFiltered = filters.beds !== undefined;
   const scamPct = scam.data ? fmtPct(scam.data.overall_rate) : '—';
+  // Honest counterweight to the headline: of what we DO pass, how much still
+  // slips through and gets caught later (backend gate_accuracy's M1 rate).
+  const escapeRate = gateAccuracy.data?.m1_escape_rate ?? null;
+  const escapeOneInN = escapeRate ? Math.round(1 / escapeRate) : null;
   const totalInventory =
     inventoryKpi.data?.counts.reduce((s, c) => s + c.count, 0) ?? null;
   // True median of active prices under the current hood/beds filter.
@@ -73,8 +77,7 @@ export function Dashboard() {
     (medianDom === 0 ? 'newest bucket (< 7d)' : 'median time to delist') +
     (domN != null ? ` · n=${domN}` : '');
   const avgCut = priceCuts.data?.avg_cut_pct ?? null;
-  const kpiLoading =
-    inventoryKpi.isLoading || velocity.isLoading || scam.isLoading;
+  const kpiLoading = inventoryKpi.isLoading || velocity.isLoading;
 
   // Chart.tsx passes notMerge, so a new option object tears down and rebuilds
   // the whole ECharts instance — memoize on the underlying data so parent
@@ -116,6 +119,30 @@ export function Dashboard() {
 
       <FilterBar />
 
+      <div className="scam-hero">
+        <AsyncState
+          isLoading={scam.isLoading}
+          isError={scam.isError}
+          skeleton="block"
+          skeletonProps={{ height: 58 }}
+        >
+          {scam.data && (
+            <>
+              <h2 className="scam-hero-lead">
+                <span className="scam-hero-figure">{scamPct}</span> of new
+                Craigslist SF listings are scams — we filter them out before
+                they reach you.
+              </h2>
+              <p className="scam-hero-caveat">
+                {escapeOneInN != null
+                  ? `Honest disclosure: about 1 in ${escapeOneInN} listings we pass still gets flagged later — always verify in person, never wire money.`
+                  : 'Always verify in person, never wire money.'}
+              </p>
+            </>
+          )}
+        </AsyncState>
+      </div>
+
       <section className="section section-first">
         <div className="section-head">
           <div className="eyebrow">Overview</div>
@@ -124,7 +151,7 @@ export function Dashboard() {
 
         <div className="metrics-strip">
           {kpiLoading ? (
-            Array.from({ length: 4 }, (_, i) => (
+            Array.from({ length: 3 }, (_, i) => (
               <div className="metric" key={i}>
                 <KpiSkeleton />
               </div>
@@ -154,15 +181,6 @@ export function Dashboard() {
                       listing&apos;s apparent days on market.
                     </InfoTip>
                   </>
-                }
-              />
-              <Stat
-                label="Scam rate"
-                value={scamPct}
-                sub={
-                  lastRun.data
-                    ? `${lastRun.data.rejected_rule + lastRun.data.rejected_llm} rejected last run · SF-wide`
-                    : 'gated at ingest · SF-wide'
                 }
               />
             </>

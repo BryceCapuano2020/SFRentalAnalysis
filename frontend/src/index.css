@@ -356,6 +356,40 @@ input:focus {
   margin-top: 3px;
 }
 
+/* Scam-rate hero — leads the dashboard with the gate's headline number,
+   honestly paired with the escape-rate caveat (the real differentiator vs.
+   Zillow/Zumper: this source is ~half fraud, and we say so). */
+.scam-hero {
+  padding: 18px 22px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--warn);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  margin: 2px 0 24px;
+}
+.scam-hero-lead {
+  margin: 0 0 6px;
+  font-size: 19px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--ink);
+  letter-spacing: -0.01em;
+}
+.scam-hero-figure {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  font-size: 28px;
+  color: var(--warn);
+  margin-right: 2px;
+}
+.scam-hero-caveat {
+  margin: 0;
+  font-size: 13px;
+  color: var(--dim);
+}
+
 /* Freshness indicator */
 .updated {
   display: flex;

@@ -14,6 +14,7 @@ import type {
   BudgetResponse,
   DelistedListing,
   DistributionResponse,
+  GateAccuracyResponse,
   GeoFilter,
   GeoListing,
   GoneFilter,
@@ -156,6 +157,17 @@ export function useScamRate(window: Window): UseQueryResult<ScamRateResponse> {
   return useQuery({
     queryKey: ['scam-rate', window],
     queryFn: () => api.scamRate({ window }),
+    staleTime: STALE,
+    placeholderData: keepPreviousData,
+  });
+}
+
+// Trailing-30d honesty check on the scam gate itself (not filtered by the
+// dashboard's window/hood/beds — a fixed proof window, SF-wide).
+export function useGateAccuracy(): UseQueryResult<GateAccuracyResponse> {
+  return useQuery({
+    queryKey: ['gate-accuracy'],
+    queryFn: () => api.gateAccuracy(),
     staleTime: STALE,
     placeholderData: keepPreviousData,
   });

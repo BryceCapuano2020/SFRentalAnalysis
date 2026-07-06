@@ -133,6 +133,18 @@ export interface ScamRateResponse {
   overall_rate: number;
 }
 
+// M1/M2 gate-accuracy proof (backend queries.gate_accuracy): honesty check on
+// the scam filter itself, not just its rejection volume.
+export interface GateAccuracyResponse {
+  days: number;
+  m1_escape_rate: number; // accepted listings CL itself later flagged
+  m1_flagged_after_accept: number;
+  m1_accepted: number;
+  m2_wrongful_hide_rate: number; // our hides later proven legit
+  m2_proven_legit: number;
+  m2_hidden_non_flagged: number;
+}
+
 // Latest price decrease vs the listing's previous observed price. Null when the
 // last change was a raise / no change — a motivated-landlord signal.
 export interface PriceCut {
@@ -337,6 +349,7 @@ export interface ApiClient {
   budget(f: BudgetFilter): Promise<BudgetResponse>;
   priceCuts(f: Pick<StatsFilter, 'window'>): Promise<PriceCutsResponse>;
   scamRate(f: Pick<StatsFilter, 'window'>): Promise<ScamRateResponse>;
+  gateAccuracy(): Promise<GateAccuracyResponse>;
   listings(f: ListingsFilter): Promise<Paginated<Listing>>;
   listingDetail(id: number): Promise<ListingDetail>;
   listingsGeo(f: GeoFilter): Promise<GeoListing[]>;
