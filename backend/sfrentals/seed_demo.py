@@ -5,14 +5,27 @@ lifecycle/delistings, price history + cuts, reposts, scam rejections and a run
 per cycle, then refreshes the matviews — so every chart, trend, WoW, velocity
 and scam-rate view shows a meaningful shape.
 
-Clearly synthetic and never silently mixed with real scrapes: refuses to run
-when listings already exist unless `--force`; `--wipe` truncates first.
+Every row this module inserts is tagged `is_synthetic = true` (migration
+0025) — the schema-level source of truth for what's demo data, checked by the
+guards below. The `cl_post_id >= 9_000_000_000` / `[demo]` title prefix
+conventions stay too, belt-and-suspenders, but are no longer load-bearing.
+
+Guards against ever mixing synthetic into real data:
+  - Refuses outright unless SEED_DEMO_ALLOWED is set (`make seed-demo` sets
+    it for you) -- a prod environment that never sets this can't seed by
+    accident.
+  - Refuses if any REAL listings exist, unless `--force` -- and even then
+    never deletes real rows, only ever synthetic ones.
+  - Refuses if synthetic listings already exist unless `--wipe` (purge
+    synthetic first, then reseed) or `--force` (add more alongside).
 
     python -m sfrentals.seed_demo [--wipe] [--force]
+    python -m sfrentals.seed_demo --purge   # delete only synthetic rows, no reseed
 """
 from __future__ import annotations
 
 import argparse
+import os
 import random
 import sys
 import uuid
@@ -84,8 +97,8 @@ class Seeder:
             """
             INSERT INTO listings (cl_post_id, subarea, title, url, price, beds,
                 baths, sqft, neighborhood_id, first_seen, last_seen, delisted_at,
-                posted_at, miss_count)
-            VALUES (%s,'sfc',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,0)
+                posted_at, miss_count, is_synthetic)
+            VALUES (%s,'sfc',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,0,true)
             """,
             (pid, f"[demo] {beds}BR near transit", f"https://sfbay.craigslist.org/sfc/apa/d/{pid}.html",
              price, beds, max(1.0, round(beds * 0.7) or 1.0), sqft, hid,
@@ -94,13 +107,15 @@ class Seeder:
         )
         # price history: initial observation, plus a cut on ~25% of listings.
         self.conn.execute(
-            "INSERT INTO price_history (cl_post_id, price, observed_at) VALUES (%s,%s,%s)",
+            "INSERT INTO price_history (cl_post_id, price, observed_at, is_synthetic) "
+            "VALUES (%s,%s,%s,true)",
             (pid, price, first_seen))
         if self.rng.random() < 0.25 and dom > 6:
             cut_day = first_seen + timedelta(days=self.rng.randint(3, min(dom, 20)))
             cut_price = round(price * (1 - self.rng.uniform(0.03, 0.12)))
             self.conn.execute(
-                "INSERT INTO price_history (cl_post_id, price, observed_at) VALUES (%s,%s,%s)",
+                "INSERT INTO price_history (cl_post_id, price, observed_at, is_synthetic) "
+                "VALUES (%s,%s,%s,true)",
                 (pid, cut_price, cut_day))
             self.conn.execute(
                 "UPDATE listings SET price = %s WHERE cl_post_id = %s", (cut_price, pid))
@@ -124,15 +139,16 @@ class Seeder:
             """
             INSERT INTO listings (cl_post_id, subarea, title, url, price, beds,
                 baths, sqft, neighborhood_id, first_seen, last_seen, delisted_at,
-                posted_at, repost_group_id, miss_count)
-            VALUES (%s,'sfc',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,0)
+                posted_at, repost_group_id, miss_count, is_synthetic)
+            VALUES (%s,'sfc',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,0,true)
             """,
             (pid, f"[demo] {beds}BR (relisted)", f"https://sfbay.craigslist.org/sfc/apa/d/{pid}.html",
              new_price, beds, max(1.0, round(beds * 0.7) or 1.0), sqft, hid,
              relist_at, self.now if active else delisted_at,
              None if active else delisted_at, relist_at, group))
         self.conn.execute(
-            "INSERT INTO price_history (cl_post_id, price, observed_at) VALUES (%s,%s,%s)",
+            "INSERT INTO price_history (cl_post_id, price, observed_at, is_synthetic) "
+            "VALUES (%s,%s,%s,true)",
             (pid, new_price, relist_at))
 
     def _insert_rejections(self, day: datetime, n_rule: int, n_llm: int) -> None:
@@ -140,14 +156,14 @@ class Seeder:
             for _ in range(n):
                 self.conn.execute(
                     "INSERT INTO rejected_listings (cl_post_id, stage, reason_code, "
-                    "rejected_at) VALUES (%s,%s,%s,%s)",
+                    "rejected_at, is_synthetic) VALUES (%s,%s,%s,%s,true)",
                     (self.next_pid(), stage, self.rng.choice(REASON_CODES), day))
 
     def _insert_run(self, day: datetime, *, new, delisted, rr, rl, status="ok") -> None:
         self.conn.execute(
             "INSERT INTO scrape_runs (started_at, finished_at, status, pages_fetched, "
-            "new_count, delisted_count, rejected_rule, rejected_llm, parse_errors) "
-            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+            "new_count, delisted_count, rejected_rule, rejected_llm, parse_errors, "
+            "is_synthetic) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,true)",
             (day, day + timedelta(minutes=self.rng.randint(2, 6)), status,
              self.rng.randint(4, 8), new, delisted, rr, rl, self.rng.randint(0, 3)))
 
@@ -178,9 +194,17 @@ class Seeder:
         return totals
 
 
-def _wipe(conn: psycopg.Connection) -> None:
-    conn.execute(f"TRUNCATE {', '.join(MUTABLE)} RESTART IDENTITY CASCADE")
+def _purge_synthetic(conn: psycopg.Connection) -> dict[str, int]:
+    """Delete only `is_synthetic = true` rows, real rows untouched. Child-first
+    order: price_history FKs to listings (rejected_listings/scrape_runs don't
+    reference listings at all, so their order doesn't matter, but this keeps
+    one consistent order with MUTABLE)."""
+    counts: dict[str, int] = {}
+    for table in MUTABLE:
+        cur = conn.execute(f"DELETE FROM {table} WHERE is_synthetic")
+        counts[table] = cur.rowcount
     conn.commit()
+    return counts
 
 
 def _refresh_matviews() -> None:
@@ -189,22 +213,48 @@ def _refresh_matviews() -> None:
             c.execute(f"REFRESH MATERIALIZED VIEW {mv}")
 
 
+def _seed_demo_allowed() -> bool:
+    return os.environ.get("SEED_DEMO_ALLOWED", "").strip().lower() in ("1", "true", "yes")
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description="Seed synthetic demo data.")
     ap.add_argument("--wipe", action="store_true",
-                    help="truncate listings/history/rejections/runs first")
+                    help="purge existing synthetic rows first, then seed fresh")
     ap.add_argument("--force", action="store_true",
-                    help="seed even if listings already exist")
+                    help="seed even if listings (real or synthetic) already exist")
+    ap.add_argument("--purge", action="store_true",
+                    help="delete only synthetic rows across all seeded tables and exit (no reseed)")
     args = ap.parse_args(argv)
 
+    if not _seed_demo_allowed():
+        raise SystemExit(
+            "refusing: SEED_DEMO_ALLOWED is not set. Synthetic demo data must never "
+            "reach a real/prod database -- run via `make seed-demo` (sets it for this "
+            "invocation) or export SEED_DEMO_ALLOWED=1 explicitly if you mean it.")
+
     with psycopg.connect(settings.database_url) as conn:
-        existing = conn.execute("SELECT count(*) FROM listings").fetchone()[0]
-        if existing and not args.wipe and not args.force:
+        if args.purge:
+            counts = _purge_synthetic(conn)
+            print(f"purged synthetic rows: {counts}")
+            return
+
+        real = conn.execute(
+            "SELECT count(*) FROM listings WHERE NOT is_synthetic").fetchone()[0]
+        synthetic = conn.execute(
+            "SELECT count(*) FROM listings WHERE is_synthetic").fetchone()[0]
+        if real and not args.force:
             raise SystemExit(
-                f"refusing: {existing} listings already exist. "
-                "Pass --wipe to replace or --force to add demo data anyway.")
+                f"refusing: {real} REAL listings exist. Seeding synthetic demo data "
+                "here would mix synthetic rows into real data. Pass --force to proceed "
+                "anyway -- real rows are never touched; synthetic rows stay tagged "
+                "is_synthetic=true and are always removable via --purge.")
+        if synthetic and not args.wipe and not args.force:
+            raise SystemExit(
+                f"refusing: {synthetic} synthetic demo listings already exist. "
+                "Pass --wipe to replace or --force to add more.")
         if args.wipe:
-            _wipe(conn)
+            _purge_synthetic(conn)
         totals = Seeder(conn).run()
     _refresh_matviews()
     log.info("seeded_demo", **totals)

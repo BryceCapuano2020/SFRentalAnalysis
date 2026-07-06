@@ -1,4 +1,4 @@
-.PHONY: help db-up db-down migrate scrape-once backfill-reposts seed-demo api web up down \
+.PHONY: help db-up db-down migrate scrape-once backfill-reposts seed-demo purge-demo api web up down \
         test test-backend test-frontend verify-ui stress-ui \
         schedule-install schedule-uninstall schedule-status
 
@@ -9,6 +9,7 @@ help:
 	@echo "scrape-once   Run a single scrape cycle now"
 	@echo "backfill-reposts  Group existing active duplicate listings (one-off, idempotent)"
 	@echo "seed-demo     Seed synthetic demo data (--wipe to replace: make seed-demo ARGS=--wipe)"
+	@echo "purge-demo    Delete only synthetic rows, leaving any real data untouched"
 	@echo "api           Run the analytics API locally (uvicorn, port 8000)"
 	@echo "web           Vite dev server against the real API (port 5173)"
 	@echo "up / down     Bring the full stack (db+api+web) up / down (web on :8080)"
@@ -37,8 +38,15 @@ backfill-reposts:
 	cd backend && python -m sfrentals.runner backfill-reposts
 
 # Idempotent synthetic demo data. `make seed-demo ARGS=--wipe` to replace.
+# SEED_DEMO_ALLOWED gates seed_demo.py itself: set here so the deliberate `make`
+# invocation just works, while any unexpected/direct invocation against a real
+# DATABASE_URL (e.g. prod, which never sets this) still refuses outright.
 seed-demo:
-	cd backend && python -m sfrentals.seed_demo $(ARGS)
+	cd backend && SEED_DEMO_ALLOWED=1 python -m sfrentals.seed_demo $(ARGS)
+
+# Delete only is_synthetic rows (all seeded tables); real data untouched.
+purge-demo:
+	cd backend && SEED_DEMO_ALLOWED=1 python -m sfrentals.seed_demo --purge
 
 # Local API dev server. Expects db up + migrated (make db-up migrate).
 api: db-up
