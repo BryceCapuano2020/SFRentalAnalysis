@@ -126,7 +126,13 @@ for neighborhoods, GiST-indexed.
 
 **Politeness/idempotency.** Diff against both `listings` and
 `rejected_listings` so a known scam is never re-fetched or re-classified. One
-User-Agent, sequential requests, no concurrency to the origin.
+User-Agent, sequential requests, no concurrency to the origin. robots.txt is
+fetched + cached per host and honored before every request (`respect_robots`,
+default on): a `Disallow`'d URL aborts the fetch instead of proceeding, and a
+`Crawl-delay` folds into the jittered pacing as `max(jitter, crawl_delay)`. A
+missing/unreachable robots.txt fails open (allow), since Craigslist has no
+blanket disallow on scraped paths and a transient outage there shouldn't halt
+the scrape (scraper/client.py `PoliteClient`).
 
 **Repost detection.** Same physical unit relisted (often cheaper) gets a new CL
 post id. Signature = geohash(lat/lng, ~7 chars ≈ 150m) + simhash(title+body).
@@ -594,7 +600,7 @@ fresh-on-scrape UX (poll `/api/meta/last-run`; refetch views on new run id).
 
 | Risk | Mitigation |
 |------|------------|
-| Craigslist ToS prohibits scraping | Personal/educational, non-commercial, single subarea, ~1 req/2–3s, respectful backoff, abort on block. |
+| Craigslist ToS prohibits scraping | Personal/educational, non-commercial, single subarea, ~1 req/2–3s, respectful backoff, abort on block, robots.txt rules + Crawl-delay honored per host (fail-open if robots.txt is unreachable). |
 | IP blocking (403s) | Residential IP; sequential polite requests; exp backoff; abort-and-alert on repeated 403; run marked `blocked`. |
 | HTML structure drift | Parser unit tests over saved fixture snapshots; alert on parse-rate/field-null-rate drop per run. |
 | Scam false positives | Conservative high-precision rules; ambiguity → LLM, not rule-reject. Unrecoverable by design (§6). |

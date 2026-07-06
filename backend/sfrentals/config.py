@@ -52,6 +52,10 @@ class Settings:
     max_retries: int = 3
     block_threshold: int = 3  # consecutive 403s -> abort run as "blocked"
     request_timeout_s: float = 25.0
+    # Honor robots.txt rules + Crawl-delay per host (scraper/client.py). A
+    # failed/missing robots.txt fetch fails OPEN (allow) -- never hard-fails
+    # the scrape over a transient robots.txt outage.
+    respect_robots: bool = True
     # Lifecycle (DESIGN §4): delist after N consecutive absent cycles.
     miss_limit: int = 3
     # Politeness cap: delisted-URL rechecks per cycle (scraper/pipeline.py).
@@ -142,6 +146,7 @@ class Settings:
             claude_cli_chunk_size=_int_env("CLAUDE_CLI_CHUNK_SIZE", 20),
             max_images_per_listing=_int_env("MAX_IMAGES_PER_LISTING", 2),
             max_image_listings_per_batch=_int_env("MAX_IMAGE_LISTINGS_PER_BATCH", 10),
+            respect_robots=_bool_env("RESPECT_ROBOTS", True),
             api_docs_enabled=_bool_env("API_DOCS"),
             app_timezone=os.environ.get("APP_TIMEZONE", "America/Los_Angeles"),
             scrape_heartbeat_url=os.environ.get("SCRAPE_HEARTBEAT_URL"),
