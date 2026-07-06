@@ -26,6 +26,7 @@ import re
 import secrets
 import shutil
 import subprocess
+import unicodedata
 from collections import Counter
 from typing import Protocol
 
@@ -98,7 +99,12 @@ _DELIM_RE = re.compile(r"(?im)^\s*=+\s*listing\b.*$")
 
 
 def _defang_delimiters(text: str) -> str:
-    return _DELIM_RE.sub(lambda m: m.group(0).replace("=", "-"), text)
+    # NFKC-fold first: a fullwidth/homoglyph "=" (e.g. U+FF1D) or other
+    # compatibility char folds to ASCII "=" under NFKC, so a forged boundary
+    # built from lookalikes still matches _DELIM_RE instead of sailing
+    # through an ASCII-only pattern unrecognized.
+    normalized = unicodedata.normalize("NFKC", text)
+    return _DELIM_RE.sub(lambda m: m.group(0).replace("=", "-"), normalized)
 
 
 def _make_id() -> str:
@@ -135,7 +141,10 @@ class ClaudeCliBackend:
     ``settings.claude_cli_chunk_size``, one `claude -p` invocation per chunk.
     A chunk-level failure (timeout, is_error, bad JSON, count mismatch)
     fail-opens only that chunk's slots — a bad call no longer blasts the
-    whole cycle."""
+    whole cycle. Every REJECT the batch produces is then re-judged alone
+    (see ``_isolate_rejects``) before being returned, so no listing is ever
+    hidden on the strength of a prompt that also contained another poster's
+    body."""
 
     def __init__(self, binary: str | None = None, model: str | None = None,
                  timeout_s: float | None = None, chunk_size: int | None = None):
@@ -148,7 +157,24 @@ class ClaudeCliBackend:
         out: list[llm.LLMVerdict] = []
         for start in range(0, len(ctxs), max(self._chunk_size, 1)):
             out.extend(self._classify_chunk(ctxs[start:start + self._chunk_size]))
-        return out
+        return self._isolate_rejects(ctxs, out)
+
+    def _isolate_rejects(self, ctxs: list[ScamContext],
+                          verdicts: list[llm.LLMVerdict]) -> list[llm.LLMVerdict]:
+        """Re-judge every batch-REJECT alone, in its own single-listing prompt.
+        A co-batched prompt can be steered by ANOTHER poster's body into a
+        false REJECT that still id-round-trips perfectly — id-binding only
+        stops structural desync, not a semantically-wrong verdict bound to
+        the right id. Isolation removes every other poster's text from the
+        prompt the reject is re-judged against, closing that gap; a benign
+        listing swept up by a sibling's injected instruction reverts to
+        whatever it judges as alone (or fails open), while a genuine scam
+        reproduces its verdict without help. Bounds extra CLI calls to the
+        (minority) reject count — accepts/fail-opens are never re-run."""
+        for i, v in enumerate(verdicts):
+            if v.verdict == "scam":
+                verdicts[i] = self._classify_chunk([ctxs[i]])[0]
+        return verdicts
 
     def _classify_chunk(self, chunk: list[ScamContext]) -> list[llm.LLMVerdict]:
         ids = [_make_id() for _ in chunk]
