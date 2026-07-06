@@ -56,8 +56,13 @@ def geohash(lat: float, lng: float, precision: int = GEOHASH_PRECISION) -> str:
     return "".join(out)
 
 
-def simhash(text: str, bits: int = 64) -> int:
-    tokens = _TOKEN_RE.findall((text or "").lower())
+def simhash_core(tokens: list[str], bits: int = 64) -> int:
+    """Shared simhash accumulation: blake2b-hash each token, majority-vote each
+    bit across tokens. Returns the raw unsigned ``bits``-bit value (0 for no
+    tokens). Callers own tokenization, minimum-token gates, and sign
+    conversion -- this is the one place the two simhash flavors (repost's
+    unsigned signature, scam.fingerprint's signed bigint) can't diverge.
+    """
     if not tokens:
         return 0
     vec = [0] * bits
@@ -70,6 +75,11 @@ def simhash(text: str, bits: int = 64) -> int:
         if vec[i] > 0:
             out |= 1 << i
     return out
+
+
+def simhash(text: str, bits: int = 64) -> int:
+    tokens = _TOKEN_RE.findall((text or "").lower())
+    return simhash_core(tokens, bits)
 
 
 def signature(lat: float | None, lng: float | None, title: str, body: str | None) -> str | None:

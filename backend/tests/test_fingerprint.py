@@ -56,6 +56,39 @@ def test_simhash_none_when_too_short():
     assert fingerprint.simhash64(None) is None
 
 
+# --- shared core (repost.simhash_core) --------------------------------------
+# repost.simhash (unsigned) and fingerprint.simhash64 (signed) both delegate to
+# repost.simhash_core; these pin exact pre-refactor outputs and the
+# signed/unsigned relationship so the two can't silently diverge again.
+
+def test_repost_simhash_pinned_values():
+    assert repost.simhash("hello world") == 13723176454590477
+    assert repost.simhash("") == 0
+    # >=MIN_TOKENS alpha-only tokens: fingerprint sees the identical token set.
+    long_body = " ".join(
+        ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+         "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen",
+         "seventeen", "eighteen", "nineteen", "twenty", "twentyone"])
+    assert repost.simhash(long_body) == 8606057436048500377
+    assert fingerprint.simhash64(long_body) == 8606057436048500377
+
+
+def test_repost_and_fingerprint_share_raw_value():
+    """Both derive from the same repost.simhash_core output for identical
+    (alpha-only) token sets -- only the sign convention differs."""
+    unsigned = repost.simhash(_BODY)
+    signed = fingerprint.simhash64(_BODY)
+    assert signed == (unsigned - 2 ** 64 if unsigned >= 2 ** 63 else unsigned)
+    assert fingerprint._to_unsigned(signed) == unsigned
+
+
+def test_simhash_core_matches_public_wrappers():
+    tokens = repost._TOKEN_RE.findall(_BODY.lower())
+    raw = repost.simhash_core(tokens)
+    assert raw == repost.simhash(_BODY)
+    assert raw == fingerprint._to_unsigned(fingerprint.simhash64(_BODY))
+
+
 # --- signed round-trip + bands --------------------------------------------
 
 @pytest.mark.parametrize("u", [0, 1, 2 ** 63 - 1, 2 ** 63, 2 ** 64 - 1, 0xDEADBEEFCAFEBABE])

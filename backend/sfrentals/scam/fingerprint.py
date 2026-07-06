@@ -9,7 +9,6 @@ Hashing is stdlib-only (hashlib); Pillow is used solely to decode images.
 """
 from __future__ import annotations
 
-import hashlib
 import io
 import re
 import struct
@@ -42,20 +41,15 @@ def simhash64(text: str) -> int | None:
     Unigrams (not shingles): rental copy is short and reposts routinely reorder
     sentences, so an order-invariant token set is more robust while the near-dup
     threshold (<=3) still separates edits from genuinely different listings.
-    Returns None for bodies under MIN_TOKENS tokens (too short to fingerprint)."""
+    Returns None for bodies under MIN_TOKENS tokens (too short to fingerprint).
+
+    Accumulation core (blake2b + bit-majority-vote) is shared with
+    scraper.repost.simhash via repost.simhash_core -- only tokenization,
+    the MIN_TOKENS gate, and the signed/unsigned convention differ."""
     tokens = _TOKEN_RE.findall((text or "").lower())
     if len(tokens) < MIN_TOKENS:
         return None
-    vec = [0] * 64
-    for tok in tokens:
-        h = int.from_bytes(hashlib.blake2b(tok.encode(), digest_size=8).digest(), "big")
-        for i in range(64):
-            vec[i] += 1 if (h >> i) & 1 else -1
-    out = 0
-    for i in range(64):
-        if vec[i] > 0:
-            out |= 1 << i
-    return _to_signed(out)
+    return _to_signed(repost.simhash_core(tokens))
 
 
 def dhash64(image_bytes: bytes) -> int | None:
