@@ -16,6 +16,8 @@ const MapView = lazy(() => import('./pages/MapView').then((m) => ({ default: m.M
 const Methodology = lazy(() =>
   import('./pages/Methodology').then((m) => ({ default: m.Methodology })),
 );
+const Terms = lazy(() => import('./pages/Terms').then((m) => ({ default: m.Terms })));
+const Privacy = lazy(() => import('./pages/Privacy').then((m) => ({ default: m.Privacy })));
 
 // Minimal, dependency-free placeholder shown while a page chunk loads.
 // Layout (chrome) renders eagerly; only the routed content suspends.
@@ -42,6 +44,8 @@ export function App() {
         <Route path="gone" element={page(<Gone />)} />
         <Route path="map" element={page(<MapView />)} />
         <Route path="methodology" element={page(<Methodology />)} />
+        <Route path="terms" element={page(<Terms />)} />
+        <Route path="privacy" element={page(<Privacy />)} />
         <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>

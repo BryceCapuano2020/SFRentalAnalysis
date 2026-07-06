@@ -20,6 +20,8 @@ const ROUTE_TITLES: Record<string, string> = {
   '/gone': 'Gone',
   '/map': 'Map',
   '/methodology': 'Methodology',
+  '/terms': 'Terms',
+  '/privacy': 'Privacy',
 };
 
 export function Layout() {
@@ -103,6 +105,10 @@ export function Layout() {
       <footer className="footer">
         <div className="footer-meta">
           <NavLink to="/methodology">Methodology</NavLink>
+          <span className="footer-dot">·</span>
+          <NavLink to="/terms">Terms</NavLink>
+          <span className="footer-dot">·</span>
+          <NavLink to="/privacy">Privacy</NavLink>
           <span className="footer-dot">·</span>
           <span>data refreshed every {scrapeIntervalHours}h</span>
           <span className="footer-dot">·</span>
