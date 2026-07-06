@@ -741,6 +741,16 @@ def test_touch_seen_null_index_price_ignored(db):
     assert _ph(db) == [3000]
 
 
+def test_touch_seen_rejects_price_edit_above_luxury_cap(db):
+    # 1BR cap is 8000; an in-place edit past it must be left unapplied, exactly
+    # like an implausible-price out-of-band edit -- not hidden outright (that's
+    # regate_over_cap's job next sweep), just not persisted as the new price.
+    _persist(db, mk(pid=1, price=3000, beds=1))
+    persist.touch_seen(db, [(1, 9000)])
+    assert db.execute("SELECT price FROM listings WHERE cl_post_id=1").fetchone()[0] == 3000
+    assert _ph(db) == [3000]
+
+
 # --- soft-hide: reversible retro-hide for scam-suspect listings -------------
 
 def test_hide_unhide_round_trip(db):

@@ -181,6 +181,11 @@ PRICE_MIN, PRICE_MAX = GATE_PRICE_MIN, 30000
 # than defer to the LLM. Stricter than GATE_PRICE_MAX for anything under 3BR.
 LUXURY_CAP_PER_BED = 8000
 LUXURY_CAP_MAX = 22000
+# Shared reason code: the ingest-time rule below, the sweep-time retro-hide
+# (regate.regate_over_cap), and the touch_seen in-place-edit guard all cite
+# this same literal so gate_accuracy/log greps never have to reconcile
+# near-duplicate strings.
+ABOVE_PRICE_CAP_REASON = "above_price_cap"
 
 
 def luxury_price_cap(beds: int | None) -> int:
@@ -270,7 +275,7 @@ def evaluate(listing: ParsedListing, comp: Comp | None = None) -> RuleResult:
     # apartment-market dataset -- a distinct reason code from implausible_price
     # since this is an exclusion, not a plausibility failure.
     if listing.price is not None and listing.price > luxury_price_cap(listing.beds):
-        return RuleResult("reject", "above_price_cap")
+        return RuleResult("reject", ABOVE_PRICE_CAP_REASON)
     if _WIRE.search(wide_text):
         return RuleResult("reject", "wire_transfer")
     if _ABSENT_LANDLORD.search(wide_text):

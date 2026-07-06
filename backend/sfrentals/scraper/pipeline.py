@@ -166,8 +166,9 @@ class CycleResult:
     delisted: int = 0
     rejected_rule: int = 0
     rejected_llm: int = 0
-    rejected_regate: int = 0  # total sweep hides (auto + ring + llm), for scrape_runs
+    rejected_regate: int = 0  # total sweep hides (auto + cap + ring + llm), for scrape_runs
     regate_auto: int = 0      # extreme-tier deterministic hides
+    regate_cap: int = 0       # per-bedroom luxury-cap deterministic hides
     regate_ring: int = 0      # CL-flagged near-dup siblings condemned
     regate_llm_reviewed: int = 0
     regate_llm_hidden: int = 0
@@ -487,10 +488,11 @@ def _persist_cycle(dsn: str | None, run_id: int, res: CycleResult, backend,
         # re-reviews a row the free passes already hid.
         sr = sweep.run_sweep(conn, backend)
         res.regate_auto = sr.auto_hidden
+        res.regate_cap = sr.cap_hidden
         res.regate_ring = sr.ring_hidden
         res.regate_llm_reviewed = sr.llm_reviewed
         res.regate_llm_hidden = sr.llm_hidden
-        res.rejected_regate = sr.auto_hidden + sr.ring_hidden + sr.llm_hidden
+        res.rejected_regate = sr.auto_hidden + sr.cap_hidden + sr.ring_hidden + sr.llm_hidden
         res.llm_failopen += sr.llm_failopen
         res.exonerated_count = sr.exonerated
 

@@ -504,6 +504,27 @@ def test_exoneration_below_market_scam_unhidden_when_bucket_goes_thin(db):
     assert _hidden_at(db, 99) is None
 
 
+def test_exoneration_above_price_cap_stays_while_still_over(db):
+    # A 'live' recheck outcome held well past EXONERATION_INNOCENCE_DAYS would
+    # clear the generic LLM/band bar -- but an ultra-luxury listing that never
+    # gets flagged just sits there live forever, so that must NOT be read as
+    # innocence here: only the price fact itself clearing the cap can.
+    _persist(db, mk(pid=1, price=9000, beds=1))  # cap is 8000 for 1BR
+    persist.hide_listings(db, [1], "above_price_cap")
+    _set_hidden_at(db, 1, 60)
+    _set_recheck(db, 1, "live", 39)
+    assert sweep.exonerate_hidden(db) == []
+    assert _hidden_at(db, 1) is not None
+
+
+def test_exoneration_above_price_cap_unhidden_when_price_drops(db):
+    _persist(db, mk(pid=1, price=9000, beds=1))
+    persist.hide_listings(db, [1], "above_price_cap")
+    db.execute("UPDATE listings SET price = 5000 WHERE cl_post_id = 1")  # under the 1BR cap now
+    assert sweep.exonerate_hidden(db) == [1]
+    assert _hidden_at(db, 1) is None
+
+
 def test_exoneration_21d_live_unhides(db):
     _persist(db, mk(pid=1, price=3000))
     persist.hide_listings(db, [1], "below_market_generic")
@@ -625,3 +646,39 @@ def test_sweep_passes_skip_quarantined_rows(db):
     assert db.execute(
         "SELECT hidden_reason FROM listings WHERE cl_post_id=99"
     ).fetchone()[0] == "quarantine:implausible_price"
+
+
+# --- regate_over_cap: retro-hide already-accepted luxury-cap listings -------
+# (commit 469897f added the per-bedroom cap to the ingest gate; these listings
+# predate it and were never re-judged until this sweep.)
+
+def test_regate_over_cap_hides_1br_over_cap(db):
+    _persist(db, mk(pid=1, price=9000, beds=1))  # cap is 8000 for 1BR
+    assert persist.regate_over_cap(db) == [1]
+    hidden_at, delisted_at = db.execute(
+        "SELECT hidden_at, delisted_at FROM listings WHERE cl_post_id=1"
+    ).fetchone()
+    assert hidden_at is not None and delisted_at is None  # soft-hidden, not delisted
+    assert db.execute(
+        "SELECT stage, reason_code FROM rejected_listings WHERE cl_post_id=1"
+    ).fetchone() == ("retro", "above_price_cap")
+
+
+def test_regate_over_cap_3br_ceiling_boundary(db):
+    _persist(db, mk(pid=1, price=22000, beds=3))  # at the LUXURY_CAP_MAX ceiling
+    _persist(db, mk(pid=2, price=23000, beds=3))  # over it
+    assert persist.regate_over_cap(db) == [2]
+
+
+def test_regate_over_cap_studio_boundary(db):
+    _persist(db, mk(pid=1, price=8000, beds=0))  # studio at cap
+    _persist(db, mk(pid=2, price=8500, beds=0))  # studio over cap
+    assert persist.regate_over_cap(db) == [2]
+
+
+def test_regate_over_cap_leaves_legit_listing_untouched(db):
+    _persist(db, mk(pid=1, price=3200, beds=1))
+    assert persist.regate_over_cap(db) == []
+    assert db.execute(
+        "SELECT hidden_at FROM listings WHERE cl_post_id=1"
+    ).fetchone()[0] is None

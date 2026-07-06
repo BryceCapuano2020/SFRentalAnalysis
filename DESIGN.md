@@ -330,6 +330,14 @@ gone, never on absence of evidence:
   `<= BELOW_MARKET_REJECT_FACTOR` × a trustworthy hood median — including if
   the bucket has since gone thin or fallen back to citywide, since neither of
   those ever auto-hides in the first place.
+- **`above_price_cap`** (the per-bedroom luxury-ceiling auto-hide,
+  `persist.regate_over_cap`) — same treatment: the hide's basis is the
+  price/beds fact, so recompute `scam.rules.luxury_price_cap(beds)` and
+  exonerate only if the current price has genuinely dropped back under it.
+  Staying merely `live` on CL proves nothing here — an ultra-luxury listing
+  is never fraudulent, so it would sit there live indefinitely and the
+  generic "positive innocence" branch below would wrongly resurrect it on a
+  21-day timer.
 - **everything else** (LLM/band hides) — positive innocence only: a `live`
   hidden-recheck outcome held `>= EXONERATION_INNOCENCE_DAYS` (21d) past
   `hidden_at`. An `expired`/`gone_404` outcome, or none yet, is the *absence*

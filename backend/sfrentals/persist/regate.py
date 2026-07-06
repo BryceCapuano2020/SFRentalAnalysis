@@ -5,8 +5,9 @@ from __future__ import annotations
 import psycopg
 
 from .. import comps
-from ..scam.rules import (BELOW_MARKET_REJECT_FACTOR, BELOW_MARKET_SCAM_REASON,
-                          COMP_MIN_SAMPLE, Comp)
+from ..scam.rules import (ABOVE_PRICE_CAP_REASON, BELOW_MARKET_REJECT_FACTOR,
+                          BELOW_MARKET_SCAM_REASON, COMP_MIN_SAMPLE, Comp,
+                          LUXURY_CAP_MAX, LUXURY_CAP_PER_BED)
 from .lifecycle import hide_listings
 
 
@@ -74,3 +75,28 @@ def regate_below_market(conn: psycopg.Connection) -> list[int]:
         {"comp_min": COMP_MIN_SAMPLE, "reject_factor": BELOW_MARKET_REJECT_FACTOR},
     ).fetchall()
     return hide_listings(conn, [r[0] for r in rows], BELOW_MARKET_SCAM_REASON)
+
+
+def regate_over_cap(conn: psycopg.Connection) -> list[int]:
+    """Sweep ACTIVE, visible listings against the per-bedroom luxury price cap
+    (scam.rules.luxury_price_cap) and soft-hide any now over it. The cap was
+    added after ultra-luxury listings had already been accepted and were
+    skewing the analytics visuals; this is the one-time-per-listing retro
+    catch-up, mirroring regate_below_market's shape. Also keeps catching
+    future in-place price edits that clear touch_seen's own cap guard (both
+    consult the same ``luxury_price_cap`` single source of truth) but a
+    changed ``beds`` value slips past.
+
+    Expression is GREATEST(COALESCE(beds, 1), 1) * LUXURY_CAP_PER_BED, capped
+    at LUXURY_CAP_MAX -- parameterized from scam.rules' constants rather than
+    hardcoded, so the SQL and Python formulas can never drift apart."""
+    rows = conn.execute(
+        """
+        SELECT cl_post_id FROM listings
+        WHERE delisted_at IS NULL AND hidden_at IS NULL AND price IS NOT NULL
+          AND price > LEAST(%(cap_max)s,
+                            GREATEST(COALESCE(beds, 1), 1) * %(cap_per_bed)s)
+        """,
+        {"cap_max": LUXURY_CAP_MAX, "cap_per_bed": LUXURY_CAP_PER_BED},
+    ).fetchall()
+    return hide_listings(conn, [r[0] for r in rows], ABOVE_PRICE_CAP_REASON)

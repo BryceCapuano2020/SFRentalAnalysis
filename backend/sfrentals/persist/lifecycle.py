@@ -10,7 +10,8 @@ import structlog
 
 from ..config import settings
 from ..models import ParsedListing, Verdict
-from ..scam.rules import GATE_PRICE_MAX, GATE_PRICE_MIN
+from ..scam.rules import (ABOVE_PRICE_CAP_REASON, GATE_PRICE_MAX, GATE_PRICE_MIN,
+                          luxury_price_cap)
 
 log = structlog.get_logger(__name__)
 
@@ -30,10 +31,12 @@ def touch_seen(conn: psycopg.Connection, items: list[tuple[int, int | None]]) ->
 
     ``items`` is (cl_post_id, index_price) pairs. All are timestamp-touched.
     Where the index price is present, plausible (within the implausible-price
-    gate), and differs from the stored price, ``listings.price`` is updated and a
-    ``price_history`` row appended — this is what feeds the price-cut lag. Equal
-    or absent prices touch timestamps only (no history spam). An out-of-band
-    price is logged and left unapplied (full re-gate is out of scope)."""
+    gate and the per-bedroom luxury cap), and differs from the stored price,
+    ``listings.price`` is updated and a ``price_history`` row appended — this is
+    what feeds the price-cut lag. Equal or absent prices touch timestamps only
+    (no history spam). An out-of-band or over-cap price is logged and left
+    unapplied (full re-gate is out of scope; regate.regate_over_cap still
+    catches an already-accepted listing whose beds later change under it)."""
     if not items:
         return
     conn.execute(
@@ -52,6 +55,23 @@ def touch_seen(conn: psycopg.Connection, items: list[tuple[int, int | None]]) ->
                     band=(GATE_PRICE_MIN, GATE_PRICE_MAX))
     if not priced:
         return
+    # Luxury-cap check needs each listing's stored beds (the index page has no
+    # beds field) -- one lookup, then filter with the same luxury_price_cap
+    # helper the ingest gate and regate_over_cap use, so the threshold can
+    # never drift between the three call sites.
+    beds_by_id = dict(conn.execute(
+        "SELECT cl_post_id, beds FROM listings WHERE cl_post_id = ANY(%s)",
+        ([pid for pid, _ in priced],),
+    ).fetchall())
+    capped, over_cap = [], []
+    for pid, price in priced:
+        (over_cap if price > luxury_price_cap(beds_by_id.get(pid))
+         else capped).append((pid, price))
+    if over_cap:
+        log.warning("index_price_above_cap", posts=over_cap,
+                    reason=ABOVE_PRICE_CAP_REASON)
+    if not capped:
+        return
     # Set-wise: update only the rows whose stored price actually changed, then
     # append a history row for each (RETURNING yields exactly the changed set).
     changed = conn.execute(
@@ -61,7 +81,7 @@ def touch_seen(conn: psycopg.Connection, items: list[tuple[int, int | None]]) ->
         WHERE l.cl_post_id = i.cl_post_id AND l.price IS DISTINCT FROM i.price
         RETURNING l.cl_post_id, l.price
         """,
-        ([pid for pid, _ in priced], [pr for _, pr in priced]),
+        ([pid for pid, _ in capped], [pr for _, pr in capped]),
     ).fetchall()
     if changed:
         conn.execute(
