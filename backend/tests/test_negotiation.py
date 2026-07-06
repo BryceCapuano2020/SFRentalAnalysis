@@ -90,6 +90,57 @@ def test_negotiation_dtd_not_blended_across_mixed_beds_group(db):
     assert abs(by_beds[1]["median_days"] - 10) < 0.5
 
 
+def test_negotiation_combined_beds_hood_cuts_pins_merged_query(db):
+    """E4: by_beds/by_hood now share one GROUPING SETS round trip, and
+    days_to_first_cut/cut_depth share one price_history scan. Pins every
+    number across two beds x two neighborhoods x a repost group, so a demux
+    mistake in either merge (wrong grouping column, wrong FILTER) shows up as
+    a wrong value here rather than just "the query still returns something"."""
+    a, b = hoods(db)[:2]
+
+    # hoodA/beds=1: a 2-member repost group -- group start is the EARLIEST
+    # member's first_seen (50d ago), so the later repost's dtd is measured
+    # from that shared start (35d), not its own post-to-delist span (5d).
+    import uuid
+    g = uuid.uuid4()
+    ins(db, 1, a, beds=1, seen=50, delisted=40, repost_group=g)   # dtd = 10d
+    ins(db, 2, a, beds=1, seen=20, delisted=15, repost_group=g)   # dtd = 35d (group-scoped)
+
+    # hoodB/beds=2: two independent delisted listings, dtd = 30d each.
+    seed_delist_norm(db, b, beds=2, n=2, start=50, delisted=20, first=400)
+
+    # Active listings with price cuts, one per hood/beds, distinct depths/days.
+    ins(db, 100, a, beds=1, price=2800, seen=30)
+    ph(db, 100, (3000, 30), (2850, 15), (2800, 5))   # first cut day 15, mag ~6.67%
+    ins(db, 200, b, beds=2, price=3520, seen=20)
+    ph(db, 200, (4000, 20), (3520, 8))                # first cut day 12, mag 12%
+    db.commit()
+    refresh_matviews()
+
+    r = client.get("/api/stats/negotiation").json()
+
+    by_beds = {x["beds"]: x for x in r["time_to_delist"]["by_beds"]}
+    assert by_beds[1]["n"] == 2 and abs(by_beds[1]["median_days"] - 22.5) < 0.5
+    assert by_beds[2]["n"] == 2 and abs(by_beds[2]["median_days"] - 30) < 0.5
+
+    by_hood = {x["neighborhood_id"]: x for x in r["time_to_delist"]["by_hood"]}
+    assert by_hood[a]["n"] == 2 and abs(by_hood[a]["median_days"] - 22.5) < 0.5
+    assert by_hood[b]["n"] == 2 and abs(by_hood[b]["median_days"] - 30) < 0.5
+
+    assert r["days_to_first_cut"]["n"] == 2
+    assert abs(r["days_to_first_cut"]["median_days"] - 13.5) < 0.5
+
+    depth = {(x["min"], x["max"]): x["count"] for x in r["cut_depth"]}
+    assert depth[(0.05, 0.10)] == 1     # listing 100, ~6.67%
+    assert depth[(0.10, 0.15)] == 1     # listing 200, 12%
+    assert depth[(0.0, 0.02)] == 0
+
+    top = r["biggest_active_cuts"]
+    assert [t["cl_post_id"] for t in top] == [200, 100]   # deepest cut first
+    assert top[0]["initial_price"] == 4000 and top[0]["cut_pct"] < -0.11
+    assert top[1]["initial_price"] == 3000 and -0.07 < top[1]["cut_pct"] < -0.06
+
+
 def test_negotiation_dtd_excludes_outage_inflated_delist(db):
     """A delist whose last-observed-present timestamp trails delisted_at by a
     scraper-outage-sized gap must not pollute the time-to-delist median
