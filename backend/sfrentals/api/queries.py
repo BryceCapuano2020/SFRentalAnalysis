@@ -86,7 +86,17 @@ DELISTED_SQL = "l.delisted_at IS NOT NULL"
 # hidden rows are excluded from BOTH active and delisted/gone surfaces. Applied
 # to every base-table read that surfaces or aggregates listings (inline as
 # `hidden_at IS NULL`, or `l.hidden_at IS NULL` where the table is aliased).
-NOT_HIDDEN_SQL = "l.hidden_at IS NULL"
+#
+# Defense-in-depth (D1): a live stage='llm' verdict in rejected_listings must
+# never be servable even if hidden_at is somehow NULL (historically, a
+# pre-advisory-lock dual-scraper race let an accept and a reject land for the
+# same post -- see migration 0027). NOT EXISTS keeps this a single reusable
+# predicate rather than copy-pasting the join at every call site.
+NOT_HIDDEN_SQL = (
+    "l.hidden_at IS NULL AND NOT EXISTS ("
+    "SELECT 1 FROM rejected_listings r "
+    "WHERE r.cl_post_id = l.cl_post_id AND r.stage = 'llm')"
+)
 
 # Signed % of the latest decrease; NULL for non-cut rows so they sort NULLS LAST.
 _CUT_PCT = "CASE WHEN cu.price < cu.prev THEN (cu.price - cu.prev)::float / cu.prev END"

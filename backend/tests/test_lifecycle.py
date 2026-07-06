@@ -751,6 +751,27 @@ def test_touch_seen_rejects_price_edit_above_luxury_cap(db):
     assert _ph(db) == [3000]
 
 
+# --- D1: a live llm reject must never coexist with a served listing --------
+
+def test_conflicting_llm_reject_excluded_from_list_detail_geo(db):
+    """Defense-in-depth guard (queries.NOT_HIDDEN_SQL): even if hidden_at is
+    NULL, a cl_post_id with a live stage='llm' rejected_listings row must never
+    be servable from list, detail, or geo (D1 -- historically a pre-advisory-
+    lock dual-scraper race could accept and llm-reject the same post)."""
+    _persist(db, mk(pid=1, price=3000))  # accepted, geocoded, hidden_at NULL
+    db.execute(
+        "INSERT INTO rejected_listings (cl_post_id, stage, reason_code) "
+        "VALUES (1, 'llm', 'x')")
+    assert db.execute(
+        "SELECT hidden_at FROM listings WHERE cl_post_id=1"
+    ).fetchone()[0] is None  # confirms the guard, not hidden_at, does the work
+
+    assert 1 not in {r["cl_post_id"] for r in _listings(db, status="all")}
+    assert queries.listing_detail(db, 1) is None
+    assert 1 not in {r["cl_post_id"] for r in queries.listings_geo(
+        db, beds=None, min_price=None, max_price=None)}
+
+
 # --- soft-hide: reversible retro-hide for scam-suspect listings -------------
 
 def test_hide_unhide_round_trip(db):
