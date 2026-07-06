@@ -209,8 +209,7 @@ def _purge_synthetic(conn: psycopg.Connection) -> dict[str, int]:
 
 def _refresh_matviews() -> None:
     with psycopg.connect(settings.database_url, autocommit=True) as c:
-        for mv in ("mv_price_trends", "mv_neighborhood_stats"):
-            c.execute(f"REFRESH MATERIALIZED VIEW {mv}")
+        c.execute("REFRESH MATERIALIZED VIEW mv_neighborhood_stats")
 
 
 def _seed_demo_allowed() -> bool:

@@ -110,7 +110,8 @@ ALTER SEQUENCE scrape_runs_id_seq    OWNER TO sfr_migrate;
 -- 0023_pacific_day_buckets.sql all did exactly this) -- solved by granting
 -- sfr_migrate membership in sfr_writer just below, which lets it act as owner
 -- (DROP/CREATE) without sfr_writer gaining any DDL rights back. mv_delist_norms
--- (0004) was DROPped in migration 0020 and no longer exists -- not listed here.
+-- (0004) was DROPped in migration 0020, and mv_price_trends (0002) was DROPped
+-- in migration 0026 -- neither exists anymore, so neither is listed here.
 --
 -- IMPORTANT for future migrations: any migration that DROPs+CREATEs one of
 -- these matviews resets its owner to whoever runs the migration
@@ -124,7 +125,6 @@ ALTER SEQUENCE scrape_runs_id_seq    OWNER TO sfr_migrate;
 -- though sfr_migrate is a member of sfr_writer. This script MUST be
 -- re-applied (as superuser) after any such migration, before the next
 -- refresh.
-ALTER MATERIALIZED VIEW mv_price_trends       OWNER TO sfr_writer;
 ALTER MATERIALIZED VIEW mv_neighborhood_stats OWNER TO sfr_writer;
 GRANT sfr_writer TO sfr_migrate;
 
@@ -134,11 +134,8 @@ GRANT sfr_writer TO sfr_migrate;
 -- by the API -- no grant.
 GRANT SELECT ON
   neighborhoods, listings, price_history, rejected_listings, scrape_runs,
-  mv_price_trends, mv_neighborhood_stats
+  mv_neighborhood_stats
 TO sfr_api;
--- mv_price_trends has no current API caller (queries.py favors direct
--- aggregates for trends) but persist.py refreshes it each cycle as a public
--- rollup by design (0002_matviews.sql) -- granted for when it's wired up.
 
 -- --- sfr_writer: scrape-cycle writes + matview refresh ----------------------
 -- SELECT is needed too: pipeline.py/persist.py read back listings/rejected
