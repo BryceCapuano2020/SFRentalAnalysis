@@ -5,6 +5,12 @@ import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { LastUpdated } from './LastUpdated';
 import { ErrorBoundary } from './ErrorBoundary';
 import { USE_MOCK } from '../api';
+import { useLastRun } from '../api/queries';
+
+// Fallback while last-run hasn't loaded yet / has no data — matches the
+// backend's default (config.py scrape_interval_hours) so the placeholder
+// reads true in the common case.
+const DEFAULT_SCRAPE_INTERVAL_HOURS = 2;
 
 // Per-route document titles (centralized here so page files stay untouched).
 const ROUTE_TITLES: Record<string, string> = {
@@ -20,6 +26,8 @@ export function Layout() {
   const { pathname } = useLocation();
   const [navOpen, setNavOpen] = useState(false);
   const toggleRef = useRef<HTMLButtonElement>(null);
+  const { data: lastRun } = useLastRun();
+  const scrapeIntervalHours = lastRun?.scrape_interval_hours ?? DEFAULT_SCRAPE_INTERVAL_HOURS;
 
   // Route change closes the mobile menu (also covers the title update).
   useEffect(() => {
@@ -96,7 +104,7 @@ export function Layout() {
         <div className="footer-meta">
           <NavLink to="/methodology">Methodology</NavLink>
           <span className="footer-dot">·</span>
-          <span>data refreshed every 2h</span>
+          <span>data refreshed every {scrapeIntervalHours}h</span>
           <span className="footer-dot">·</span>
           <span>listings from Craigslist, analysis ours</span>
         </div>

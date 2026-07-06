@@ -944,6 +944,17 @@ def test_last_run_returns_latest(db):
     assert r["finished_at"] is not None
 
 
+def test_last_run_exposes_configured_scrape_interval(db):
+    # Config passthrough, not per-run -- the frontend footer sources its
+    # "refreshed every Nh" copy from this instead of a hardcoded literal.
+    db.execute(
+        "INSERT INTO scrape_runs (started_at, finished_at, status) "
+        "VALUES (%s, %s, 'ok')", (ts(0.05), ts(0.01)))
+    db.commit()
+    r = client.get("/api/meta/last-run").json()
+    assert r["scrape_interval_hours"] == settings.scrape_interval_hours
+
+
 def test_last_run_null_when_empty(db):
     db.commit()
     r = client.get("/api/meta/last-run")

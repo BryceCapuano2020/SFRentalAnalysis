@@ -369,6 +369,7 @@ export const mockClient: ApiClient = {
       parse_errors: 2,
       llm_failopen: 0,
       error: null,
+      scrape_interval_hours: 2,
     });
   },
 

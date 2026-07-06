@@ -26,6 +26,7 @@ export interface LastRun {
   stale?: boolean; // last run older than 2x the scrape interval — dead scraper
   matviews_refreshed?: boolean | null; // null = not attempted this run
   snapshot_stale?: boolean; // scraper is fine, but its matview refresh failed — dashboard stats lag behind
+  scrape_interval_hours?: number; // configured cadence (not per-run) — drives the footer's "refreshed every Nh"
 }
 
 export interface TrendPoint {

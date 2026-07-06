@@ -205,6 +205,7 @@ class LastRun(BaseModel):
     stale: bool  # True when the reference timestamp is older than 2x the scrape interval
     matviews_refreshed: bool | None  # None = not attempted this run; else the refresh outcome
     snapshot_stale: bool  # True when the latest run's post-write matview refresh failed
+    scrape_interval_hours: int  # configured cadence (settings.scrape_interval_hours), not per-run
 
 
 class ConcessionNeighborhood(BaseModel):

@@ -1418,6 +1418,9 @@ def last_run(conn: psycopg.Connection) -> dict | None:
     # errored/blocked cycle) is not treated as stale here -- run status
     # already surfaces that case.
     out["snapshot_stale"] = out["matviews_refreshed"] is False
+    # Config passthrough so the frontend footer can render the true cadence
+    # instead of a hardcoded literal that would lie if this env var is overridden.
+    out["scrape_interval_hours"] = settings.scrape_interval_hours
     return out
 
 
