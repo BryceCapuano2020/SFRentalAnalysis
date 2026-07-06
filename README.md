@@ -18,6 +18,7 @@ for the hardening backlog (P0–P2 all shipped).
 
 ```sh
 cp .env.example .env          # set ANTHROPIC_API_KEY (only the scraper needs it)
+chmod 600 .env                # holds secrets — see deploy/hardening.md
 
 docker compose up -d --build  # db + api + web only — or: make up
 docker compose run --rm api python -m sfrentals.runner migrate   # schema + neighborhoods

@@ -76,7 +76,7 @@ services:
       DATABASE_URL: postgresql://sfr_api:${SFR_API_PASSWORD:-sfr_api_dev}@db:5432/sfrentals
       DATABASE_URL_MIGRATE: postgresql://sfr_migrate:${SFR_MIGRATE_PASSWORD:-sfr_migrate_dev}@db:5432/sfrentals
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
       interval: 30s
@@ -101,7 +101,7 @@ services:
     depends_on:
       - api
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     healthcheck:
       test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:8080/"]
       interval: 30s

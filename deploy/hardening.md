@@ -139,3 +139,17 @@ ls -l ~/.ssh/<vps-deploy-key>   # confirm: -rw-------
 
 Apply once the VPS is provisioned and the deploy key exists — same gate as
 `tailscale/README.md` and `backup/offsite.md`.
+
+## `.env` file permissions
+
+`.env` holds `POSTGRES_PASSWORD`, the `SFR_*_PASSWORD` role secrets, and
+`ANTHROPIC_API_KEY` — same sensitivity class as the SSH key above, so mirror
+the same fix: tighten it off the world/group-readable default left by `cp`.
+
+```sh
+chmod 600 .env
+ls -l .env   # confirm: -rw-------
+```
+
+Run this right after `cp .env.example .env` (Quickstart, README.md), on the
+Mac and on the VPS both — anywhere the file is populated with real secrets.
