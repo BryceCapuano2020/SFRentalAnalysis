@@ -25,6 +25,16 @@
 # just this key here is enough to replace the base file's `:-sfrentals`
 # fallback for these three services; DATABASE_URL repeats the full DSN since
 # the `:?` has to sit on the POSTGRES_PASSWORD substitution itself.
+#
+# TLS edge: `caddy` is the only service with a published host port in prod —
+# see deploy/caddy/README.md for the provisioning runbook (DNS, SITE_DOMAIN /
+# ACME_EMAIL, firewall). `web` drops its host port the same way `api` already
+# does above (`!override []`, same concatenation-vs-replace reasoning);
+# everything public now goes through Caddy -> web:8080 over the compose
+# network. The top-level `networks.default` below pins that network to a
+# fixed subnet so frontend/nginx.conf's `set_real_ip_from` can trust exactly
+# Caddy's address range, not a Compose-assigned one that can shift between
+# `up`s.
 services:
   db:
     environment:
@@ -39,3 +49,47 @@ services:
     # forward in case the profile is ever explicitly enabled.
     environment:
       DATABASE_URL: postgresql://sfrentals:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set to a strong value in production}@db:5432/sfrentals
+  web:
+    ports: !override []
+
+  # Public TLS edge (Let's Encrypt via Caddy's automatic HTTPS) — see
+  # deploy/caddy/README.md. Only service reachable from the internet in prod.
+  caddy:
+    image: caddy:2.9-alpine@sha256:b4e3952384eb9524a887633ce65c752dd7c71314d2c2acf98cd5c715aaa534f0
+    # caddy:2.9-alpine
+    restart: unless-stopped
+    depends_on:
+      - web
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      SITE_DOMAIN: ${SITE_DOMAIN:?SITE_DOMAIN must be set to the public domain in production}
+      ACME_EMAIL: ${ACME_EMAIL:?ACME_EMAIL must be set to a contact address for Let's Encrypt in production}
+    volumes:
+      - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data # ACME certs/account keys — must persist, or restarts hit LE rate limits
+      - caddy_config:/config
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+          cpus: "0.25"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+# Fixed subnet for the default compose network so nginx's real_ip trust range
+# (frontend/nginx.conf) names Caddy's address deterministically instead of a
+# Compose-assigned subnet that can vary between `up`s.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16
+
+volumes:
+  caddy_data:
+  caddy_config:

@@ -1,0 +1,20 @@
+# Public TLS edge. Caddy gets automatic HTTPS (ACME/Let's Encrypt, HTTP->HTTPS
+# redirect, cert renewal) for free from just naming a domain here — see
+# deploy/caddy/README.md for the provisioning runbook (DNS, env vars, firewall).
+{
+	email {$ACME_EMAIL}
+}
+
+{$SITE_DOMAIN} {
+	# nginx (the `web` service) is the only other thing on the compose
+	# network; it owns security headers/CSP/gzip/proxy_cache/rate-limit
+	# already, so this edge stays a thin passthrough. Caddy sets
+	# X-Forwarded-For/-Proto/-Host by default — nginx just needs to trust
+	# them (see frontend/nginx.conf real_ip_* directives).
+	reverse_proxy web:8080 {
+		transport http {
+			dial_timeout 5s
+			response_header_timeout 30s
+		}
+	}
+}
