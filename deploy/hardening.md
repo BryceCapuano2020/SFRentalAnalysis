@@ -29,6 +29,11 @@ runbook notes, not code, and need to be done by hand.
 - **Log caps**: `json-file` driver, `max-size: 10m`, `max-file: 3` on every
   service — bounds worst-case log disk use to ~30MB/service regardless of a
   restart-crash loop.
+- **No default DB password in prod**: the base compose file falls back to
+  `POSTGRES_PASSWORD=sfrentals` for frictionless local dev, but
+  `docker-compose.prod.yml` hard-fails `config`/`up` if `POSTGRES_PASSWORD`
+  isn't set in the environment/`.env`. Required provisioning step: set a
+  strong, unique `POSTGRES_PASSWORD` before bringing up the prod stack.
 
 ## Patch cadence
 

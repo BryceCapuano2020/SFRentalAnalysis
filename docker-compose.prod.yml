@@ -13,8 +13,22 @@
 # default for host/dev, where the launchd agent scrapes instead. Plain
 # `profiles: []` would NOT do this for the same merge-vs-replace reason as
 # above, so `!override` is required here too.
+#
+# Guards POSTGRES_PASSWORD with compose's `:?` (fail-if-unset) syntax so prod
+# refuses to start on the base file's `sfrentals` default. Environment maps
+# merge key-by-key across files (unlike the list fields above), so redeclaring
+# just this key here is enough to replace the base file's `:-sfrentals`
+# fallback for these three services; DATABASE_URL repeats the full DSN since
+# the `:?` has to sit on the POSTGRES_PASSWORD substitution itself.
 services:
+  db:
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set to a strong value in production}
   api:
     ports: !override []
+    environment:
+      DATABASE_URL: postgresql://sfrentals:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set to a strong value in production}@db:5432/sfrentals
   scraper:
     profiles: !override []
+    environment:
+      DATABASE_URL: postgresql://sfrentals:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set to a strong value in production}@db:5432/sfrentals
