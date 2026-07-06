@@ -408,7 +408,7 @@ def _persist_cycle(dsn: str | None, run_id: int, res: CycleResult, backend,
                     body_simhash = fingerprint.simhash64(parsed.body or "")
                     hood_id = g.hoods[parsed.cl_post_id]
                     sig = g.sigs[parsed.cl_post_id]
-                    group_id = persist.match_repost_group(conn, sig)
+                    group_id = persist.match_repost_group(conn, sig, parsed.price, parsed.beds)
                     persist.upsert_listing(conn, parsed, hood_id, sig, group_id,
                                            body_simhash, [])  # no image budget spent
                     persisted_ids.append(parsed.cl_post_id)  # present this cycle
@@ -427,7 +427,7 @@ def _persist_cycle(dsn: str | None, run_id: int, res: CycleResult, backend,
             body_simhash = fingerprint.simhash64(parsed.body or "")
             hood_id = g.hoods[parsed.cl_post_id]
             sig = g.sigs[parsed.cl_post_id]
-            group_id = persist.match_repost_group(conn, sig)
+            group_id = persist.match_repost_group(conn, sig, parsed.price, parsed.beds)
             persist.upsert_listing(conn, parsed, hood_id, sig, group_id,
                                    body_simhash,
                                    g.img_hashes.get(parsed.cl_post_id, []))

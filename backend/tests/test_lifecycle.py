@@ -29,7 +29,7 @@ def mk(pid=1, price=3000, beds=1, lat=37.7749, lng=-122.4194, title="Sunny 1BR",
 def _persist(conn, listing):
     hood = neighborhoods.resolve(conn, listing.lat, listing.lng)
     sig = repost.signature(listing.lat, listing.lng, listing.title, listing.body)
-    group = persist.match_repost_group(conn, sig)
+    group = persist.match_repost_group(conn, sig, listing.price, listing.beds)
     persist.upsert_listing(conn, listing, hood, sig, group)
     return sig
 
@@ -144,6 +144,58 @@ def test_repost_does_not_link_different_unit(db):
     _persist(db, other)
     g = db.execute("SELECT repost_group_id FROM listings WHERE cl_post_id=201").fetchone()[0]
     assert g is None
+
+
+# Same coords + a shared templated body, the property-manager multi-unit case
+# (DESIGN §4 false-merge fix): geohash+simhash alone would chain these.
+_TEMPLATE_BODY = (
+    "Welcome home! Newly renovated building with on-site laundry, secure "
+    "entry, and a friendly management team. Steps from transit and shopping. "
+    "Contact us today to schedule a tour.")
+
+
+def test_repost_does_not_link_different_beds_same_template(db):
+    _persist(db, mk(pid=600, beds=1, price=2800, title="Unit 4B", body=_TEMPLATE_BODY))
+    persist.delist(db, {600: "expired"})
+    # Different unit, same building, same PM template copy, different bed count.
+    _persist(db, mk(pid=601, beds=3, price=3100, title="Unit 4B", body=_TEMPLATE_BODY))
+    g = db.execute("SELECT repost_group_id FROM listings WHERE cl_post_id=601").fetchone()[0]
+    assert g is None
+
+
+def test_repost_does_not_link_implausible_price_gap_same_template(db):
+    _persist(db, mk(pid=610, beds=1, price=2000, title="Unit 2A", body=_TEMPLATE_BODY))
+    persist.delist(db, {610: "expired"})
+    # Same beds, same template, but >2x price -- a different, much larger unit.
+    _persist(db, mk(pid=611, beds=1, price=4600, title="Unit 2A", body=_TEMPLATE_BODY))
+    g = db.execute("SELECT repost_group_id FROM listings WHERE cl_post_id=611").fetchone()[0]
+    assert g is None
+
+
+def test_repost_links_genuine_relist_same_beds_same_price(db):
+    _persist(db, mk(pid=620, beds=1, price=3000, title="Charming 1BR near Dolores Park",
+                    body=_UNIT_BODY))
+    persist.delist(db, {620: "expired"})
+    _persist(db, mk(pid=621, beds=1, price=3000, title="Charming 1BR near Dolores Park",
+                    body=_UNIT_BODY + " Available now, come see it today."))
+    g = [r[0] for r in db.execute(
+        "SELECT repost_group_id FROM listings WHERE cl_post_id IN (620,621) "
+        "ORDER BY cl_post_id")]
+    assert g[0] is not None and g[0] == g[1]
+
+
+def test_repost_links_genuine_relist_after_moderate_price_cut(db):
+    # Same unit, same beds, relisted 12% cheaper -- a core price-cut-repost case
+    # that must keep chaining even with the new distinctness guard.
+    _persist(db, mk(pid=630, beds=2, price=4000, title="Charming 1BR near Dolores Park",
+                    body=_UNIT_BODY))
+    persist.delist(db, {630: "expired"})
+    _persist(db, mk(pid=631, beds=2, price=3520, title="Charming 1BR near Dolores Park",
+                    body=_UNIT_BODY + " Price reduced, motivated owner."))
+    g = [r[0] for r in db.execute(
+        "SELECT repost_group_id FROM listings WHERE cl_post_id IN (630,631) "
+        "ORDER BY cl_post_id")]
+    assert g[0] is not None and g[0] == g[1]
 
 
 def test_rejected_ledger_and_known_ids(db):

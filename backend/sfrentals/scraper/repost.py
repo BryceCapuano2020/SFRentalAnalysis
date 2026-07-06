@@ -2,7 +2,10 @@
 
 Same physical unit relisted under a new post id shares a repost_group_id when
 its geohash prefix matches and its simhash is within a small Hamming distance
-of a recent (<=90d) delisted listing. Stdlib-only; no geo/hash deps.
+of a recent (<=90d) delisted listing, AND plausible_relist() agrees the two
+rows could be the same unit (beds match; price within MAX_PRICE_RATIO) --
+the body/location match alone false-merges a property manager's shared
+multi-unit template. Stdlib-only; no geo/hash deps.
 """
 from __future__ import annotations
 
@@ -15,6 +18,14 @@ GEOHASH_PRECISION = 7  # ~150m cell
 # 64-bit simhash over short rental copy: edited reposts land <=~10, genuinely
 # different units at the same geohash land >=~24, so 12 separates cleanly.
 HAMMING_THRESHOLD = 12
+# The Hamming gate alone assumes distinct units use distinct copy -- false for
+# a property manager's shared multi-unit template. beds/price are the
+# distinctness backstop: a relisted unit keeps its bed count, and even a price
+# cut/bump stays within a plausible multiple of itself. 2x is calibrated to
+# the clearly-distinct case (e.g. a studio vs. a large unit in the same
+# building) -- comfortably above any real repost's price change, so it never
+# rejects a legitimate cut/bump, only genuinely different units.
+MAX_PRICE_RATIO = 2.0
 
 
 def geohash(lat: float, lng: float, precision: int = GEOHASH_PRECISION) -> str:
@@ -82,3 +93,18 @@ def matches(sig_a: str, sig_b: str, threshold: int = HAMMING_THRESHOLD) -> bool:
     if gh_a != gh_b:
         return False
     return hamming(int(sh_a, 16), int(sh_b, 16)) <= threshold
+
+
+def plausible_relist(price_a: int | None, beds_a: int | None,
+                     price_b: int | None, beds_b: int | None) -> bool:
+    """Distinctness backstop applied ON TOP OF matches(): same-unit relists
+    keep their bed count and stay within MAX_PRICE_RATIO of their own price,
+    including cuts/bumps. Missing data on either side proves nothing, so it's
+    treated as permissive (no reject) rather than as a match signal."""
+    if beds_a is not None and beds_b is not None and beds_a != beds_b:
+        return False
+    if price_a and price_b:
+        lo, hi = sorted((price_a, price_b))
+        if lo > 0 and hi / lo > MAX_PRICE_RATIO:
+            return False
+    return True

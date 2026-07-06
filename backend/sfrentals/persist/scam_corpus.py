@@ -18,24 +18,30 @@ REPOST_LOOKBACK = timedelta(days=90)
 
 # --- REPOST CHAINING (step 7) ---------------------------------------------
 
-def match_repost_group(conn: psycopg.Connection, signature: str | None) -> uuid.UUID | None:
+def match_repost_group(conn: psycopg.Connection, signature: str | None,
+                       price: int | None = None, beds: int | None = None
+                       ) -> uuid.UUID | None:
     """Find a matching listing — ACTIVE, or delisted <=90d — whose signature
-    shares this one's geohash cell and near-identical simhash; return its
-    repost_group_id (minting one if absent). Matching actives groups concurrent
-    duplicates (same unit posted many times at once), delisted ones chain
-    relists. None when no match."""
+    shares this one's geohash cell and near-identical simhash AND whose
+    price/beds pass repost.plausible_relist against this listing's own (the
+    distinctness backstop -- body/location alone false-merges a property
+    manager's shared multi-unit template); return its repost_group_id
+    (minting one if absent). Matching actives groups concurrent duplicates
+    (same unit posted many times at once), delisted ones chain relists. None
+    when no match."""
     if not signature:
         return None
     geohash = signature.split(":")[0]
     since = datetime.now(timezone.utc) - REPOST_LOOKBACK
     rows = conn.execute(
-        "SELECT cl_post_id, signature, repost_group_id FROM listings "
+        "SELECT cl_post_id, signature, repost_group_id, price, beds FROM listings "
         "WHERE (delisted_at IS NULL OR delisted_at >= %s) "
         "AND signature LIKE %s",
         (since, f"{geohash}:%"),
     ).fetchall()
-    for post_id, cand_sig, group_id in rows:
-        if repost.matches(signature, cand_sig):
+    for post_id, cand_sig, group_id, cand_price, cand_beds in rows:
+        if (repost.matches(signature, cand_sig)
+                and repost.plausible_relist(price, beds, cand_price, cand_beds)):
             if group_id is None:
                 group_id = uuid.uuid4()
                 conn.execute(
@@ -77,24 +83,26 @@ def repost_group_shape(conn: psycopg.Connection, group_id) -> dict:
 def backfill_repost_groups(conn: psycopg.Connection) -> int:
     """Idempotently group EXISTING active duplicates that predate concurrent-
     listing matching. Within each geohash cell, union active listings whose
-    simhashes are within the Hamming threshold and assign every multi-member
-    cluster a repost_group_id (reusing any member's existing id). Returns the
-    count of listings updated; re-running is a no-op. Grouping needs the Python
-    simhash, so this can't be a pure-SQL migration — run once post-deploy."""
+    simhashes are within the Hamming threshold AND whose price/beds pass
+    repost.plausible_relist (same distinctness backstop as match_repost_group),
+    and assign every multi-member cluster a repost_group_id (reusing any
+    member's existing id). Returns the count of listings updated; re-running
+    is a no-op. Grouping needs the Python simhash, so this can't be a pure-SQL
+    migration — run once post-deploy."""
     rows = conn.execute(
-        "SELECT cl_post_id, signature, repost_group_id FROM listings "
+        "SELECT cl_post_id, signature, repost_group_id, price, beds FROM listings "
         "WHERE delisted_at IS NULL AND signature IS NOT NULL"
     ).fetchall()
-    cells: dict[str, list[tuple[int, str, uuid.UUID | None]]] = {}
-    for pid, sig, gid in rows:
-        cells.setdefault(sig.split(":")[0], []).append((pid, sig, gid))
+    cells: dict[str, list[tuple[int, str, uuid.UUID | None, int | None, int | None]]] = {}
+    for pid, sig, gid, price, beds in rows:
+        cells.setdefault(sig.split(":")[0], []).append((pid, sig, gid, price, beds))
 
     updated = 0
     for members in cells.values():
         if len(members) < 2:
             continue
         # Union-find over the cell by simhash proximity.
-        parent = {pid: pid for pid, _, _ in members}
+        parent = {pid: pid for pid, _, _, _, _ in members}
 
         def find(x: int) -> int:
             while parent[x] != x:
@@ -104,11 +112,13 @@ def backfill_repost_groups(conn: psycopg.Connection) -> int:
 
         for i in range(len(members)):
             for j in range(i + 1, len(members)):
-                if repost.matches(members[i][1], members[j][1]):
-                    parent[find(members[i][0])] = find(members[j][0])
+                mi, mj = members[i], members[j]
+                if (repost.matches(mi[1], mj[1])
+                        and repost.plausible_relist(mi[3], mi[4], mj[3], mj[4])):
+                    parent[find(mi[0])] = find(mj[0])
 
         clusters: dict[int, list[tuple[int, uuid.UUID | None]]] = {}
-        for pid, _, gid in members:
+        for pid, _, gid, _, _ in members:
             clusters.setdefault(find(pid), []).append((pid, gid))
 
         for cluster in clusters.values():

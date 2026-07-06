@@ -38,7 +38,7 @@ def _persist(db, listing):
     needs it)."""
     hood = neighborhoods.resolve(db, listing.lat, listing.lng)
     sig = repost.signature(listing.lat, listing.lng, listing.title, listing.body)
-    group = persist.match_repost_group(db, sig)
+    group = persist.match_repost_group(db, sig, listing.price, listing.beds)
     bsh = fingerprint.simhash64(listing.body or "")
     persist.upsert_listing(db, listing, hood, sig, group, bsh, [])
     return sig
