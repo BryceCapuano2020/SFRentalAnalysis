@@ -5,7 +5,7 @@ import type { MarketAmenity, MarketBedsBucket } from '../api/types';
 
 // Renter-facing bed labels for the rent ladder.
 export function sizeLabel(bucket: Pick<MarketBedsBucket, 'beds' | 'label'>): string {
-  if (bucket.label === '3+') return '3BR+';
+  if (bucket.label === '5+') return '5BR+';
   return bucket.beds === 0 ? 'Studio' : `${bucket.beds}BR`;
 }
 

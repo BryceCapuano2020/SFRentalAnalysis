@@ -71,7 +71,8 @@ export const fmtPriceCut = (c: PriceCut | null | undefined): string => {
 
 export const bedsLabel = (b: number | null | undefined): string => {
   if (b == null) return '—';
-  return b === 0 ? 'Studio' : `${b} BR`;
+  if (b === 0) return 'Studio';
+  return b >= 5 ? '5+ BR' : `${b} BR`;
 };
 
 export function relativeTime(iso: string, now: Date = new Date()): string {

@@ -27,7 +27,7 @@ describe('sizeLabel', () => {
   it('maps buckets to renter labels', () => {
     expect(sizeLabel(bucket({ beds: 0, label: '0' }))).toBe('Studio');
     expect(sizeLabel(bucket({ beds: 2, label: '2' }))).toBe('2BR');
-    expect(sizeLabel(bucket({ beds: 3, label: '3+' }))).toBe('3BR+');
+    expect(sizeLabel(bucket({ beds: 5, label: '5+' }))).toBe('5BR+');
   });
 });
 

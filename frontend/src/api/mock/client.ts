@@ -64,7 +64,12 @@ export const mockClient: ApiClient = {
   async trends(f: StatsFilter): Promise<TrendsResponse> {
     const days = windowDays(f.window);
     const hoodIds = f.hood ? [f.hood] : NEIGHBORHOODS.map((n) => n.id);
-    const bedList = f.beds !== undefined ? [f.beds] : BEDS;
+    // Backend buckets beds via LEAST(beds,5) ("5+"); collapse + dedup so an
+    // unfiltered request doesn't emit separate raw-6 and bucketed-5 series.
+    const bedList =
+      f.beds !== undefined
+        ? [f.beds]
+        : [...new Set(BEDS.map((b) => Math.min(b, 5)))];
     // aggregate across hoods when "all" selected → one series per bed.
     const series = bedList.map((beds) => {
       const base = trendSeries(hoodIds[0], beds, days);
@@ -212,8 +217,11 @@ export const mockClient: ApiClient = {
       );
 
     const bedsMap = new Map<number, number>();
-    for (const l of affordableRows)
-      if (l.beds != null) bedsMap.set(l.beds, (bedsMap.get(l.beds) ?? 0) + 1);
+    for (const l of affordableRows) {
+      if (l.beds == null) continue;
+      const b = Math.min(l.beds, 5); // collapse to the "5+" bucket
+      bedsMap.set(b, (bedsMap.get(b) ?? 0) + 1);
+    }
     const beds_mix = [...bedsMap.entries()]
       .map(([beds, count]) => ({ beds, count }))
       .sort((a, b) => a.beds - b.beds);
@@ -407,14 +415,14 @@ function pctl(sorted: number[], q: number): number {
 
 // Realistic market payload derived from the mock listing set — shares/coverage
 // are honest counts; amenity price gaps carry a fixed realistic premium so the
-// premium viz reads clearly in mock mode. Beds bucket collapses 3+.
+// premium viz reads clearly in mock mode. Beds bucket collapses 5+.
 function computeMarket(): MarketResponse {
   const active = buildListings().filter((l) => l.price != null && l.beds != null);
   const price = (l: Listing) => l.price as number;
 
   const byBucket = new Map<number, number[]>();
   for (const l of active) {
-    const b = Math.min(l.beds as number, 3);
+    const b = Math.min(l.beds as number, 5);
     (byBucket.get(b) ?? byBucket.set(b, []).get(b)!).push(price(l));
   }
   const by_beds = [...byBucket.entries()]
@@ -423,7 +431,7 @@ function computeMarket(): MarketResponse {
       const s = prices.sort((x, y) => x - y);
       return {
         beds: b,
-        label: b === 3 ? '3+' : String(b),
+        label: b === 5 ? '5+' : String(b),
         count: s.length,
         p10: pctl(s, 0.1),
         p25: pctl(s, 0.25),
@@ -816,8 +824,10 @@ export function mockNegotiation(
   const hoodMap = new Map<number, number[]>();
   for (const l of active) {
     const dom = l.days_on_market ?? 0;
-    if (l.beds != null)
-      (bedsMap.get(l.beds) ?? bedsMap.set(l.beds, []).get(l.beds)!).push(dom);
+    if (l.beds != null) {
+      const b = Math.min(l.beds, 5); // collapse to the "5+" bucket
+      (bedsMap.get(b) ?? bedsMap.set(b, []).get(b)!).push(dom);
+    }
     const id = hoodId(l.neighborhood);
     if (id != null) (hoodMap.get(id) ?? hoodMap.set(id, []).get(id)!).push(dom);
   }

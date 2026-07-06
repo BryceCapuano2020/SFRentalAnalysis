@@ -51,9 +51,12 @@ export const BED_MULT: Record<number, number> = {
   2: 1.42,
   3: 1.9,
   4: 2.45,
+  5: 2.9, // "5+" bucket price level
 };
 
-export const BEDS = [0, 1, 2, 3];
+// Raw beds for synthetic listings — includes 5 and 6 (unbucketed) so mock
+// aggregations exercise the backend's LEAST(beds,5) → "5+" collapse.
+export const BEDS = [0, 1, 2, 3, 4, 5, 6];
 
 export function windowDays(w?: string): number {
   switch (w) {

@@ -186,8 +186,8 @@ export interface Listing {
 // shares must be read against their disclosure coverage.
 
 export interface MarketBedsBucket {
-  beds: number; // 3 = the "3+" bucket
-  label: string; // "0" | "1" | "2" | "3+"
+  beds: number; // 5 = the "5+" bucket
+  label: string; // "0" | "1" | "2" | "3" | "4" | "5+"
   count: number;
   p10: number;
   p25: number;

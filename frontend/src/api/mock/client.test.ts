@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mockClient } from './client';
+import { mockClient, mockNegotiation } from './client';
 
 describe('mockClient.listings', () => {
   it('paginates with a 25-row page and stable total', async () => {
@@ -95,6 +95,15 @@ describe('mockClient.market', () => {
     const furnished = m.amenities.find((a) => a.key === 'furnished');
     expect(furnished?.median_price).not.toBe(furnished?.median_price_without);
   });
+
+  it('collapses 5 and 6 BR listings into one "5+" bucket', async () => {
+    const m = await mockClient.market();
+    const bucketed = m.by_beds.filter((b) => b.beds === 5);
+    expect(bucketed.length).toBe(1);
+    expect(bucketed[0].label).toBe('5+');
+    // no separate bucket for raw beds > 5 (e.g. 6) leaks through.
+    expect(m.by_beds.some((b) => b.beds > 5)).toBe(false);
+  });
 });
 
 describe('mockClient.inventory', () => {
@@ -108,6 +117,24 @@ describe('mockClient.inventory', () => {
     const res = await mockClient.inventory({ hood: 1, beds: 1 });
     expect(res.counts.every((c) => c.beds === 1)).toBe(true);
     expect(res.median_rent == null || res.median_rent > 0).toBe(true);
+  });
+});
+
+describe('mockClient.budget', () => {
+  it('collapses beds_mix into a "5+" bucket, never a raw beds > 5', async () => {
+    const res = await mockClient.budget({ max_price: 6000 });
+    expect(res.beds_mix.some((b) => b.beds > 5)).toBe(false);
+    expect(res.beds_mix.filter((b) => b.beds === 5).length).toBeLessThanOrEqual(1);
+  });
+});
+
+describe('mockNegotiation', () => {
+  it('collapses time_to_delist.by_beds into a "5+" bucket', async () => {
+    const res = await mockNegotiation({});
+    expect(res.time_to_delist.by_beds.some((b) => b.beds > 5)).toBe(false);
+    expect(
+      res.time_to_delist.by_beds.filter((b) => b.beds === 5).length,
+    ).toBeLessThanOrEqual(1);
   });
 });
 

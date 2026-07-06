@@ -64,9 +64,10 @@ describe('formatters', () => {
     expect(vsMarketClass(null)).toBe('');
   });
 
-  it('bedsLabel treats 0 as Studio', () => {
+  it('bedsLabel treats 0 as Studio and buckets 5+', () => {
     expect(bedsLabel(0)).toBe('Studio');
     expect(bedsLabel(2)).toBe('2 BR');
+    expect(bedsLabel(5)).toBe('5+ BR');
   });
 
   it('relativeTime buckets minutes/hours/days with floor semantics', () => {
