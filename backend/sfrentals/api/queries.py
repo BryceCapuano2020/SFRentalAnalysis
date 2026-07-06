@@ -114,6 +114,14 @@ NOT_HIDDEN_SQL = (
 # Signed % of the latest decrease; NULL for non-cut rows so they sort NULLS LAST.
 _CUT_PCT = "CASE WHEN cu.price < cu.prev THEN (cu.price - cu.prev)::float / cu.prev END"
 
+# Raw (non-alias) forms of the days_on_market/vs_market output columns —
+# shared by _ROW_SELECT (as an alias) and _SORT_COLS (as a bare expression),
+# so a sort-by-dom/vs_market id-resolution query (which selects only
+# l.cl_post_id, no output aliases) orders identically to the final decorated
+# row query.
+_DOM_EXPR = f"round({_DOM})"
+_VS_MARKET_EXPR = "round((l.price / c.median - 1)::numeric, 4)::float"
+
 # Beds bucket for every ANALYTICS/DISPLAY beds-grouping: 0,1,2,3,4 verbatim;
 # 5,6,7 (sparse) collapse into one "5+" bucket. Single source of truth for both
 # the SQL grouping expression and its display label — frontend mirrors this
@@ -146,8 +154,8 @@ _SORT_COLS = {
     # frontend default (state/listingsFilters.ts DEFAULT_SORT) is 'posted', a
     # plain indexed column — the expensive sorts only run on explicit user
     # opt-in (clicking a column header).
-    "dom": "days_on_market",
-    "vs_market": "vs_market",
+    "dom": _DOM_EXPR,
+    "vs_market": _VS_MARKET_EXPR,
     "price_cut": _CUT_PCT,
 }
 
@@ -822,29 +830,43 @@ def negotiation(conn: psycopg.Connection, hood: int | None,
 
 # --- listings --------------------------------------------------------------
 
-# Two set-wise CTEs joined once per row (no N+1):
+# Set-wise CTEs joined once per row (no N+1):
 #   comps — active hood x beds comp medians (>= COMP_MIN_SAMPLE) for vs_market /
 #           value=good.
-#   cuts  — each listing's MOST RECENT price change (price <> previous observed
-#           price). A decrease surfaces as price_cut; a raise/no-change yields
-#           NULL cut fields. lag() compares to the prior row, whose price equals
-#           the last distinct price (consecutive equals collapse), so it is the
-#           true previous price.
 #   groups — per (repost_group_id, beds): total members (repost_count) and the
 #           earliest market start (group_start = min(posted_at, first_seen)
 #           across members = true time on market). Beds-partitioned so a
 #           mixed-beds group (matcher-era NULL-beds bridge, see _GROUP_JOIN)
 #           never blends two physical units' rollups. Counts ALL members incl.
 #           delisted ones — renters care about total repost churn.
-_CTES = f"""
-    WITH comps AS ({comps.hood_beds_median_cte('comp_min')}),
+#   cuts  — each listing's MOST RECENT price change (price <> previous observed
+#           price). A decrease surfaces as price_cut; a raise/no-change yields
+#           NULL cut fields. lag() compares to the prior row, whose price equals
+#           the last distinct price (consecutive equals collapse), so it is the
+#           true previous price.
+#   ph    — per-listing price span: earliest->latest observed price + sample
+#           count, for final/initial price and the whole-lifecycle total_cut_pct.
+#
+# cuts/ph both run a full pass over price_history (LAG window / array_agg).
+# listings() below needs cuts (only) unscoped for its filter/sort stage
+# (has_price_cut, sort=price_cut) but ph never feeds a filter or sort — so its
+# id-resolution query drops ph, and once the page's ids are known, both cuts
+# and ph get re-scoped to that small id set (`where` param) for row decoration,
+# instead of re-running either pass over the whole table.
+_COMPS_CTE = f"comps AS ({comps.hood_beds_median_cte('comp_min')})"
+
+_GROUPS_CTE = """
     groups AS (
       SELECT repost_group_id, beds AS grp_beds, count(*) AS repost_count,
              min(LEAST(posted_at, first_seen)) AS group_start
       FROM listings
       WHERE repost_group_id IS NOT NULL AND hidden_at IS NULL
       GROUP BY repost_group_id, beds
-    ),
+    )"""
+
+
+def _cuts_cte(where: str = "") -> str:
+    return f"""
     cuts AS (
       SELECT DISTINCT ON (cl_post_id)
              cl_post_id, price, prev, observed_at
@@ -852,25 +874,50 @@ _CTES = f"""
         SELECT cl_post_id, price, observed_at, id,
                lag(price) OVER (PARTITION BY cl_post_id
                                 ORDER BY observed_at, id) AS prev
-        FROM price_history
+        FROM price_history{where}
       ) t
       WHERE prev IS NOT NULL AND price <> prev
       ORDER BY cl_post_id, observed_at DESC, id DESC
-    ),
+    )"""
+
+
+def _ph_cte(where: str = "") -> str:
+    return f"""
     ph AS (
-      -- Per-listing price span: earliest→latest observed price + sample count,
-      -- for final/initial price and the whole-lifecycle total_cut_pct.
       SELECT cl_post_id,
              (array_agg(price ORDER BY observed_at, id))[1] AS first_price,
              (array_agg(price ORDER BY observed_at DESC, id DESC))[1] AS last_price,
              count(*) AS n
-      FROM price_history GROUP BY cl_post_id
-    )
+      FROM price_history{where} GROUP BY cl_post_id
+    )"""
+
+
+# Full-table CTEs — used by listing_detail (single row: scoping wouldn't help).
+_CTES = f"WITH {_COMPS_CTE}, {_GROUPS_CTE}, {_cuts_cte()}, {_ph_cte()}"
+
+# Filter/sort-stage CTEs for listings(): comps/groups/cuts feed WHERE
+# predicates (value=good, reposted, has_price_cut) or ORDER BY (vs_market,
+# price_cut), so they must see the whole table. ph feeds neither — omitted.
+_FILTER_CTES = f"WITH {_COMPS_CTE}, {_GROUPS_CTE}, {_cuts_cte()}"
+
+_FILTER_JOINS = f"""
+    FROM listings l
+    LEFT JOIN comps c ON c.neighborhood_id = l.neighborhood_id AND c.beds = l.beds
+    LEFT JOIN cuts cu ON cu.cl_post_id = l.cl_post_id
+    LEFT JOIN groups g ON g.repost_group_id = l.repost_group_id AND {_GROUP_JOIN}
 """
 
 
-# Shared joins for the list/detail row projection AND the count query. Requires
-# the _CTES.
+def _page_ctes(id_param: str) -> str:
+    """Row-decoration CTEs for listings(): cuts/ph re-scoped to the already-
+    resolved page's cl_post_ids, so their price_history passes cost O(page
+    size), not O(price_history)."""
+    where = f" WHERE cl_post_id = ANY(%({id_param})s)"
+    return f"WITH {_COMPS_CTE}, {_GROUPS_CTE}, {_cuts_cte(where)}, {_ph_cte(where)}"
+
+
+# Shared joins for the list/detail row projection. Requires _CTES or
+# _page_ctes (same CTE names: comps/groups/cuts/ph).
 _ROW_JOINS = f"""
     FROM listings l
     LEFT JOIN neighborhoods n ON n.id = l.neighborhood_id
@@ -890,8 +937,8 @@ _TOTAL_CUT_PCT = ("CASE WHEN ph.n >= 2 THEN round((ph.last_price - ph.first_pric
 _ROW_SELECT = f"""
     SELECT l.cl_post_id, l.title, l.price, l.beds, l.baths::float, l.sqft,
            n.name AS neighborhood, l.posted_at, l.first_seen,
-           round({_DOM})::int AS days_on_market, l.url, l.concessions,
-           round((l.price / c.median - 1)::numeric, 4)::float AS vs_market,
+           {_DOM_EXPR}::int AS days_on_market, l.url, l.concessions,
+           {_VS_MARKET_EXPR} AS vs_market,
            c.n::int AS comp_count,
            CASE WHEN cu.price < cu.prev THEN cu.price - cu.prev END AS cut_amount,
            round({_CUT_PCT}::numeric, 4)::float AS cut_pct,
@@ -1009,8 +1056,11 @@ def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
         params["good_factor"] = 1 + VS_MARKET_GOOD
     clause = " AND ".join(where)
 
+    # count + id-resolution both need comps/groups/cuts (filter/sort
+    # correctness over the WHOLE matching set) but never ph — it decorates
+    # output rows only, so it's dropped from both of these table-wide passes.
     total = conn.execute(
-        f"{_CTES} SELECT count(*) {_ROW_JOINS} WHERE {clause}",
+        f"{_FILTER_CTES} SELECT count(*) {_FILTER_JOINS} WHERE {clause}",
         params,
     ).fetchone()[0]
 
@@ -1024,16 +1074,32 @@ def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
         order = default_order
 
     params |= {"limit": page_size, "offset": (page - 1) * page_size}
-    rows = conn.execute(
+    page_ids = [r[0] for r in conn.execute(
         f"""
-        {_CTES}
-        {_ROW_SELECT}
+        {_FILTER_CTES}
+        SELECT l.cl_post_id
+        {_FILTER_JOINS}
         WHERE {clause}
         ORDER BY {order}, l.cl_post_id
         LIMIT %(limit)s OFFSET %(offset)s
         """,
         params,
-    ).fetchall()
+    ).fetchall()]
+
+    rows = []
+    if page_ids:
+        # Row decoration for exactly this page: cuts/ph re-scoped to page_ids
+        # (see _page_ctes) so their price_history passes run over ~page_size
+        # rows, not the whole table.
+        rows = conn.execute(
+            f"""
+            {_page_ctes('page_ids')}
+            {_ROW_SELECT}
+            WHERE l.cl_post_id = ANY(%(page_ids)s)
+            ORDER BY {order}, l.cl_post_id
+            """,
+            {**params, "page_ids": page_ids},
+        ).fetchall()
     return {"data": [_row(r) for r in rows], "page": page, "total": total}
 
 

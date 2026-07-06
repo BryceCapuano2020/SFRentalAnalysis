@@ -52,7 +52,10 @@ def listings(
     housing_type: HousingType | None = None,
     status: Literal["active", "delisted", "all"] = "active",
     sort: Sort | None = None,
-    page: int = Query(1, ge=1, le=100_000),
+    # Capped well below int4 range: a deep OFFSET forces a full sort+discard
+    # over the whole filtered set, so bound it far short of any legitimate use
+    # (25/page * 1000 = 25k rows deep) rather than let it reach the DB unbounded.
+    page: int = Query(1, ge=1, le=1_000),
     conn: psycopg.Connection = Depends(get_conn),
 ):
     """Paginated listing browser. `status` is the single visibility knob and

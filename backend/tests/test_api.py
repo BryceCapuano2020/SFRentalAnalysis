@@ -1473,7 +1473,7 @@ def test_health():
 def test_listings_numeric_bounds_rejected(db):
     bad = {"hood": 99_999_999_999}, {"beds": 101}, {"beds": -1}, \
         {"min_price": -1}, {"max_price": 100_000_001}, \
-        {"min_sqft": -1}, {"min_sqft": 1_000_001}, {"page": 100_001}
+        {"min_sqft": -1}, {"min_sqft": 1_000_001}, {"page": 1_001}
     for params in bad:
         assert client.get("/api/listings", params=params).status_code == 422, params
 
