@@ -5,7 +5,7 @@
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
-import { MapView } from './MapView';
+import { hoodDrillthroughParams, MapView } from './MapView';
 import type { HoodCollection } from '../api/types';
 
 // maplibre-gl needs a real WebGL canvas; jsdom has none. Stub just the surface
@@ -64,6 +64,23 @@ const hoods: HoodCollection = {
     },
   ],
 };
+
+describe('hoodDrillthroughParams', () => {
+  it('carries beds and price using the Listings page keys (min/max)', () => {
+    const qs = hoodDrillthroughParams(1, { beds: 2, min_price: 1500, max_price: 4000 });
+    expect(qs).toBe('hood=1&beds=2&min=1500&max=4000');
+  });
+
+  it('omits price params when unset', () => {
+    const qs = hoodDrillthroughParams(1, {});
+    expect(qs).toBe('hood=1');
+  });
+
+  it('carries only whichever price bound is set', () => {
+    expect(hoodDrillthroughParams(1, { max_price: 3000 })).toBe('hood=1&max=3000');
+    expect(hoodDrillthroughParams(1, { min_price: 2000 })).toBe('hood=1&min=2000');
+  });
+});
 
 describe('MapView neighborhood-median fallback', () => {
   it('renders a keyboard-reachable table with each neighborhood and its median', () => {

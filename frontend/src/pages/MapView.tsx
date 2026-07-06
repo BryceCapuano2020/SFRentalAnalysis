@@ -25,8 +25,11 @@ const SF_CENTER: [number, number] = [-122.444, 37.759];
 const EMPTY_FC: FeatureCollection = { type: 'FeatureCollection', features: [] };
 
 // CARTO light raster — fits the paper theme; free with OSM+CARTO attribution.
+// `glyphs` is required for the cluster-count symbol layer's text-field; the
+// MapLibre demo tiles font endpoint is free and needs no key.
 const BASEMAP: StyleSpecification = {
   version: 8,
+  glyphs: 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf',
   sources: {
     carto: {
       type: 'raster',
@@ -182,11 +185,46 @@ export function MapView() {
         paint: { 'line-color': '#17604a', 'line-width': 0.6, 'line-opacity': 0.45 },
       });
 
-      map.addSource('listings', { type: 'geojson', data: EMPTY_FC });
+      // Clustered so inventory growth doesn't degrade into thousands of
+      // overlapping circles: MapLibre buckets points client-side (supercluster
+      // under the hood) below clusterMaxZoom; `unclustered-point` picks up
+      // whatever's left at the current zoom.
+      map.addSource('listings', {
+        type: 'geojson',
+        data: EMPTY_FC,
+        cluster: true,
+        clusterRadius: 50,
+        clusterMaxZoom: 14,
+      });
       map.addLayer({
-        id: 'listing-dots',
+        id: 'clusters',
         type: 'circle',
         source: 'listings',
+        filter: ['has', 'point_count'],
+        paint: {
+          'circle-radius': ['step', ['get', 'point_count'], 14, 10, 18, 50, 24],
+          'circle-color': ['step', ['get', 'point_count'], '#5f9c86', 10, '#17604a', 50, '#0f4736'],
+          'circle-opacity': 0.85,
+          'circle-stroke-color': '#ffffff',
+          'circle-stroke-width': 1,
+        },
+      });
+      map.addLayer({
+        id: 'cluster-count',
+        type: 'symbol',
+        source: 'listings',
+        filter: ['has', 'point_count'],
+        layout: {
+          'text-field': ['get', 'point_count_abbreviated'],
+          'text-size': 12,
+        },
+        paint: { 'text-color': '#ffffff' },
+      });
+      map.addLayer({
+        id: 'unclustered-point',
+        type: 'circle',
+        source: 'listings',
+        filter: ['!', ['has', 'point_count']],
         paint: {
           'circle-radius': [
             'interpolate', ['linear'], ['coalesce', ['get', 'price'], 3000],
@@ -199,7 +237,18 @@ export function MapView() {
         },
       });
 
-      map.on('click', 'listing-dots', (e: MapLayerMouseEvent) => {
+      // Clicking a cluster zooms/expands it; clicking an individual point
+      // keeps the existing detail popup.
+      map.on('click', 'clusters', async (e: MapLayerMouseEvent) => {
+        const f = e.features?.[0];
+        if (!f || f.geometry.type !== 'Point') return;
+        const clusterId = (f.properties as Record<string, unknown>).cluster_id as number;
+        const source = map.getSource('listings') as GeoJSONSource;
+        const zoom = await source.getClusterExpansionZoom(clusterId);
+        map.easeTo({ center: f.geometry.coordinates as [number, number], zoom });
+      });
+
+      map.on('click', 'unclustered-point', (e: MapLayerMouseEvent) => {
         const f = e.features?.[0];
         if (!f || f.geometry.type !== 'Point') return;
         const p = f.properties as Record<string, unknown>;
@@ -219,8 +268,10 @@ export function MapView() {
           });
       });
       const setCursor = (c: string) => () => (map.getCanvas().style.cursor = c);
-      map.on('mouseenter', 'listing-dots', setCursor('pointer'));
-      map.on('mouseleave', 'listing-dots', setCursor(''));
+      map.on('mouseenter', 'clusters', setCursor('pointer'));
+      map.on('mouseleave', 'clusters', setCursor(''));
+      map.on('mouseenter', 'unclustered-point', setCursor('pointer'));
+      map.on('mouseleave', 'unclustered-point', setCursor(''));
 
       map.on('mousemove', 'hood-fill', (e: MapLayerMouseEvent) => {
         const p = e.features?.[0]?.properties as Record<string, unknown> | undefined;
@@ -239,18 +290,21 @@ export function MapView() {
         map.getCanvas().style.cursor = '';
       });
 
-      // Drill through to Listings pre-filtered by this neighborhood (+ beds,
-      // if the map's beds filter is set).
+      // Drill through to Listings pre-filtered by this neighborhood (+ beds
+      // and price, if the map's filters are set). Listings reads price as
+      // `min`/`max` (state/listingsFilters.ts), not the map's own
+      // `min_price`/`max_price` URL keys — match its convention, not ours.
       map.on('click', 'hood-fill', (e: MapLayerMouseEvent) => {
         const p = e.features?.[0]?.properties as Record<string, unknown> | undefined;
         if (!p) return;
         // A dot sits on top of its hood — MapLibre fires both handlers on
         // click, so bail here and let the dot's popup take precedence.
-        if (map.queryRenderedFeatures(e.point, { layers: ['listing-dots'] }).length) return;
-        const qs = new URLSearchParams({ hood: String(p.id) });
-        const beds = filterRef.current.beds;
-        if (beds !== undefined) qs.set('beds', String(beds));
-        navigate(`/listings?${qs.toString()}`);
+        if (
+          map.queryRenderedFeatures(e.point, { layers: ['clusters', 'unclustered-point'] })
+            .length
+        )
+          return;
+        navigate(`/listings?${hoodDrillthroughParams(Number(p.id), filterRef.current)}`);
       });
 
       setReady(true);
@@ -432,6 +486,18 @@ export function MapView() {
       )}
     </div>
   );
+}
+
+// Hood-click drill-through querystring: carries beds + price (mirrors
+// Budget.tsx's hoodBarEvents) using the Listings page's own param keys
+// (`min`/`max`, not the map's `min_price`/`max_price`) — exported as a pure
+// function so the param mapping is unit-testable without a live map.
+export function hoodDrillthroughParams(hoodId: number, filter: GeoFilter): string {
+  const qs = new URLSearchParams({ hood: String(hoodId) });
+  if (filter.beds !== undefined) qs.set('beds', String(filter.beds));
+  if (filter.min_price !== undefined) qs.set('min', String(filter.min_price));
+  if (filter.max_price !== undefined) qs.set('max', String(filter.max_price));
+  return qs.toString();
 }
 
 // Neutral 'Listing #<id>' link to our own detail page — no CL title/url (see
