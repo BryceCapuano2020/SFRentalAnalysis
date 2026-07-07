@@ -1329,10 +1329,10 @@ def market(conn: psycopg.Connection) -> dict:
     """Renter market-overview over ALL active listings, SQL-first.
 
     Sections: price percentiles by beds bucket; 14-day new/delisted supply;
-    price-cut prevalence + median cut; per-amenity share and beds-standardized
-    price gap; reposted share; and disclosure coverage for the churned-in
-    amenity fields (laundry/parking/housing_type have no backfill, so coverage
-    grows over time — surface it so shares are read in context).
+    per-amenity share and beds-standardized price gap; reposted share; and
+    disclosure coverage for the churned-in amenity fields (laundry/parking/
+    housing_type have no backfill, so coverage grows over time — surface it
+    so shares are read in context).
 
     by_beds, amenities, reposted_share and coverage all read the same active-
     listings row set, so they're computed in ONE pass via GROUPING SETS: the
@@ -1340,8 +1340,8 @@ def market(conn: psycopg.Connection) -> dict:
     coverage, active_total — no price/beds requirement, matching their
     original scope) and the (bucket) set aggregates per beds-bucket with the
     price/beds-not-null requirement moved into FILTER clauses (→ by_beds,
-    amenities). Only supply (different date-window scope) and cuts (needs
-    price_history, a different base table) stay as separate scans."""
+    amenities). Only supply (different date-window scope) stays as a
+    separate scan."""
     amenity_select = "".join(
         f""",
            count(*) FILTER (WHERE price IS NOT NULL AND COALESCE({pred}, false))
@@ -1456,39 +1456,10 @@ def market(conn: psycopg.Connection) -> dict:
         ).fetchall()
     ]
 
-    # Cut prevalence over active listings, using each listing's LATEST distinct
-    # price change (same lag/DISTINCT-ON semantics as the listings query).
-    share_cut, median_cut = conn.execute(
-        """
-        WITH cut AS (
-          SELECT DISTINCT ON (cl_post_id) cl_post_id, price, prev
-          FROM (
-            SELECT cl_post_id, price, observed_at, id,
-                   lag(price) OVER (PARTITION BY cl_post_id
-                                    ORDER BY observed_at, id) AS prev
-            FROM price_history
-          ) t
-          WHERE prev IS NOT NULL AND price <> prev
-          ORDER BY cl_post_id, observed_at DESC, id DESC
-        )
-        SELECT count(*) FILTER (WHERE c.price < c.prev)::float
-                 / NULLIF(count(a.cl_post_id), 0),
-               percentile_cont(0.5) WITHIN GROUP (
-                 ORDER BY (c.price - c.prev)::float / c.prev)
-                 FILTER (WHERE c.price < c.prev)
-        FROM listings a
-        LEFT JOIN cut c ON c.cl_post_id = a.cl_post_id
-        WHERE a.delisted_at IS NULL AND a.hidden_at IS NULL
-        """
-    ).fetchone()
-
     r4 = lambda x: round(x, 4) if x is not None else 0.0
     return {
         "by_beds": by_beds,
         "supply": supply,
-        "cuts": {"share_with_cut": r4(share_cut),
-                 "median_cut_pct": round(float(median_cut), 4)
-                 if median_cut is not None else None},
         "amenities": amenities_out,
         "reposted_share": r4(reposted_share),
         "coverage": {"active_total": active_total, "laundry": r4(cov_laundry),

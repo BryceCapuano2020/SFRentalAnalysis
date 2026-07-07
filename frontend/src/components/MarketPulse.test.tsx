@@ -15,7 +15,6 @@ const base: MarketResponse = {
     { beds: 1, label: '1', count: 20, p10: 2000, p25: 2400, median: 2800, p75: 3200, p90: 3600 },
   ],
   supply: [],
-  cuts: { share_with_cut: 0, median_cut_pct: null },
   amenities: [{ key: 'pets_any', share: 0.05, median_price: null, median_price_without: null }],
   reposted_share: 0,
   coverage: { active_total: 20, laundry: 0.1, parking: 0.1, housing_type: 0.1 },

@@ -235,11 +235,6 @@ export interface MarketSupplyPoint {
   delisted_count: number;
 }
 
-export interface MarketCuts {
-  share_with_cut: number; // active listings whose latest change was a cut, 0..1
-  median_cut_pct: number | null; // signed fraction, e.g. -0.05
-}
-
 export interface MarketAmenity {
   key: string; // pets_any | cat | dog | laundry_in_unit | parking | furnished | no_smoking
   share: number; // active-listing share carrying the amenity, 0..1
@@ -257,7 +252,6 @@ export interface MarketCoverage {
 export interface MarketResponse {
   by_beds: MarketBedsBucket[];
   supply: MarketSupplyPoint[];
-  cuts: MarketCuts;
   amenities: MarketAmenity[];
   reposted_share: number;
   coverage: MarketCoverage;

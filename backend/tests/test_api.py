@@ -1384,20 +1384,6 @@ def test_market_supply_last_14_days(db):
     assert pacific_date(20) not in supply
 
 
-def test_market_cuts_share_and_median(db):
-    a = hoods(db)[0]
-    for pid in range(1, 5):
-        ins(db, pid, a, beds=1, seen=12)
-    ph(db, 1, (3000, 8), (2700, 3))             # cut -10%
-    ph(db, 2, (4000, 8), (3600, 3))             # cut -10%
-    ph(db, 3, (3000, 5), (3300, 2))             # raise → not a cut
-    # pid 4: no history
-    db.commit()
-    r = client.get("/api/stats/market").json()["cuts"]
-    assert r["share_with_cut"] == 0.5           # 2 of 4 active
-    assert r["median_cut_pct"] == -0.1          # median(-0.10, -0.10)
-
-
 def test_market_amenities_share_and_price_gap(db):
     a = hoods(db)[0]
     # beds=1 bucket: 4 with pets (cheaper), 4 without (pricier) → beds-matched.
@@ -1443,7 +1429,6 @@ def test_market_empty_db_is_safe(db):
     assert r.status_code == 200
     body = r.json()
     assert body["by_beds"] == [] and body["reposted_share"] == 0.0
-    assert body["cuts"]["share_with_cut"] == 0.0
     assert len(body["supply"]) == 14
 
 

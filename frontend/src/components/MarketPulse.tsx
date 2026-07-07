@@ -10,14 +10,7 @@ import { useMarketStats } from '../api/queries';
 import type { MarketAmenity, MarketBedsBucket, MarketCoverage } from '../api/types';
 import { SINCE_LAUNCH } from '../utils/copy';
 import { ladderScale, sizeLabel, visiblePremiums } from '../utils/market';
-import {
-  fmtInt,
-  fmtPct,
-  fmtSignedPct,
-  fmtSignedUsd,
-  fmtUsd,
-  fmtUsdK,
-} from '../utils/format';
+import { fmtInt, fmtPct, fmtSignedUsd, fmtUsd, fmtUsdK } from '../utils/format';
 
 // Below this disclosure share a coverage field is called out as still accruing
 // (laundry/parking/housing_type have no backfill — they fill in as churn lands).
@@ -78,12 +71,8 @@ export function MarketPulse() {
 
       {d && (
         <>
-          <DealsFlags
-            amenities={d.amenities}
-            reposted={d.reposted_share}
-            share={d.cuts.share_with_cut}
-            medianCut={d.cuts.median_cut_pct}
-          />
+          <DealsFlags amenities={d.amenities} reposted={d.reposted_share} />
+
           <Coverage coverage={d.coverage} />
         </>
       )}
@@ -152,23 +141,14 @@ function RentLadder({ buckets }: { buckets: MarketBedsBucket[] }) {
 function DealsFlags({
   amenities,
   reposted,
-  share,
-  medianCut,
 }: {
   amenities: MarketAmenity[];
   reposted: number;
-  share: number;
-  medianCut: number | null;
 }) {
   const pets = shareOf(amenities, 'pets_any');
   const furnished = shareOf(amenities, 'furnished');
   return (
     <div className="pulse-strip">
-      <Tile
-        label="Price cuts"
-        value={fmtPct(share)}
-        sub={medianCut != null ? `median ${fmtSignedPct(medianCut)}` : 'no cuts yet'}
-      />
       <Tile label="Reposted" value={fmtPct(reposted)} sub="relisted units" />
       <Tile
         label="Pets OK"

@@ -269,11 +269,6 @@ class MarketSupplyPoint(BaseModel):
     delisted_count: int
 
 
-class MarketCuts(BaseModel):
-    share_with_cut: float          # active listings whose latest change was a cut
-    median_cut_pct: float | None   # signed fraction, e.g. -0.05
-
-
 class MarketAmenity(BaseModel):
     key: str
     share: float                       # active-listing share carrying the amenity
@@ -291,7 +286,6 @@ class MarketCoverage(BaseModel):
 class MarketResponse(BaseModel):
     by_beds: list[MarketBedsBucket]
     supply: list[MarketSupplyPoint]
-    cuts: MarketCuts
     amenities: list[MarketAmenity]
     reposted_share: float
     coverage: MarketCoverage

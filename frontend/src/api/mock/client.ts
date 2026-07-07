@@ -521,14 +521,6 @@ function computeMarket(): MarketResponse {
     });
   }
 
-  const withCut = active.filter((l) => l.price_cut != null);
-  const cuts = {
-    share_with_cut: +(withCut.length / active.length).toFixed(4),
-    median_cut_pct: withCut.length
-      ? +(median(withCut.map((l) => Math.round(l.price_cut!.pct * 1e4)))! / 1e4).toFixed(4)
-      : null,
-  };
-
   const has: Record<string, (l: Listing) => boolean> = {
     pets_any: (l) => l.amenities.pets_cat || l.amenities.pets_dog,
     cat: (l) => l.amenities.pets_cat,
@@ -557,7 +549,6 @@ function computeMarket(): MarketResponse {
   return {
     by_beds,
     supply,
-    cuts,
     amenities,
     reposted_share: +(active.filter((l) => l.repost_count >= 2).length / active.length).toFixed(4),
     coverage: {
