@@ -1013,13 +1013,17 @@ _TOTAL_CUT_PCT = ("CASE WHEN ph.n >= 2 THEN round((ph.last_price - ph.first_pric
                   "::numeric / ph.first_price, 4)::float END")
 
 
-# Shared row projection (list + detail): the Listing columns (r[0..21]) then
-# r[22] the comps_degenerate sample-honesty flag and r[23] vs_market_citywide
-# (V1 comp fallback ladder). Requires _ROW_JOINS.
+# Shared row projection (list + detail): every column carries an explicit
+# alias and _row()/_detail_row() read by name (dict_row cursor) — no
+# positional decoding, so inserting/reordering a column here can't silently
+# shift a downstream reader. Requires _ROW_JOINS.
 _ROW_SELECT = f"""
-    SELECT l.cl_post_id, l.title, l.price, l.beds, l.baths::float, l.sqft,
-           n.name AS neighborhood, l.posted_at, l.first_seen,
-           {_DOM_EXPR}::int AS days_on_market, l.url, l.concessions,
+    SELECT l.cl_post_id AS cl_post_id, l.title AS title, l.price AS price,
+           l.beds AS beds, l.baths::float AS baths, l.sqft AS sqft,
+           n.name AS neighborhood, l.posted_at AS posted_at,
+           l.first_seen AS first_seen,
+           {_DOM_EXPR}::int AS days_on_market, l.url AS url,
+           l.concessions AS concessions,
            {_VS_MARKET_EXPR} AS vs_market,
            COALESCE(c.n, city.n)::int AS comp_count,
            CASE WHEN cu.price < cu.prev THEN cu.price - cu.prev END AS cut_amount,
@@ -1027,7 +1031,7 @@ _ROW_SELECT = f"""
            CASE WHEN cu.price < cu.prev THEN cu.observed_at END AS cut_since,
            COALESCE(g.repost_count, 1)::int AS repost_count,
            {_START} AS group_first_seen,
-           l.attrs, l.delisted_at,
+           l.attrs AS attrs, l.delisted_at AS delisted_at,
            {_TOTAL_CUT_PCT} AS total_cut_pct,
            (COALESCE(c.n, city.n) IS NULL
              OR COALESCE(c.min_price, city.min_price)
@@ -1037,40 +1041,41 @@ _ROW_SELECT = f"""
 """
 
 
-def _row(r: tuple) -> dict:
-    """Map a _ROW_SELECT tuple to the bulk Listing shape (no title/url — see
-    schemas.Listing). final_price/total_cut_pct are surfaced only for delisted
-    rows (a "final" price is meaningless while active); delisted_at is the raw
-    column (null on actives)."""
-    delisted = r[20]
+def _row(r: dict) -> dict:
+    """Map a _ROW_SELECT dict_row to the bulk Listing shape (no title/url —
+    see schemas.Listing). final_price/total_cut_pct are surfaced only for
+    delisted rows (a "final" price is meaningless while active); delisted_at
+    is the raw column (null on actives)."""
+    delisted = r["delisted_at"]
     return {
-        "cl_post_id": r[0], "price": r[2], "beds": r[3],
-        "baths": r[4], "sqft": r[5], "neighborhood": r[6], "posted_at": r[7],
-        "first_seen": r[8], "days_on_market": r[9],
-        "concessions": r[11], "vs_market": r[12],
-        "comp_count": r[13] if r[12] is not None else None,
+        "cl_post_id": r["cl_post_id"], "price": r["price"], "beds": r["beds"],
+        "baths": r["baths"], "sqft": r["sqft"], "neighborhood": r["neighborhood"],
+        "posted_at": r["posted_at"], "first_seen": r["first_seen"],
+        "days_on_market": r["days_on_market"],
+        "concessions": r["concessions"], "vs_market": r["vs_market"],
+        "comp_count": r["comp_count"] if r["vs_market"] is not None else None,
         # Low-confidence caveat for vs_market: thin (< COMP_MIN_SAMPLE, comp_count
         # None) OR zero price spread (a vs-market rank over one price point is
         # meaningless even though the number still computes).
-        "comps_degenerate": r[22],
+        "comps_degenerate": r["comps_degenerate"],
         # True when the hood x beds bucket was too thin and vs_market/comp_count
         # fell back to the citywide-by-beds tier (V1 comp fallback ladder) — the
         # UI must label this read as a wider, neighborhood-blind comparison.
-        "vs_market_citywide": bool(r[23]),
-        "price_cut": ({"amount": r[14], "pct": r[15], "since": r[16]}
-                      if r[14] is not None else None),
-        "repost_count": r[17], "group_first_seen": r[18],
-        "amenities": _amenities(r[19]),
+        "vs_market_citywide": bool(r["vs_market_citywide"]),
+        "price_cut": ({"amount": r["cut_amount"], "pct": r["cut_pct"], "since": r["cut_since"]}
+                      if r["cut_amount"] is not None else None),
+        "repost_count": r["repost_count"], "group_first_seen": r["group_first_seen"],
+        "amenities": _amenities(r["attrs"]),
         "delisted_at": delisted,
-        "final_price": r[2] if delisted is not None else None,
-        "total_cut_pct": r[21] if delisted is not None else None,
+        "final_price": r["price"] if delisted is not None else None,
+        "total_cut_pct": r["total_cut_pct"] if delisted is not None else None,
     }
 
 
-def _detail_row(r: tuple) -> dict:
+def _detail_row(r: dict) -> dict:
     """_row() plus title/url — the single-listing detail shape (schemas.
     ListingDetail). Only the detail endpoint may surface these."""
-    return {**_row(r), "title": r[1], "url": r[10]}
+    return {**_row(r), "title": r["title"], "url": r["url"]}
 
 
 def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
@@ -1175,15 +1180,16 @@ def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
         # Row decoration for exactly this page: cuts/ph re-scoped to page_ids
         # (see _page_ctes) so their price_history passes run over ~page_size
         # rows, not the whole table.
-        rows = conn.execute(
-            f"""
-            {_page_ctes('page_ids')}
-            {_ROW_SELECT}
-            WHERE l.cl_post_id = ANY(%(page_ids)s)
-            ORDER BY {order}, l.cl_post_id
-            """,
-            {**params, "page_ids": page_ids},
-        ).fetchall()
+        with conn.cursor(row_factory=dict_row) as cur:
+            rows = cur.execute(
+                f"""
+                {_page_ctes('page_ids')}
+                {_ROW_SELECT}
+                WHERE l.cl_post_id = ANY(%(page_ids)s)
+                ORDER BY {order}, l.cl_post_id
+                """,
+                {**params, "page_ids": page_ids},
+            ).fetchall()
     return {"data": [_row(r) for r in rows], "page": page, "total": total}
 
 
@@ -1192,11 +1198,12 @@ def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
 def listing_detail(conn: psycopg.Connection, cl_post_id: int) -> dict | None:
     """Per-listing intelligence for active OR delisted listings. None → 404
     (unknown or rejected ids are never in `listings`)."""
-    row = conn.execute(
-        f"{_CTES} {_ROW_SELECT} WHERE l.cl_post_id = %(pid)s AND {NOT_HIDDEN_SQL}",
-        {"pid": cl_post_id, "comp_min": COMP_MIN_SAMPLE,
-         "city_min": COMP_CITYWIDE_MIN_SAMPLE},
-    ).fetchone()
+    with conn.cursor(row_factory=dict_row) as cur:
+        row = cur.execute(
+            f"{_CTES} {_ROW_SELECT} WHERE l.cl_post_id = %(pid)s AND {NOT_HIDDEN_SQL}",
+            {"pid": cl_post_id, "comp_min": COMP_MIN_SAMPLE,
+             "city_min": COMP_CITYWIDE_MIN_SAMPLE},
+        ).fetchone()
     if row is None:  # unknown, rejected, or hidden
         return None
     listing = _detail_row(row)

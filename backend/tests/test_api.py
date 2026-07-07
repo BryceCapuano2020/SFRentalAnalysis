@@ -823,6 +823,25 @@ def test_listings_sort_and_filters(db):
     assert priced["total"] == 1 and priced["data"][0]["cl_post_id"] == 3
 
 
+def test_listings_row_fields_not_cross_wired(db):
+    # Regression guard for the _ROW_SELECT decoder: beds/sqft are both ints,
+    # so a positional swap in _row()/_detail_row() wouldn't raise a type error
+    # — it would silently mislabel data. Assert each column lands on its own
+    # meaning, not another same-typed column's.
+    h = hoods(db)[0]
+    ins(db, 1, h, price=2222, beds=3, sqft=444, seen=1)
+    ins(db, 2, h, price=5555, beds=1, sqft=777, seen=1)
+    db.commit()
+
+    rows = {d["cl_post_id"]: d for d in client.get(
+        "/api/listings", params={"status": "all"}).json()["data"]}
+    assert (rows[1]["price"], rows[1]["beds"], rows[1]["sqft"]) == (2222, 3, 444)
+    assert (rows[2]["price"], rows[2]["beds"], rows[2]["sqft"]) == (5555, 1, 777)
+
+    detail = client.get("/api/listings/1").json()["listing"]
+    assert (detail["price"], detail["beds"], detail["sqft"]) == (2222, 3, 444)
+
+
 def test_listings_beds_filter_matches_5_plus_bucket(db):
     h = hoods(db)[0]
     ins(db, 1, h, beds=4, price=4000, seen=1)
