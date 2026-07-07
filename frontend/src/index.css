@@ -129,7 +129,7 @@ a:hover {
   color: var(--ink);
 }
 
-/* Mobile nav toggle — hidden on desktop; shown + positioned in the ≤760px
+/* Mobile nav toggle — hidden on desktop; shown + positioned in the ≤880px
    breakpoint below, where it replaces the inline .nav row with a dropdown. */
 .nav-toggle {
   display: none;
@@ -178,6 +178,13 @@ a:hover {
 
 .topbar-right {
   margin-left: auto;
+  /* Flex items default to min-width:auto (their content's intrinsic width),
+     which blocks shrinking and can push .topbar wider than the viewport —
+     e.g. the degraded-run freshness chip is long enough to overflow well
+     before the nav-collapse breakpoint below. min-width:0 lets it shrink;
+     overflow:hidden clips instead of blowing out the row. */
+  min-width: 0;
+  overflow: hidden;
 }
 
 .content {
@@ -1319,9 +1326,13 @@ tbody tr:hover {
 
 /* Topbar collapses below the nav breakpoint: the six links move into a
    toggleable dropdown (.nav-toggle above), and only the status dot remains
-   as the health signal. 760px clears the dead zone the old 600px cutoff left
-   behind — the inline nav needs ~753px to fit without wrapping/overflowing. */
-@media (max-width: 760px) {
+   as the health signal. The inline topbar (brand + 6 links + freshness chip,
+   wider still with the MOCK DATA badge) needs ~817px to fit without
+   overflowing; 880px clears that with headroom so the freshness chip isn't
+   visibly clipped right at the boundary (.topbar-right's overflow:hidden
+   above is the last-resort safety net, e.g. for the rarer multi-chip
+   degraded-run state, not the primary fit mechanism). */
+@media (max-width: 880px) {
   .topbar {
     flex-wrap: wrap;
     height: auto;
