@@ -16,7 +16,7 @@ Status: founding design. Decisions below are settled; this doc specifies them.
 - Fresh-on-scrape "real-time": scraper every ~2h; dashboard shows "updated N min ago".
 - Two-stage scam gate at ingest; scam listings never persisted.
 - Analytics: price trends, neighborhood comparison, days-on-market/velocity,
-  inventory by beds, rent-distribution histograms, price-cut & repost tracking,
+  inventory by beds, rent-distribution histograms, repost tracking,
   scam-rate trend.
 - Neighborhood filtering via dropdown (normalized + polygon-validated).
 - Filterable listing browser linking to Craigslist posts.
@@ -138,7 +138,7 @@ the scrape (scraper/client.py `PoliteClient`).
 post id. Signature = geohash(lat/lng, ~7 chars ≈ 150m) + simhash(title+body).
 On persist, match new listing against recent (≤90d) delisted listings within
 signature distance; on hit, share `repost_group_id`. Enables true
-time-on-market (chained across reposts) and price-cut tracking.
+time-on-market chained across reposts.
 
 **Lifecycle.** `first_seen` on insert; `last_seen` every cycle present.
 `delisted_at` when missing N=3 consecutive cycles or detail page returns
@@ -526,7 +526,7 @@ Small surface. JSON, read-only (writes come only from the scraper).
 | `/api/stats/velocity` | `hood`, `beds` | days-on-market distribution, median DOM |
 | `/api/stats/distribution` | `hood`, `beds`, `window` | rent histogram buckets |
 | `/api/stats/inventory` | `hood` | active counts by beds |
-| `/api/stats/price-cuts` | `window` | reposts/price-cut events, avg cut % |
+| `/api/stats/reposts` | `window` | daily repost events |
 | `/api/stats/scam-rate` | `window` | rejected/(rejected+accepted) per day, by stage |
 | `/api/listings` | `hood`, `beds`, `min_price`, `max_price`, `min_sqft`, `active`, `sort`, `page` | paginated clean listings |
 | `/api/meta/last-run` | — | last scrape_runs row → powers "updated N min ago" + health |
@@ -631,7 +631,7 @@ everywhere, with no exception, as a hard product invariant.
 - **M3 — Dashboard UI:** React app, trend/comparison/velocity/distribution
   charts, filters, listings table, freshness/health.
 - **M4 — Lifecycle/repost polish:** delist detection tuning, repost chaining,
-  price-cut & scam-rate analytics.
+  scam-rate analytics.
 - **Future:** map-draw geo filtering (PostGIS + ECharts maps), more subareas,
   alerting/notifications.
 
@@ -650,8 +650,8 @@ sample size, and thin data renders honestly rather than faking confidence.
   banner.
 - `/gone` — recently-delisted archive feed (`/listings?status=delisted`),
   carrying `delisted_at`/`final_price`/`total_cut_pct`.
-- Dashboard **Negotiation Climate** section: time-to-delist, cut watch,
-  biggest active cuts (rows link to `/listing/:id`).
+- Dashboard **Negotiation Climate** section: time-to-delist, by beds and by
+  neighborhood.
 
 **Honest-data policy.** Sample size `n` shown wherever a statistic appears;
 thin buckets dimmed, not dropped; a delisting is **never** reported as a
