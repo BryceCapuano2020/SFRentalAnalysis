@@ -8,6 +8,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { vi } from 'vitest';
 import { NegotiationClimate } from './NegotiationClimate';
 import type { NegotiationResponse } from '../api/types';
+import { DOM_CAVEAT, DOM_CAVEAT_SHORT } from '../utils/copy';
 
 const { useNegotiation } = vi.hoisted(() => ({ useNegotiation: vi.fn() }));
 vi.mock('../api/queries', () => ({ useNegotiation }));
@@ -50,5 +51,18 @@ describe('NegotiationClimate cold-start framing', () => {
     useNegotiation.mockReturnValue({ data: full, isLoading: false, isError: false });
     renderNeg();
     expect(screen.queryByText(/tracking since launch/i)).toBeNull();
+  });
+});
+
+// Caveat-fatigue guard: the by-beds and by-hood cards both surface the
+// days-on-market understatement caveat, but only the first should state it
+// in full — the second must point back to it instead of repeating the
+// paragraph (Methodology stays the canonical full explanation).
+describe('NegotiationClimate DOM caveat consolidation', () => {
+  it('states the full caveat once and the short pointer once, not twice', () => {
+    useNegotiation.mockReturnValue({ data: empty, isLoading: false, isError: false });
+    renderNeg();
+    expect(screen.getAllByText(DOM_CAVEAT).length).toBe(1);
+    expect(screen.getAllByText(DOM_CAVEAT_SHORT).length).toBe(1);
   });
 });

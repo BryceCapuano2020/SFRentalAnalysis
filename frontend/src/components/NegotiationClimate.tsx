@@ -13,7 +13,7 @@ import { InfoTip } from './InfoTip';
 import { AsyncState, Card } from './ui';
 import { useNegotiation } from '../api/queries';
 import { useFilters } from '../state/filters';
-import { SINCE_LAUNCH } from '../utils/copy';
+import { DOM_CAVEAT, DOM_CAVEAT_SHORT, SINCE_LAUNCH } from '../utils/copy';
 import type {
   NegotiationActiveCut,
   NegotiationBedsBucket,
@@ -55,10 +55,7 @@ export function NegotiationClimate() {
             <>
               median days before delisting · bar length √-scaled
               <InfoTip label="Why might this run low?" to="/methodology">
-                Only counts listings that have already delisted —
-                still-active ones aren&apos;t included, understating typical
-                time-to-rent. Scraping gaps can also stretch a listing&apos;s
-                apparent days on market.
+                {DOM_CAVEAT}
               </InfoTip>
             </>
           }
@@ -82,10 +79,7 @@ export function NegotiationClimate() {
             <>
               top areas by sample · median days · bar length √-scaled
               <InfoTip label="Why might this run low?" to="/methodology">
-                Only counts listings that have already delisted —
-                still-active ones aren&apos;t included, understating typical
-                time-to-rent. Scraping gaps can also stretch a listing&apos;s
-                apparent days on market.
+                {DOM_CAVEAT_SHORT}
               </InfoTip>
             </>
           }

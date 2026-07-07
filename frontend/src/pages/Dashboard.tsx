@@ -32,7 +32,7 @@ import {
   useVelocity,
 } from '../api/queries';
 import { useFilters } from '../state/filters';
-import { SINCE_LAUNCH } from '../utils/copy';
+import { DOM_CAVEAT, DOM_CAVEAT_SHORT, SINCE_LAUNCH } from '../utils/copy';
 import { fmtInt, fmtPct, fmtUsd } from '../utils/format';
 import { bedsLabel } from '../utils/format';
 
@@ -160,10 +160,7 @@ export function Dashboard() {
                   <>
                     {domSub}
                     <InfoTip label="Why might this run low?" to="/methodology">
-                      Only counts listings that have already delisted —
-                      still-active ones aren&apos;t included, understating
-                      typical time-to-rent. Scraping gaps can also stretch a
-                      listing&apos;s apparent days on market.
+                      {DOM_CAVEAT}
                     </InfoTip>
                   </>
                 }
@@ -309,10 +306,7 @@ export function Dashboard() {
                     ? 'median < 7d on market'
                     : `median ${medianDom}d on market`}
                 <InfoTip label="Why might this run low?" to="/methodology">
-                  Only counts listings that have already delisted —
-                  still-active ones aren&apos;t included, understating
-                  typical time-to-rent. Scraping gaps can also stretch a
-                  listing&apos;s apparent days on market.
+                  {DOM_CAVEAT_SHORT}
                 </InfoTip>
               </>
             }
