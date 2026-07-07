@@ -6,9 +6,9 @@ import { hasWow, hoodHref, sortStats, NeighborhoodTable } from './NeighborhoodTa
 import type { NeighborhoodStat } from '../api/types';
 
 const rows: NeighborhoodStat[] = [
-  { neighborhood_id: 1, name: 'Bravo', median_rent: 3000, median_ppsf: 5, inventory: 10, wow_change: 0.01 },
-  { neighborhood_id: 2, name: 'Alpha', median_rent: 4000, median_ppsf: 6, inventory: 5, wow_change: -0.02 },
-  { neighborhood_id: 3, name: 'Charlie', median_rent: null, median_ppsf: 4, inventory: 20, wow_change: null },
+  { neighborhood_id: 1, name: 'Bravo', median_rent: 3000, median_ppsf: 5, inventory: 10, wow_change: 0.01, n_this_week: 8, n_last_week: 9 },
+  { neighborhood_id: 2, name: 'Alpha', median_rent: 4000, median_ppsf: 6, inventory: 5, wow_change: -0.02, n_this_week: 6, n_last_week: 7 },
+  { neighborhood_id: 3, name: 'Charlie', median_rent: null, median_ppsf: 4, inventory: 20, wow_change: null, n_this_week: 0, n_last_week: 0 },
 ];
 
 describe('sortStats', () => {
@@ -73,5 +73,45 @@ describe('sortable headers', () => {
     fireEvent.keyDown(name, { key: 'Enter' });
     expect(name.getAttribute('aria-sort')).toBe('ascending');
     expect(rent.getAttribute('aria-sort')).toBe('none');
+  });
+});
+
+// WoW must be gated/labeled per-weekly-bucket (n_this_week/n_last_week), not
+// total inventory — mirrors the median_rent/$/sqft thin-sample dimming
+// pattern but keyed on a different pair of counts.
+describe('WoW cell thin-sample dimming', () => {
+  const wowRows: NeighborhoodStat[] = [
+    // Ample: both weeks >= THIN_SAMPLE(5) — shown, undimmed.
+    { neighborhood_id: 10, name: 'Delta', median_rent: 3000, median_ppsf: 5, inventory: 20, wow_change: 0.04, n_this_week: 8, n_last_week: 9 },
+    // Marginal: backend rendered a value (both weeks >= its floor of 3) but
+    // below the frontend's THIN_SAMPLE(5) dimming bar — shown, dimmed.
+    { neighborhood_id: 11, name: 'Echo', median_rent: 3200, median_ppsf: 5, inventory: 20, wow_change: 0.03, n_this_week: 3, n_last_week: 4 },
+    // Thin: backend suppressed (n=1 each, below its own floor) — hidden (—), dimmed.
+    { neighborhood_id: 12, name: 'Foxtrot', median_rent: 3400, median_ppsf: 5, inventory: 20, wow_change: null, n_this_week: 1, n_last_week: 1 },
+  ];
+
+  it('shows an undimmed WoW cell with an n tooltip when both weekly buckets are ample', () => {
+    render(createElement(MemoryRouter, null, createElement(NeighborhoodTable, { rows: wowRows })));
+    const td = screen.getByText('+4.0%').closest('td');
+    expect(td?.getAttribute('title')).toBe('new listings: this week n=8, last week n=9');
+    expect(td?.getAttribute('style') ?? '').not.toContain('faint');
+  });
+
+  it('dims a rendered WoW value when either weekly bucket is below the thin-sample bar', () => {
+    render(createElement(MemoryRouter, null, createElement(NeighborhoodTable, { rows: wowRows })));
+    const td = screen.getByText('+3.0%').closest('td');
+    expect(td?.getAttribute('title')).toBe(
+      'thin sample (new listings: this week n=3, last week n=4)',
+    );
+    expect(td?.getAttribute('style') ?? '').toContain('faint');
+  });
+
+  it('dims and captions a backend-suppressed (null) WoW cell with the thin counts', () => {
+    render(createElement(MemoryRouter, null, createElement(NeighborhoodTable, { rows: wowRows })));
+    const td = screen.getByText('—').closest('td');
+    expect(td?.getAttribute('title')).toBe(
+      'thin sample (new listings: this week n=1, last week n=1)',
+    );
+    expect(td?.getAttribute('style') ?? '').toContain('faint');
   });
 });

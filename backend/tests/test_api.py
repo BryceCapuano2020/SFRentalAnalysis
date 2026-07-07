@@ -161,23 +161,77 @@ def test_trends_buckets_by_pacific_day_not_utc_day(db):
 # --- neighborhoods (matview snapshot + WoW) -------------------------------
 
 def test_neighborhood_stats_snapshot_and_wow(db):
-    # n=3, at NEIGHBORHOOD_MIN_SAMPLE — medians/wow render. A third listing is
-    # added (vs the old n=2 fixture, now suppressed at floor=3) outside both wow
-    # windows (>14d) so it only bumps inventory, leaving median_rent/wow_change
-    # over the original two-listing windows unchanged.
+    # 3 distinct units per weekly bucket — at NEIGHBORHOOD_WOW_MIN_SAMPLE, so
+    # the delta renders. median_rent is the STANDING active-inventory median
+    # over all 6 (a different, wider population than the two 3-unit WoW
+    # buckets it sits beside — that's the point being fixed here).
     h = hoods(db)[1]
-    ins(db, 1, h, price=2000, beds=1, sqft=1000, seen=10)  # last week
-    ins(db, 2, h, price=3000, beds=1, sqft=1000, seen=3)   # this week
-    ins(db, 3, h, price=5000, beds=1, sqft=1000, seen=30)  # outside wow windows
+    for i, price in enumerate((1000, 2000, 3000)):        # last week
+        ins(db, 1 + i, h, price=price, beds=1, sqft=1000, seen=10)
+    for i, price in enumerate((2000, 3000, 4000)):        # this week
+        ins(db, 10 + i, h, price=price, beds=1, sqft=1000, seen=3)
     db.commit()
     refresh_matviews()
 
     rows = client.get("/api/stats/neighborhoods").json()
     row = next(r for r in rows if r["neighborhood_id"] == h)
-    assert row["inventory"] == 3
-    assert row["median_rent"] == 3000          # median of {2000, 3000, 5000}
+    assert row["inventory"] == 6
+    assert row["median_rent"] == 2500          # percentile_cont(0.5) over all 6
     assert row["median_ppsf"] is not None
-    assert row["wow_change"] == 0.5            # (3000-2000)/2000, unaffected by 3rd listing
+    assert row["n_this_week"] == 3
+    assert row["n_last_week"] == 3
+    assert row["wow_change"] == 0.5            # (3000-2000)/2000, deduped medians
+
+
+def test_neighborhood_stats_wow_suppressed_thin_weekly_bucket(db):
+    # Total active inventory is well above NEIGHBORHOOD_MIN_SAMPLE (4 >= 3),
+    # so median_rent renders — but this week and last week each saw exactly
+    # ONE new listing. A WoW from n=1 vs n=1 is noise regardless of how big
+    # total inventory is; the gate must key on the weekly buckets, not `inv`.
+    h = hoods(db)[0]
+    ins(db, 60, h, price=4000, beds=1, sqft=1000, seen=30)   # outside both windows
+    ins(db, 61, h, price=4200, beds=1, sqft=1000, seen=60)   # outside both windows
+    ins(db, 62, h, price=2000, beds=1, sqft=1000, seen=10)   # last week, n=1
+    ins(db, 63, h, price=3000, beds=1, sqft=1000, seen=3)    # this week, n=1
+    db.commit()
+    refresh_matviews()
+
+    rows = client.get("/api/stats/neighborhoods").json()
+    row = next(r for r in rows if r["neighborhood_id"] == h)
+    assert row["inventory"] == 4
+    assert row["median_rent"] is not None
+    assert row["n_this_week"] == 1
+    assert row["n_last_week"] == 1
+    assert row["wow_change"] is None
+
+
+def test_neighborhood_stats_wow_dedup_basis_repost_farm(db):
+    # A repost farm flooding THIS week must not (a) skew the WoW median toward
+    # its own price or (b) fake its way past the per-window sample gate by
+    # having its dupes count as separate "new listings" — both counts and the
+    # median must sit on the same one-row-per-physical-unit basis as
+    # median_rent (comps.dedupe_units_sql).
+    import uuid
+    h = hoods(db)[2]
+    g = uuid.uuid4()
+    # last week: 3 distinct units, no farm — median 2000
+    for i, price in enumerate((2000, 2000, 2000)):
+        ins(db, 70 + i, h, price=price, beds=1, sqft=1000, seen=10)
+    # this week: a 5-post repost farm (1 physical unit, all @ 9000) + 2
+    # distinct units @ 3000 — undeduped that's 7 rows (median 9000, n=7);
+    # deduped it's 3 units {9000, 3000, 3000} (median 3000, n=3).
+    for i in range(5):
+        ins(db, 80 + i, h, price=9000, beds=1, sqft=1000, seen=3, repost_group=g)
+    ins(db, 90, h, price=3000, beds=1, sqft=1000, seen=3)
+    ins(db, 91, h, price=3000, beds=1, sqft=1000, seen=3)
+    db.commit()
+    refresh_matviews()
+
+    rows = client.get("/api/stats/neighborhoods").json()
+    row = next(r for r in rows if r["neighborhood_id"] == h)
+    assert row["n_this_week"] == 3             # farm collapsed to 1 unit, not 5
+    assert row["n_last_week"] == 3
+    assert row["wow_change"] == 0.5            # (3000-2000)/2000, not (9000-2000)/2000
 
 
 def test_neighborhood_stats_collapses_repost_group_to_one_unit(db):
@@ -203,9 +257,10 @@ def test_neighborhood_stats_collapses_repost_group_to_one_unit(db):
 
 
 def test_neighborhood_stats_suppressed_below_min_sample(db):
-    # n=1, below NEIGHBORHOOD_MIN_SAMPLE (3) — medians/wow are noise at this
-    # sample size and must be null, but the row still appears with true inventory
-    # so the neighborhood isn't dropped from the map/table.
+    # n=1, below NEIGHBORHOOD_MIN_SAMPLE (3) — medians are noise at this
+    # sample size and must be null, but the row still appears with true
+    # inventory so the neighborhood isn't dropped from the map/table. WoW is
+    # separately suppressed here since its own per-window n (1) is thin too.
     h = hoods(db)[2]
     ins(db, 4, h, price=2500, beds=1, sqft=1000, seen=3)
     db.commit()
@@ -216,6 +271,8 @@ def test_neighborhood_stats_suppressed_below_min_sample(db):
     assert row["inventory"] == 1
     assert row["median_rent"] is None
     assert row["median_ppsf"] is None
+    assert row["n_this_week"] == 1
+    assert row["n_last_week"] == 0
     assert row["wow_change"] is None
 
 

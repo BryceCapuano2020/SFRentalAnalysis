@@ -116,17 +116,27 @@ export const mockClient: ApiClient = {
   },
 
   async neighborhoodStats(): Promise<NeighborhoodStatsResponse> {
-    const stats: NeighborhoodStat[] = NEIGHBORHOODS.map((n) => {
+    // WOW_MIN_SAMPLE mirrors the backend gate (queries.NEIGHBORHOOD_WOW_MIN_
+    // SAMPLE): below it in EITHER weekly bucket, wow_change is suppressed.
+    // The first neighborhood is forced thin so both the shown and suppressed
+    // states are exercised regardless of the rng draw.
+    const WOW_MIN_SAMPLE = 3;
+    const stats: NeighborhoodStat[] = NEIGHBORHOODS.map((n, i) => {
       const rand = rng(n.id * 31);
       const median = medianRent(n.id, 1, 0);
       const ppsf = +(median / (720 + rand() * 260)).toFixed(2);
+      const nThisWeek = i === 0 ? 1 : Math.round(2 + rand() * 8);
+      const nLastWeek = i === 0 ? 1 : Math.round(2 + rand() * 8);
+      const thin = nThisWeek < WOW_MIN_SAMPLE || nLastWeek < WOW_MIN_SAMPLE;
       return {
         neighborhood_id: n.id,
         name: n.name,
         median_rent: median,
         median_ppsf: ppsf,
         inventory: Math.round(8 + rand() * 60),
-        wow_change: +((rand() - 0.5) * 0.08).toFixed(4),
+        wow_change: thin ? null : +((rand() - 0.5) * 0.08).toFixed(4),
+        n_this_week: nThisWeek,
+        n_last_week: nLastWeek,
       };
     });
     return delay(stats);

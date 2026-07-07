@@ -17,12 +17,19 @@ type Key = keyof Pick<
   'name' | 'median_rent' | 'median_ppsf' | 'inventory' | 'wow_change'
 >;
 
-const COLS: { key: Key; label: string; num: boolean }[] = [
+const COLS: { key: Key; label: string; num: boolean; title?: string }[] = [
   { key: 'name', label: 'Neighborhood', num: false },
   { key: 'median_rent', label: 'Median rent', num: true },
   { key: 'median_ppsf', label: '$/sqft', num: true },
   { key: 'inventory', label: 'Inventory', num: true },
-  { key: 'wow_change', label: 'WoW', num: true },
+  {
+    key: 'wow_change', label: 'WoW', num: true,
+    // Deliberately NOT "change in the median rent at left": that's the
+    // standing active-inventory median, while WoW tracks a narrower,
+    // different population (this week's vs last week's newly-listed asking
+    // prices) — see api/types.ts NeighborhoodStat.wow_change.
+    title: 'Week-over-week change in the median asking price of newly-listed units',
+  },
 ];
 
 // WoW has data only once a prior week exists; until then every value is null
@@ -56,6 +63,20 @@ const thinCell = (thin: boolean) =>
   thin
     ? { style: { color: 'var(--faint)' }, title: 'thin sample (n < 5)' }
     : {};
+
+// WoW dimming: same THIN_SAMPLE bar as median_rent/$/sqft, applied to EACH
+// weekly bucket (not total inventory — see api/types.ts NeighborhoodStat).
+// The backend already hard-suppresses (wow_change: null) below its own,
+// lower floor (NEIGHBORHOOD_WOW_MIN_SAMPLE); this dims the marginal band
+// between that floor and THIN_SAMPLE where a value still renders but rests on
+// a thin count, and always surfaces the n's so the reason is legible.
+const wowCell = (r: NeighborhoodStat) => {
+  const thin = r.n_this_week < THIN_SAMPLE || r.n_last_week < THIN_SAMPLE;
+  const title = thin
+    ? `thin sample (new listings: this week n=${r.n_this_week}, last week n=${r.n_last_week})`
+    : `new listings: this week n=${r.n_this_week}, last week n=${r.n_last_week}`;
+  return thin ? { style: { color: 'var(--faint)' }, title } : { title };
+};
 
 export function NeighborhoodTable({
   rows,
@@ -101,6 +122,7 @@ export function NeighborhoodTable({
                     onSort(c.key);
                   }
                 }}
+                title={c.title}
               >
                 {c.label}
                 {key === c.key && (
@@ -155,6 +177,7 @@ export function NeighborhoodTable({
                           ? 'delta-up'
                           : 'delta-down'
                     }`}
+                    {...wowCell(r)}
                   >
                     {fmtDelta(r.wow_change)}
                   </td>

@@ -52,7 +52,12 @@ export interface NeighborhoodStat {
   median_rent: number | null;
   median_ppsf: number | null;
   inventory: number;
+  // WoW change in the median ASKING PRICE OF NEWLY-LISTED units (deduped,
+  // gated on n_this_week/n_last_week each) — NOT the WoW change of
+  // median_rent above, which is the standing active-inventory median.
   wow_change: number | null; // fraction, e.g. 0.03 = +3%
+  n_this_week: number;
+  n_last_week: number;
 }
 
 export type NeighborhoodStatsResponse = NeighborhoodStat[];

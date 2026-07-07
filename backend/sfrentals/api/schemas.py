@@ -33,7 +33,13 @@ class NeighborhoodStat(BaseModel):
     median_rent: int | None
     median_ppsf: float | None
     inventory: int
+    # wow_change: WoW change in the median ASKING PRICE OF NEWLY-LISTED units
+    # (deduped, gated on n_this_week/n_last_week each) — NOT the WoW change of
+    # median_rent above, which is the standing active-inventory median. See
+    # queries.neighborhood_stats for why the two quantities differ.
     wow_change: float | None
+    n_this_week: int
+    n_last_week: int
 
 
 class VelocityBucket(BaseModel):

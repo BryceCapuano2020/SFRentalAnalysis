@@ -234,47 +234,82 @@ def trends(conn: psycopg.Connection, hood: int | None, beds: int | None,
     return {"series": [{"beds": b, "points": pts} for b, pts in sorted(series.items())]}
 
 
-# A median (and its WoW delta) from fewer than this many active listings is
-# noise, not a neighborhood statistic — mirrors the comps sample-honesty
-# discipline (COMP_MIN_SAMPLE) applied here to the neighborhood snapshot.
+# A median from fewer than this many active listings is noise, not a
+# neighborhood statistic — mirrors the comps sample-honesty discipline
+# (COMP_MIN_SAMPLE) applied here to the neighborhood snapshot.
 NEIGHBORHOOD_MIN_SAMPLE = 3
+
+# WoW must be gated on the size of EACH weekly bucket, not on total active
+# inventory (a hood can carry plenty of standing inventory while this week and
+# last week each saw only a single new listing — that delta is n=1 vs n=1
+# noise regardless of how big `inventory` is). Same floor as
+# NEIGHBORHOOD_MIN_SAMPLE, named separately since it gates a different
+# quantity (new-listing count in a 7-day window, not standing inventory).
+NEIGHBORHOOD_WOW_MIN_SAMPLE = 3
+
+# WoW basis: mirrors trends()'s windowed-history convention (first_seen-gated,
+# not restricted to currently-active rows — a listing later delisted still
+# counts as "newly seen last week") but this is deliberately NOT the same
+# population as mv_neighborhood_stats.median_rent (the STANDING active-
+# inventory median). A true standing-median-as-of-last-week delta would need a
+# point-in-time price lookup per listing (price_history joined at the
+# snapshot instant, since listings.price is the current/latest observed
+# price, not the price at any earlier instant) — not reconstructable from
+# stored aggregates without a materially bigger query. So WoW here is the
+# honest quantity the data actually supports: the week-over-week change in the
+# median ASKING PRICE OF NEWLY-LISTED units, deduped onto the SAME
+# repost-collapse basis as every other median in this codebase
+# (comps.dedupe_units_sql), gated on the size of EACH weekly bucket. The
+# API/UI label this accurately rather than implying it tracks the standing
+# median beside it.
+_WOW_IS_THIS_WEEK_SQL = "first_seen >= now() - interval '7 days'"
 
 
 def neighborhood_stats(conn: psycopg.Connection) -> list[dict]:
+    wow_dedup = comps.dedupe_units_sql(
+        "price IS NOT NULL AND neighborhood_id IS NOT NULL AND hidden_at IS NULL"
+        " AND first_seen >= now() - interval '14 days'",
+        extra_select=f"({_WOW_IS_THIS_WEEK_SQL}) AS is_this_week",
+        extra_group=_WOW_IS_THIS_WEEK_SQL,
+    )
     rows = conn.execute(
-        """
+        f"""
         WITH wow AS (
           SELECT neighborhood_id,
             percentile_cont(0.5) WITHIN GROUP (ORDER BY price)
-              FILTER (WHERE first_seen >= now() - interval '7 days') AS this_week,
+              FILTER (WHERE is_this_week) AS this_week,
+            count(*) FILTER (WHERE is_this_week) AS n_this_week,
             percentile_cont(0.5) WITHIN GROUP (ORDER BY price)
-              FILTER (WHERE first_seen >= now() - interval '14 days'
-                      AND first_seen < now() - interval '7 days') AS last_week
-          FROM listings
-          WHERE price IS NOT NULL AND neighborhood_id IS NOT NULL
-            AND hidden_at IS NULL
+              FILTER (WHERE NOT is_this_week) AS last_week,
+            count(*) FILTER (WHERE NOT is_this_week) AS n_last_week
+          FROM ({wow_dedup}) units
           GROUP BY neighborhood_id
         )
         SELECT n.id, n.name,
                round(s.median_rent)::int AS median_rent,
                round(s.median_ppsf::numeric, 2)::float AS median_ppsf,
                s.inventory,
-               CASE WHEN w.last_week > 0
+               CASE WHEN w.n_this_week >= %(wow_min)s AND w.n_last_week >= %(wow_min)s
+                     AND w.last_week > 0
                  THEN round(((w.this_week - w.last_week) / w.last_week)::numeric, 4)::float
-               END AS wow_change
+               END AS wow_change,
+               COALESCE(w.n_this_week, 0)::int AS n_this_week,
+               COALESCE(w.n_last_week, 0)::int AS n_last_week
         FROM mv_neighborhood_stats s
         JOIN neighborhoods n ON n.id = s.neighborhood_id
         LEFT JOIN wow w ON w.neighborhood_id = s.neighborhood_id
         ORDER BY n.name
-        """
+        """,
+        {"wow_min": NEIGHBORHOOD_WOW_MIN_SAMPLE},
     ).fetchall()
     return [
         {"neighborhood_id": nid, "name": name,
          "median_rent": mr if inv >= NEIGHBORHOOD_MIN_SAMPLE else None,
          "median_ppsf": pp if inv >= NEIGHBORHOOD_MIN_SAMPLE else None,
          "inventory": inv,
-         "wow_change": wow if inv >= NEIGHBORHOOD_MIN_SAMPLE else None}
-        for nid, name, mr, pp, inv, wow in rows
+         "wow_change": wow,
+         "n_this_week": n_this, "n_last_week": n_last}
+        for nid, name, mr, pp, inv, wow, n_this, n_last in rows
     ]
 
 
