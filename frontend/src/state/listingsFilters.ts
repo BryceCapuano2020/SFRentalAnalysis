@@ -65,11 +65,25 @@ export interface ListingFilters {
 const num = (v: string | null): number | undefined =>
   v && /^\d+$/.test(v) ? Number(v) : undefined;
 
+// Max digits a price accepts — plenty for any real SF rent, and tight enough
+// that Number() stays exact so a pasted/hand-edited value can't silently
+// become an imprecise float (filterGuard, toApiFilter both do Number(...)).
+const MAX_PRICE_DIGITS = 7; // up to $9,999,999/mo
+
+// Sanitize a price input to a non-negative integer string: strip everything
+// but digits (kills "-", ".", "e" from negative/decimal/scientific input),
+// cap the length, and drop leading zeros. Used on every keystroke so the
+// input, the URL, and the API filter can never disagree.
+export function sanitizePriceInput(v: string): string {
+  const digits = v.replace(/\D/g, '').slice(0, MAX_PRICE_DIGITS);
+  return digits.replace(/^0+(?=\d)/, '');
+}
+
 export function parseListingFilters(p: URLSearchParams): ListingFilters {
   const flag = (k: string) => p.get(k) === '1';
   const priceRaw = (k: string) => {
     const v = p.get(k);
-    return v && /^\d+$/.test(v) ? v : '';
+    return v && /^\d+$/.test(v) && v.length <= MAX_PRICE_DIGITS ? v : '';
   };
   const sortRaw = p.get('sort') as SortKey | null;
   const htRaw = p.get('htype') as HousingType | null;

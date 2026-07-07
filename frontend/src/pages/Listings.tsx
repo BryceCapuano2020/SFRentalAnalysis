@@ -14,6 +14,7 @@ import {
   HOUSING_TYPES,
   STALE_DOM,
   filterGuard,
+  sanitizePriceInput,
   toApiFilter,
   useListingFilters,
   type SortKey,
@@ -126,8 +127,22 @@ export function Listings() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [debouncedMax]);
 
+  // A deep-linked/stale `hood` id that isn't in the loaded neighborhoods list
+  // must not reach the API — it'd silently show "All" in the select while
+  // still filtering to a hood that can't match anything. Only fall back once
+  // the list has actually loaded and confirmed the id absent; while it's
+  // still loading, assume the id is valid so we don't drop it prematurely.
+  const validHood = useMemo(() => {
+    if (filters.hood == null) return undefined;
+    if (!hoods) return filters.hood;
+    return hoods.some((h) => h.id === filters.hood) ? filters.hood : undefined;
+  }, [filters.hood, hoods]);
+
   const guard = filterGuard(filters);
-  const apiFilter = useMemo(() => toApiFilter(filters), [filters]);
+  const apiFilter = useMemo(
+    () => toApiFilter({ ...filters, hood: validHood }),
+    [filters, validHood],
+  );
   // Skip the request entirely for contradictory selections.
   const { data, isLoading, isError } = useListings(apiFilter, guard === null);
 
@@ -159,7 +174,7 @@ export function Listings() {
           <label htmlFor="l-hood">Neighborhood</label>
           <select
             id="l-hood"
-            value={filters.hood ?? ''}
+            value={validHood ?? ''}
             onChange={(e) =>
               update({ hood: e.target.value ? Number(e.target.value) : undefined })
             }
@@ -213,7 +228,7 @@ export function Listings() {
             type="number"
             placeholder="0"
             value={minDraft}
-            onChange={(e) => setMinDraft(e.target.value)}
+            onChange={(e) => setMinDraft(sanitizePriceInput(e.target.value))}
           />
         </div>
         <div className="field">
@@ -223,7 +238,7 @@ export function Listings() {
             type="number"
             placeholder="Any"
             value={maxDraft}
-            onChange={(e) => setMaxDraft(e.target.value)}
+            onChange={(e) => setMaxDraft(sanitizePriceInput(e.target.value))}
           />
         </div>
         {CHIPS.map(({ key, label }) => (

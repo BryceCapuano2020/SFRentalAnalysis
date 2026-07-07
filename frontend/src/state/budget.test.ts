@@ -24,6 +24,11 @@ describe('parseBudget', () => {
       DEFAULT_BUDGET,
     );
   });
+
+  it('ignores out-of-range beds instead of leaving the select blank', () => {
+    expect(parseBudget(new URLSearchParams('beds=99')).beds).toBeUndefined();
+    expect(parseBudget(new URLSearchParams('beds=5')).beds).toBe(5);
+  });
 });
 
 describe('serializeBudget', () => {

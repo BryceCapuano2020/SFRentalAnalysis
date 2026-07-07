@@ -2,6 +2,7 @@
 // ceiling + optional beds filter. Pure parse/serialize helpers are unit-tested;
 // the hook wires them to the query string like the dashboard filters.
 
+import { BED_OPTIONS } from './filters';
 import { useUrlState } from './useUrlState';
 
 export interface BudgetState {
@@ -19,7 +20,13 @@ export function parseBudget(p: URLSearchParams): BudgetState {
     priceRaw && /^\d+$/.test(priceRaw) && Number(priceRaw) > 0
       ? Number(priceRaw)
       : DEFAULT_BUDGET;
-  const beds = bedsRaw && /^\d+$/.test(bedsRaw) ? Number(bedsRaw) : undefined;
+  // Out-of-range beds (e.g. ?beds=99) would leave the select blank while the
+  // "5+ BR" copy still claims it's active — ignore anything outside the
+  // select's own options instead of passing it through.
+  const beds =
+    bedsRaw && /^\d+$/.test(bedsRaw) && BED_OPTIONS.includes(Number(bedsRaw))
+      ? Number(bedsRaw)
+      : undefined;
   return { maxPrice, beds };
 }
 

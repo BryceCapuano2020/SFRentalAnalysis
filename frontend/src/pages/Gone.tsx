@@ -49,9 +49,19 @@ export function Gone() {
   const { data: hoods } = useNeighborhoods();
   const [params, setParams] = useSearchParams();
 
-  const hood = numParam(params.get('hood'));
+  const hoodRaw = numParam(params.get('hood'));
   const beds = numParam(params.get('beds'));
   const page = Math.max(1, numParam(params.get('page')) ?? 1);
+
+  // Same deep-link guard as Listings: a `hood` id absent from the loaded
+  // neighborhoods list must not reach the API once the list is known, or the
+  // select shows "All" while the query still filters to a dead id. Assume
+  // valid while the list is still loading so a real hood isn't dropped early.
+  const hood = useMemo(() => {
+    if (hoodRaw == null) return undefined;
+    if (!hoods) return hoodRaw;
+    return hoods.some((h) => h.id === hoodRaw) ? hoodRaw : undefined;
+  }, [hoodRaw, hoods]);
 
   // Merge a patch into the URL; any filter change resets to page 1.
   const update = (patch: Record<string, number | undefined>) => {

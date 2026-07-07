@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   filterGuard,
   parseListingFilters,
+  sanitizePriceInput,
   serializeListingFilters,
   toApiFilter,
   type ListingFilters,
@@ -61,6 +62,11 @@ describe('listing filter URL round-trip', () => {
     expect(f.sortKey).toBe('posted');
   });
 
+  it('drops an oversized price value instead of parsing it into a huge number', () => {
+    const f = parseListingFilters(new URLSearchParams('min=12345678901234567890'));
+    expect(f.minPrice).toBe('');
+  });
+
   it('maps UI state onto the API contract', () => {
     const api = toApiFilter({ ...BASE, stale: true, laundry: true, pets: true });
     expect(api.min_dom).toBe(30);
@@ -69,6 +75,24 @@ describe('listing filter URL round-trip', () => {
     expect(api.sort).toBe('-posted');
   });
 
+});
+
+describe('sanitizePriceInput', () => {
+  it('strips negative sign, decimal point, and scientific notation to digits only', () => {
+    expect(sanitizePriceInput('-100')).toBe('100');
+    expect(sanitizePriceInput('12.5')).toBe('125');
+    expect(sanitizePriceInput('1e10')).toBe('110');
+  });
+
+  it('caps length so a pasted string cannot become an imprecise number', () => {
+    expect(sanitizePriceInput('123456789012345')).toBe('1234567');
+  });
+
+  it('drops leading zeros but keeps a lone zero', () => {
+    expect(sanitizePriceInput('0100')).toBe('100');
+    expect(sanitizePriceInput('0')).toBe('0');
+    expect(sanitizePriceInput('')).toBe('');
+  });
 });
 
 describe('filterGuard', () => {

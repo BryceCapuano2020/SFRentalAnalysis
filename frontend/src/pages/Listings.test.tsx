@@ -197,3 +197,33 @@ describe('Listings quick-filter chips', () => {
     expect(drops.getAttribute('aria-pressed')).toBe('false');
   });
 });
+
+// A deep link with a hood id absent from the loaded neighborhoods list must
+// not silently filter to a dead id while the select shows "All".
+describe('Listings stale hood deep link', () => {
+  it('falls back to no hood filter once the neighborhoods list confirms the id is unknown', () => {
+    useNeighborhoods.mockReturnValue({ data: [{ id: 1, name: 'Mission' }] });
+    useListings.mockReturnValue({ data, isLoading: false, isError: false });
+    render(
+      <MemoryRouter initialEntries={['/listings?hood=999999']}>
+        <Listings />
+      </MemoryRouter>,
+    );
+    const select = screen.getByLabelText('Neighborhood') as HTMLSelectElement;
+    expect(select.value).toBe('');
+    const lastCall = useListings.mock.calls.at(-1);
+    expect(lastCall?.[0]).toMatchObject({ hood: undefined });
+  });
+
+  it('keeps a hood id while the neighborhoods list has not loaded yet', () => {
+    useNeighborhoods.mockReturnValue({ data: undefined });
+    useListings.mockReturnValue({ data, isLoading: true, isError: false });
+    render(
+      <MemoryRouter initialEntries={['/listings?hood=4']}>
+        <Listings />
+      </MemoryRouter>,
+    );
+    const lastCall = useListings.mock.calls.at(-1);
+    expect(lastCall?.[0]).toMatchObject({ hood: 4 });
+  });
+});
