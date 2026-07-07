@@ -69,6 +69,9 @@ export function Chart({
     color: PALETTE,
     ...(reducedMotion ? { animation: false } : {}),
     ...option,
+    legend: mergeLegend(option.legend),
+    tooltip: mergeComponent(BASE.tooltip, option.tooltip) as EChartsOption['tooltip'],
+    grid: mergeComponent(BASE.grid, option.grid) as EChartsOption['grid'],
     xAxis: applyAxis(option.xAxis) as EChartsOption['xAxis'],
     yAxis: applyAxis(option.yAxis) as EChartsOption['yAxis'],
   };
@@ -91,4 +94,30 @@ function applyAxis(axis: unknown): unknown {
   if (axis == null) return axis;
   if (Array.isArray(axis)) return axis.map((a) => ({ ...axisCommon, ...a }));
   return { ...axisCommon, ...(axis as object) };
+}
+
+// merge a BASE component (tooltip/grid) into the caller's override — the
+// same one-level pattern as applyAxis, so a builder only needs to specify
+// what differs from BASE instead of redefining the whole component.
+function mergeComponent(base: object, override: unknown): unknown {
+  if (override == null) return base;
+  if (Array.isArray(override)) return override;
+  return { ...base, ...(override as object) };
+}
+
+// legend needs one extra rule beyond mergeComponent: top/bottom are
+// alternative vertical anchors, not additive. BASE pins `top: 0`; a builder
+// that pins `bottom` instead (e.g. supplyOption) means it explicitly wants
+// the other edge, so drop BASE's top rather than stacking both.
+function mergeLegend(override: EChartsOption['legend']): EChartsOption['legend'] {
+  const merged = mergeComponent(BASE.legend, override) as Record<string, unknown>;
+  if (
+    override != null &&
+    !Array.isArray(override) &&
+    'bottom' in override &&
+    !('top' in override)
+  ) {
+    delete merged.top;
+  }
+  return merged as EChartsOption['legend'];
 }

@@ -77,6 +77,11 @@ export function trendOption(res: TrendsResponse): EChartsOption {
   });
   return {
     legend: { data: plottable.map((s) => bedsLabel(s.beds)) },
+    // Up to 6 series wrap to 2 legend rows on a narrow card — BASE.grid's
+    // top (28) only clears one row, so the second row collides with the
+    // topmost y-axis tick. Extra top clearance covers the 2-row case; other
+    // grid edges still inherit from BASE (Chart.tsx deep-merges grid).
+    grid: { top: 56 },
     tooltip: {
       trigger: 'axis',
       valueFormatter: (v) => fmtUsd(v as number),
@@ -215,11 +220,14 @@ export function scamRateOption(res: ScamRateResponse): EChartsOption {
       },
     },
     xAxis: { type: 'category', data: days },
+    // No yAxis.name: the % axis is already self-labeled by its formatter, and
+    // the count axis is unambiguous once the legend (Rule/LLM/Scam rate) is
+    // visible. A name would sit at top:0 too, the same row as the legend —
+    // colliding on narrow cards (see trendOption/legend merge fix above).
     yAxis: [
-      { type: 'value', name: 'rejected' },
+      { type: 'value' },
       {
         type: 'value',
-        name: '%',
         axisLabel: { formatter: (v: number) => `${(v * 100).toFixed(1)}%` },
         splitLine: { show: false },
       },
@@ -285,7 +293,8 @@ export function supplyOption(supply: MarketSupplyPoint[]): EChartsOption {
     // Pinned to the bottom edge with a short swatch — grid.bottom below
     // reserves enough room so it never overlaps the date labels above it
     // (the default legend/grid spacing collided here with 14 categories).
-    legend: { data: ['New', 'Delisted'], bottom: 0, itemHeight: 8 },
+    // itemHeight inherits from BASE.legend (Chart.tsx deep-merges legend).
+    legend: { data: ['New', 'Delisted'], bottom: 0 },
     grid: { left: 40, right: 12, top: 32, bottom: 46, containLabel: true },
     tooltip: {
       trigger: 'axis',
