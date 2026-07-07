@@ -24,10 +24,21 @@ const ROUTE_TITLES: Record<string, string> = {
   '/privacy': 'Privacy',
 };
 
+// Below this width the nav becomes a dropdown overlay instead of an inline
+// row (see .nav-toggle / .nav-open in index.css) — only then does opening it
+// warrant moving/trapping focus. jsdom has no matchMedia, so default to
+// "not mobile" when it's unavailable (tests never open the menu).
+function isMobileNav() {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? window.matchMedia('(max-width: 880px)').matches
+    : false;
+}
+
 export function Layout() {
   const { pathname } = useLocation();
   const [navOpen, setNavOpen] = useState(false);
   const toggleRef = useRef<HTMLButtonElement>(null);
+  const navRef = useRef<HTMLElement>(null);
   const { data: lastRun } = useLastRun();
   const scrapeIntervalHours = lastRun?.scrape_interval_hours ?? DEFAULT_SCRAPE_INTERVAL_HOURS;
 
@@ -38,17 +49,64 @@ export function Layout() {
     setNavOpen(false);
   }, [pathname]);
 
-  // Escape closes the menu and returns focus to the toggle.
+  // On open (mobile only — desktop nav is inline, not an overlay): move
+  // focus into the menu, trap Tab within it, and let Escape close it and
+  // return focus to the toggle.
   useEffect(() => {
     if (!navOpen) return;
+    let raf = 0;
+    if (isMobileNav()) {
+      // .nav's visibility flip rides a CSS transition (index.css), which
+      // takes a couple of frames to commit after the class lands — an
+      // element still computed as hidden silently refuses focus(). Poll a
+      // few frames instead of guessing a fixed delay.
+      const tryFocus = (attempt: number) => {
+        const nav = navRef.current;
+        if (!nav) return;
+        if (getComputedStyle(nav).visibility === 'hidden' && attempt < 5) {
+          raf = requestAnimationFrame(() => tryFocus(attempt + 1));
+          return;
+        }
+        nav.querySelector<HTMLElement>('a')?.focus();
+      };
+      raf = requestAnimationFrame(() => tryFocus(0));
+    }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setNavOpen(false);
         toggleRef.current?.focus();
+        return;
+      }
+      if (e.key !== 'Tab' || !isMobileNav()) return;
+      const links = navRef.current?.querySelectorAll<HTMLElement>('a');
+      if (!links || links.length === 0) return;
+      const first = links[0];
+      const last = links[links.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
       }
     };
     document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [navOpen]);
+
+  // Clicking/tapping outside the open menu and its toggle dismisses it.
+  useEffect(() => {
+    if (!navOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (navRef.current?.contains(target) || toggleRef.current?.contains(target)) return;
+      setNavOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    return () => document.removeEventListener('mousedown', onPointerDown);
   }, [navOpen]);
 
   return (
@@ -61,6 +119,7 @@ export function Layout() {
           SF Rental <span>Analytics</span>
         </div>
         <nav
+          ref={navRef}
           id="primary-nav"
           className={navOpen ? 'nav nav-open' : 'nav'}
           onClick={(e) => {
