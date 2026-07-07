@@ -37,9 +37,17 @@ export function serializeBudget(
   return p;
 }
 
+// Module-level (not an inline arrow in the hook) so its identity is stable
+// across renders — useUrlState's `update` callback relies on that.
+function serializeBudgetPatch(
+  patch: Partial<BudgetState>,
+  _current: BudgetState,
+  base: URLSearchParams,
+): URLSearchParams {
+  return serializeBudget(patch, base);
+}
+
 export function useBudgetState() {
-  const [state, update] = useUrlState(parseBudget, (patch, _current, base) =>
-    serializeBudget(patch, base),
-  );
+  const [state, update] = useUrlState(parseBudget, serializeBudgetPatch);
   return { state, update };
 }

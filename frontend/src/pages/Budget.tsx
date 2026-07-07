@@ -3,7 +3,7 @@
 // neighborhood, beds mix under budget, and median size vs the whole market.
 // State is URL-serialized like the dashboard filters (DESIGN.md §9).
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import type { ECElementEvent } from 'echarts';
 import { Chart } from '../components/Chart';
@@ -38,12 +38,20 @@ export function Budget() {
   }, [params, state.maxPrice, update]);
 
   // debounce free typing into the URL/query so we don't refetch per keystroke.
+  // Read maxPrice via a ref (not a dep) — this effect must fire only when the
+  // user's own typing (debouncedDraft) changes, never when maxPrice moves for
+  // another reason (e.g. a preset click), or it'll push the stale draft back
+  // over the click before draft has a chance to resync.
+  const maxPriceRef = useRef(state.maxPrice);
+  maxPriceRef.current = state.maxPrice;
   const debouncedDraft = useDebouncedValue(draft, 350);
   useEffect(() => {
     const n = Number(debouncedDraft);
-    if (!debouncedDraft || !Number.isFinite(n) || n <= 0 || n === state.maxPrice) return;
-    update({ maxPrice: Math.round(n) });
-  }, [debouncedDraft, state.maxPrice, update]);
+    if (!debouncedDraft || !Number.isFinite(n) || n <= 0) return;
+    const rounded = Math.round(n);
+    if (rounded === maxPriceRef.current) return;
+    update({ maxPrice: rounded });
+  }, [debouncedDraft, update]);
 
   const { data, isLoading, isError } = useBudget({
     max_price: state.maxPrice,
