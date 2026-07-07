@@ -1826,6 +1826,19 @@ select:focus-visible {
   position: relative;
   height: 42px;
 }
+/* Full-width rail so an outlier marker still reads as "on a scale" even when
+   the IQR swatch is squeezed to a sliver by extreme-percentile padding. */
+.ld-band-track::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 0;
+  right: 0;
+  height: 2px;
+  transform: translateY(-50%);
+  background: var(--border);
+  border-radius: 1px;
+}
 .ld-band .lt-iqr {
   position: absolute;
   top: 50%;

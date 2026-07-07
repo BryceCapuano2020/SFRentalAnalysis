@@ -205,7 +205,11 @@ function timelineOption(points: PricePoint[]): EChartsOption {
     },
     xAxis: {
       type: 'time',
-      // hideOverlap drops colliding date ticks at narrow widths (no garbled labels).
+      // minInterval floors tick spacing at one day — without it, a timeline
+      // spanning just a few days (a common early price cut) gets sub-day
+      // ticks that all format to the same {MM}-{dd} label, showing visible
+      // repeats. hideOverlap still drops colliding ticks at narrow widths.
+      minInterval: 24 * 3600 * 1000,
       axisLabel: { formatter: '{MM}-{dd}', hideOverlap: true },
     },
     yAxis: {
