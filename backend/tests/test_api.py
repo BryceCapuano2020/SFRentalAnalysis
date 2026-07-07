@@ -1059,6 +1059,65 @@ def test_listings_has_price_cut_filter_and_sort(db):
     assert asc[-1]["cl_post_id"] == 3 and asc[-1]["price_cut"] is None
 
 
+# --- listings() CTE gating (comps/city/cuts skipped unless actually used) --
+
+def test_listings_default_matches_explicit_posted_sort(db):
+    """queries._filter_ctes/_filter_joins skip the comps/city/cuts full-table
+    passes for the count + id-resolution stage unless a cut/comp filter or
+    sort is active. The no-sort default and an explicit sort=posted request
+    both take that skip path (default_order vs. the `if sort` branch) --
+    assert they return the exact same page, and that price_cut is still
+    correctly decorated onto the row even though the gated stage never built
+    a cuts CTE (row decoration -- _page_ctes -- always includes it)."""
+    a = hoods(db)[0]
+    for pid in range(1, 4):
+        ins(db, pid, a, price=2000 + pid * 100, beds=1, seen=pid)
+    ph(db, 1, (3000, 8), (2850, 3))
+    db.commit()
+
+    default = client.get("/api/listings").json()
+    explicit = client.get("/api/listings", params={"sort": "posted"}).json()
+    assert default == explicit
+    assert default["total"] == 3
+    row1 = next(r for r in default["data"] if r["cl_post_id"] == 1)
+    assert row1["price_cut"]["amount"] == -150
+
+
+def test_listings_has_price_cut_filter_gates_cuts_in_regardless_of_sort(db):
+    """needs_cuts must trigger off the has_price_cut FILTER on its own -- not
+    only off sort=price_cut -- so an unrelated sort (price) must not skip the
+    cuts CTE the filter itself depends on."""
+    a = hoods(db)[0]
+    for pid in range(1, 4):
+        ins(db, pid, a, price=1000 * pid, beds=1, seen=1)
+    ph(db, 1, (3000, 8), (2850, 3))    # cut
+    ph(db, 2, (4000, 8), (3600, 3))    # cut
+    # pid 3: no history -> no cut, excluded
+    db.commit()
+
+    r = client.get(
+        "/api/listings", params={"has_price_cut": "true", "sort": "-price"}
+    ).json()
+    assert r["total"] == 2
+    assert [row["cl_post_id"] for row in r["data"]] == [2, 1]   # price desc
+
+
+def test_listings_vs_market_sort_gates_comps_in_with_unrelated_filter(db):
+    """needs_comp must trigger off sort=vs_market even alongside a filter
+    (min_price) that never itself touches comps/city."""
+    a = hoods(db)[0]
+    prices = {1: 2000, 2: 2700, 3: 2701, 4: 3000, 5: 3000, 6: 3000, 7: 3000}
+    for pid, p in prices.items():
+        ins(db, pid, a, price=p, beds=1, seen=1)
+    db.commit()
+
+    asc = client.get(
+        "/api/listings", params={"sort": "vs_market", "min_price": 0}
+    ).json()["data"]
+    vs = [r["vs_market"] for r in asc]
+    assert vs == sorted(vs)
+
+
 # --- listings reposts (problem-unit / bait-pricing signal) ----------------
 
 def test_listings_repost_count_and_group_first_seen(db):

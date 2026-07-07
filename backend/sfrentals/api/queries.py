@@ -973,17 +973,31 @@ def _ph_cte(where: str = "") -> str:
 # Full-table CTEs — used by listing_detail (single row: scoping wouldn't help).
 _CTES = f"WITH {_COMPS_CTE}, {_CITY_CTE}, {_GROUPS_CTE}, {_cuts_cte()}, {_ph_cte()}"
 
-# Filter/sort-stage CTEs for listings(): comps/groups/cuts feed WHERE
-# predicates (reposted, has_price_cut) or ORDER BY (vs_market, price_cut), so
-# they must see the whole table. ph feeds neither — omitted.
-_FILTER_CTES = f"WITH {_COMPS_CTE}, {_CITY_CTE}, {_GROUPS_CTE}, {_cuts_cte()}"
+# Filter/sort-stage CTEs for listings(): comps/city/cuts are each a full-table
+# pass (comps/city aggregate every listing; cuts is a DISTINCT ON + lag() OVER
+# scan of price_history, the fastest-growing table) — so unlike groups (a
+# cheap GROUP BY needed by every request for the reposted filter/dom sort),
+# they're pulled in ONLY when a filter or sort that actually reads them is
+# requested (has_price_cut/sort=price_cut → cuts; sort=vs_market → comps+city).
+# The default page load (sort=posted, no cut/comp filter) skips all three. ph
+# feeds neither WHERE nor ORDER BY — never included here.
+def _filter_ctes(needs_comp: bool, needs_cuts: bool) -> str:
+    parts = ([_COMPS_CTE, _CITY_CTE] if needs_comp else []) + [_GROUPS_CTE]
+    if needs_cuts:
+        parts.append(_cuts_cte())
+    return "WITH " + ", ".join(parts)
 
-_FILTER_JOINS = f"""
+
+def _filter_joins(needs_comp: bool, needs_cuts: bool) -> str:
+    comp_joins = (
+        "LEFT JOIN comps c ON c.neighborhood_id = l.neighborhood_id AND c.beds = l.beds\n"
+        "    LEFT JOIN city ON city.beds = l.beds\n"
+    ) if needs_comp else ""
+    cuts_join = ("LEFT JOIN cuts cu ON cu.cl_post_id = l.cl_post_id\n    "
+                 if needs_cuts else "")
+    return f"""
     FROM listings l
-    LEFT JOIN comps c ON c.neighborhood_id = l.neighborhood_id AND c.beds = l.beds
-    LEFT JOIN city ON city.beds = l.beds
-    LEFT JOIN cuts cu ON cu.cl_post_id = l.cl_post_id
-    LEFT JOIN groups g ON g.repost_group_id = l.repost_group_id AND {_GROUP_JOIN}
+    {comp_joins}{cuts_join}LEFT JOIN groups g ON g.repost_group_id = l.repost_group_id AND {_GROUP_JOIN}
 """
 
 
@@ -1145,29 +1159,35 @@ def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
         params["housing_type"] = housing_type
     clause = " AND ".join(where)
 
-    # count + id-resolution both need comps/groups/cuts (filter/sort
-    # correctness over the WHOLE matching set) but never ph — it decorates
-    # output rows only, so it's dropped from both of these table-wide passes.
-    total = conn.execute(
-        f"{_FILTER_CTES} SELECT count(*) {_FILTER_JOINS} WHERE {clause}",
-        params,
-    ).fetchone()[0]
-
     default_order = ("l.delisted_at DESC" if status == "delisted"
                      else "l.first_seen DESC")
+    sort_key = sort[1:] if sort and sort.startswith("-") else sort
     if sort:
         desc = sort.startswith("-")
-        col = _SORT_COLS[sort[1:] if desc else sort]
+        col = _SORT_COLS[sort_key]
         order = f"{col} {'DESC' if desc else 'ASC'} NULLS LAST"
     else:
         order = default_order
 
+    # comps/city/cuts are full-table scans (see _filter_ctes) — only pulled
+    # into the count + id-resolution passes when a filter or sort actually
+    # reads them; ph never feeds either, so it's dropped from both regardless.
+    needs_cuts = bool(has_price_cut) or sort_key == "price_cut"
+    needs_comp = sort_key == "vs_market"
+    filter_ctes = _filter_ctes(needs_comp, needs_cuts)
+    filter_joins = _filter_joins(needs_comp, needs_cuts)
+
+    total = conn.execute(
+        f"{filter_ctes} SELECT count(*) {filter_joins} WHERE {clause}",
+        params,
+    ).fetchone()[0]
+
     params |= {"limit": page_size, "offset": (page - 1) * page_size}
     page_ids = [r[0] for r in conn.execute(
         f"""
-        {_FILTER_CTES}
+        {filter_ctes}
         SELECT l.cl_post_id
-        {_FILTER_JOINS}
+        {filter_joins}
         WHERE {clause}
         ORDER BY {order}, l.cl_post_id
         LIMIT %(limit)s OFFSET %(offset)s
