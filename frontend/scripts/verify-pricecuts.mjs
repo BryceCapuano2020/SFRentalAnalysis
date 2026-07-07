@@ -1,8 +1,8 @@
 // Price-cut feed verification: drives the Listings page (real API via the Vite
 // proxy) to capture the new "Δ PRICE" column + "Price drops" chip, and the
-// Dashboard to capture the "Price cuts & reposts" panel. On a fresh prod DB the
-// column is all em-dashes and the panel shows its intentional empty state —
-// both are valid and asserted here.
+// Dashboard to capture the "Reposts" panel. On a fresh prod DB the column is
+// all em-dashes and the panel shows its intentional empty state — both are
+// valid and asserted here.
 // Usage: node scripts/verify-pricecuts.mjs [baseUrl]
 
 import { chromium } from 'playwright';
@@ -55,14 +55,14 @@ await page.locator('.filter-chip', { hasText: 'Price drops' }).click();
 await page.waitForTimeout(600);
 await page.screenshot({ path: `${OUT}/listings-price-drops-chip.png`, fullPage: true });
 
-// --- Dashboard: Price cuts & reposts panel --------------------------------
+// --- Dashboard: Reposts panel ----------------------------------------------
 await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
 await page.waitForSelector('.card', { timeout: 15000 });
-const panel = page.locator('.card', { hasText: 'Price cuts & reposts' });
+const panel = page.locator('.card', { hasText: 'Reposts' });
 await panel.waitFor({ timeout: 15000 });
 await panel.scrollIntoViewIfNeeded();
 await page.waitForTimeout(600);
-await page.screenshot({ path: `${OUT}/dashboard-price-cuts-panel.png`, fullPage: true });
+await page.screenshot({ path: `${OUT}/dashboard-reposts-panel.png`, fullPage: true });
 const panelCount = await panel.count();
 
 await browser.close();
@@ -78,7 +78,7 @@ console.log(`Errors: ${errors.length}`, errors.join('\n'));
 const checks = [
   [cutHeader > 0, 'Δ PRICE header not rendered'],
   [cells.length > 0, 'no listing rows rendered'],
-  [panelCount > 0, 'Price cuts & reposts panel not rendered'],
+  [panelCount > 0, 'Reposts panel not rendered'],
   [errors.length === 0, `console/page errors: ${errors.join(' | ')}`],
 ];
 const failed = checks.filter(([ok]) => !ok);

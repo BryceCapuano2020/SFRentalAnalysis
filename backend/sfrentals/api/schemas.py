@@ -128,15 +128,13 @@ class GateAccuracyResponse(BaseModel):
     m2_hidden_non_flagged: int
 
 
-class PriceCutPoint(BaseModel):
+class RepostPoint(BaseModel):
     day: date
     reposts: int
-    price_cuts: int
 
 
-class PriceCutsResponse(BaseModel):
-    events: list[PriceCutPoint]
-    avg_cut_pct: float | None  # per-listing whole-lifecycle first->last drop, averaged
+class RepostsResponse(BaseModel):
+    events: list[RepostPoint]
 
 
 class PriceCut(BaseModel):

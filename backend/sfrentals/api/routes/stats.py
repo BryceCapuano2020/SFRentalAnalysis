@@ -18,7 +18,7 @@ from ..schemas import (
     MarketResponse,
     NegotiationResponse,
     NeighborhoodStat,
-    PriceCutsResponse,
+    RepostsResponse,
     ScamRateResponse,
     ScamReasonsResponse,
     TrendsResponse,
@@ -88,10 +88,10 @@ def gate_accuracy(days: int = Query(30, ge=1, le=365),
     return q.gate_accuracy(conn, days)
 
 
-@router.get("/price-cuts", response_model=PriceCutsResponse)
-def price_cuts(window: Window | None = None,
-               conn: psycopg.Connection = Depends(get_conn)):
-    return q.price_cuts(conn, q.since_of(window))
+@router.get("/reposts", response_model=RepostsResponse)
+def reposts(window: Window | None = None,
+            conn: psycopg.Connection = Depends(get_conn)):
+    return q.reposts(conn, q.since_of(window))
 
 
 @router.get("/concessions", response_model=ConcessionStatsResponse)

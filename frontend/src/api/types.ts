@@ -115,15 +115,13 @@ export interface BudgetResponse {
   median_sqft_overall: number | null;
 }
 
-export interface PriceCutPoint {
+export interface RepostPoint {
   day: string;
   reposts: number;
-  price_cuts: number;
 }
 
-export interface PriceCutsResponse {
-  events: PriceCutPoint[];
-  avg_cut_pct: number | null;
+export interface RepostsResponse {
+  events: RepostPoint[];
 }
 
 export interface ScamRatePoint {
@@ -368,7 +366,7 @@ export interface ApiClient {
   inventory(f: Pick<StatsFilter, 'hood' | 'beds'>): Promise<InventoryResponse>;
   market(): Promise<MarketResponse>;
   budget(f: BudgetFilter): Promise<BudgetResponse>;
-  priceCuts(f: Pick<StatsFilter, 'window'>): Promise<PriceCutsResponse>;
+  reposts(f: Pick<StatsFilter, 'window'>): Promise<RepostsResponse>;
   scamRate(f: Pick<StatsFilter, 'window'>): Promise<ScamRateResponse>;
   scamReasons(): Promise<ScamReasonsResponse>;
   gateAccuracy(): Promise<GateAccuracyResponse>;

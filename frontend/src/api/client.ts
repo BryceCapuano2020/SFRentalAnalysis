@@ -5,7 +5,7 @@
 //   - /stats/velocity     → { median_dom, distribution: [{label,count}] }
 //   - /stats/distribution → { buckets: [{min,max,count}] }
 //   - /stats/inventory    → { counts: [{beds,count}] }
-//   - /stats/price-cuts   → { events: [{day,reposts,price_cuts}], avg_cut_pct }
+//   - /stats/reposts      → { events: [{day,reposts}] }
 //   - /stats/scam-rate    → { points: [{day,rejected_rule,rejected_llm,accepted,scam_rate}], overall_rate }
 //   - /stats/scam-reasons → { reasons: [{reason_code,count}] }, ranked desc
 //   - /stats/gate-accuracy → { days, m1_escape_rate, m1_flagged_after_accept,
@@ -34,7 +34,7 @@ import type {
   Neighborhood,
   NeighborhoodStatsResponse,
   Paginated,
-  PriceCutsResponse,
+  RepostsResponse,
   ScamRateResponse,
   ScamReasonsResponse,
   StatsFilter,
@@ -52,7 +52,7 @@ export const httpClient: ApiClient = {
   inventory: (f) => get<InventoryResponse>('/stats/inventory', f),
   market: () => get<MarketResponse>('/stats/market'),
   budget: (f: BudgetFilter) => get<BudgetResponse>('/stats/budget', f),
-  priceCuts: (f) => get<PriceCutsResponse>('/stats/price-cuts', f),
+  reposts: (f) => get<RepostsResponse>('/stats/reposts', f),
   scamRate: (f) => get<ScamRateResponse>('/stats/scam-rate', f),
   scamReasons: () => get<ScamReasonsResponse>('/stats/scam-reasons'),
   gateAccuracy: () => get<GateAccuracyResponse>('/stats/gate-accuracy'),

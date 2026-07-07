@@ -6,7 +6,7 @@ import type {
   DistributionResponse,
   InventoryResponse,
   MarketSupplyPoint,
-  PriceCutsResponse,
+  RepostsResponse,
   ScamRateResponse,
   TrendsResponse,
   VelocityResponse,
@@ -227,23 +227,15 @@ export function scamRateOption(res: ScamRateResponse): EChartsOption {
   };
 }
 
-// Price cuts & reposts: two grouped daily bar series — motivated-landlord and
-// churn signals over the window.
-export function priceCutsOption(res: PriceCutsResponse): EChartsOption {
+// Reposts: daily bar series — a listing reappearing under a new post,
+// a churn signal over the window.
+export function repostsOption(res: RepostsResponse): EChartsOption {
   const days = res.events.map((e) => e.day);
   return {
-    legend: { data: ['Price cuts', 'Reposts'] },
     tooltip: { trigger: 'axis' },
     xAxis: { type: 'category', data: days },
     yAxis: { type: 'value' },
     series: [
-      {
-        name: 'Price cuts',
-        type: 'bar',
-        data: res.events.map((e) => e.price_cuts),
-        itemStyle: { color: PALETTE[0], borderRadius: [2, 2, 0, 0] },
-        barMaxWidth: BAR_MAX_WIDTH,
-      },
       {
         name: 'Reposts',
         type: 'bar',

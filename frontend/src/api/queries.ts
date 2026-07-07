@@ -28,7 +28,7 @@ import type {
   Neighborhood,
   NeighborhoodStatsResponse,
   Paginated,
-  PriceCutsResponse,
+  RepostsResponse,
   ScamRateResponse,
   ScamReasonsResponse,
   StatsFilter,
@@ -186,10 +186,10 @@ export function useGateAccuracy(): UseQueryResult<GateAccuracyResponse> {
   });
 }
 
-export function usePriceCuts(window: Window): UseQueryResult<PriceCutsResponse> {
+export function useReposts(window: Window): UseQueryResult<RepostsResponse> {
   return useQuery({
-    queryKey: ['price-cuts', window],
-    queryFn: () => api.priceCuts({ window }),
+    queryKey: ['reposts', window],
+    queryFn: () => api.reposts({ window }),
     staleTime: STALE,
     placeholderData: keepPreviousData,
   });

@@ -23,7 +23,7 @@ import type {
   NeighborhoodStat,
   NeighborhoodStatsResponse,
   Paginated,
-  PriceCutsResponse,
+  RepostsResponse,
   ScamRateResponse,
   ScamReasonsResponse,
   StatsFilter,
@@ -266,19 +266,15 @@ export const mockClient: ApiClient = {
     });
   },
 
-  async priceCuts(f: Pick<StatsFilter, 'window'>): Promise<PriceCutsResponse> {
+  async reposts(f: Pick<StatsFilter, 'window'>): Promise<RepostsResponse> {
     const days = windowDays(f.window);
     const rand = rng(days + 41);
     const step = days > 120 ? 7 : 3;
     const events = [];
     for (let d = days; d >= 0; d -= step) {
-      events.push({
-        day: isoDay(d),
-        reposts: Math.round(2 + rand() * 8),
-        price_cuts: Math.round(1 + rand() * 6),
-      });
+      events.push({ day: isoDay(d), reposts: Math.round(2 + rand() * 8) });
     }
-    return delay({ events, avg_cut_pct: +(4 + rand() * 3).toFixed(1) });
+    return delay({ events });
   },
 
   async scamRate(f: Pick<StatsFilter, 'window'>): Promise<ScamRateResponse> {

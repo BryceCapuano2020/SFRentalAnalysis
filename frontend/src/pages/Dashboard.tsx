@@ -16,7 +16,7 @@ import { AsyncState, Card, Stat } from '../components/ui';
 import {
   distributionOption,
   inventoryOption,
-  priceCutsOption,
+  repostsOption,
   scamRateOption,
   trendOption,
   velocityOption,
@@ -26,7 +26,7 @@ import {
   useGateAccuracy,
   useInventory,
   useNeighborhoodStats,
-  usePriceCuts,
+  useReposts,
   useScamRate,
   useTrends,
   useVelocity,
@@ -59,7 +59,7 @@ export function Dashboard() {
   const inventoryKpi = useInventory({ hood: filters.hood, beds: filters.beds });
   const scam = useScamRate(filters.window);
   const gateAccuracy = useGateAccuracy();
-  const priceCuts = usePriceCuts(filters.window);
+  const reposts = useReposts(filters.window);
 
   const bedsFiltered = filters.beds !== undefined;
   const scamPct = scam.data ? fmtPct(scam.data.overall_rate) : null;
@@ -79,7 +79,6 @@ export function Dashboard() {
   const domSub =
     (medianDom === 0 ? 'newest bucket (< 7d)' : 'median time to delist') +
     (domN != null ? ` · n=${domN}` : '');
-  const avgCut = priceCuts.data?.avg_cut_pct ?? null;
   const kpiLoading = inventoryKpi.isLoading || velocity.isLoading;
 
   // Chart.tsx passes notMerge, so a new option object tears down and rebuilds
@@ -105,16 +104,16 @@ export function Dashboard() {
     () => scam.data && scamRateOption(scam.data),
     [scam.data],
   );
-  const priceCutsChartOption = useMemo(
-    () => priceCuts.data && priceCutsOption(priceCuts.data),
-    [priceCuts.data],
+  const repostsChartOption = useMemo(
+    () => reposts.data && repostsOption(reposts.data),
+    [reposts.data],
   );
 
   return (
     <div>
       <h1 className="page-title">Market Overview</h1>
       <p className="page-desc">
-        SF rental market analytics from Craigslist — medians, price cuts,
+        SF rental market analytics from Craigslist — medians, reposts,
         days on market, and neighborhood trends.{' '}
         <Link to="/budget">Budget</Link> ·{' '}
         <Link to="/listings">Listings</Link>
@@ -349,31 +348,19 @@ export function Dashboard() {
             </AsyncState>
           </Card>
 
-          <Card
-            title="Price cuts & reposts"
-            sub={
-              avgCut != null
-                ? `avg cut ${avgCut.toFixed(1)}% · SF-wide`
-                : 'no cuts yet · SF-wide'
-            }
-            span={12}
-          >
+          <Card title="Reposts" sub="SF-wide" span={12}>
             <AsyncState
-              isLoading={priceCuts.isLoading}
-              isError={priceCuts.isError}
-              isEmpty={
-                !priceCuts.data?.events.some(
-                  (e) => e.price_cuts > 0 || e.reposts > 0,
-                )
-              }
-              emptyMessage={`${SINCE_LAUNCH} — cuts and reposts accumulate as listings age. Check back soon.`}
+              isLoading={reposts.isLoading}
+              isError={reposts.isError}
+              isEmpty={!reposts.data?.events.some((e) => e.reposts > 0)}
+              emptyMessage={`${SINCE_LAUNCH} — reposts accumulate as listings age. Check back soon.`}
               skeleton="chart"
             >
-              {priceCutsChartOption && (
+              {repostsChartOption && (
                 <Chart
-                  option={priceCutsChartOption}
+                  option={repostsChartOption}
                   height={260}
-                  ariaLabel="Price cuts and reposts over time, SF-wide"
+                  ariaLabel="Reposts over time, SF-wide"
                 />
               )}
             </AsyncState>

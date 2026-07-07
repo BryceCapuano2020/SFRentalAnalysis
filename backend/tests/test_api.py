@@ -1,6 +1,6 @@
 """API endpoint tests against the compose `db` service (auto-skipped if down).
 Seeds synthetic listings/price-history/rejections/runs spanning weeks so trends,
-WoW, velocity, scam-rate, price-cuts and the pagination envelope have exact
+WoW, velocity, scam-rate, reposts and the pagination envelope have exact
 assertions."""
 from __future__ import annotations
 
@@ -690,76 +690,20 @@ def test_gate_accuracy_m2_excludes_quarantine_rows(db):
     assert r["m2_proven_legit"] == 0
 
 
-# --- price-cuts -----------------------------------------------------------
+# --- reposts ----------------------------------------------------------------
 
-def test_price_cuts_reposts_and_avg(db):
+def test_reposts_daily_events(db):
     import uuid
     h = hoods(db)[0]
     grp = uuid.uuid4()
     ins(db, 1, h, seen=10, delisted=6, repost_group=grp)     # original
     ins(db, 2, h, seen=3, repost_group=grp)                  # relist (event day -3)
-    # one price cut per listing observed day -3: 10% and 20% whole-lifecycle
-    for pid, drops in [(1, [(3000, 8), (2700, 3)]), (2, [(1000, 8), (800, 3)])]:
-        for price, days in drops:
-            db.execute(
-                "INSERT INTO price_history (cl_post_id, price, observed_at) "
-                "VALUES (%s, %s, %s)", (pid, price, ts(days)))
     db.commit()
 
-    r = client.get("/api/stats/price-cuts").json()
+    r = client.get("/api/stats/reposts").json()
     ev = {e["day"]: e for e in r["events"]}
     day3 = pacific_date(3)
     assert ev[day3]["reposts"] == 1
-    assert ev[day3]["price_cuts"] == 2
-    # each listing has exactly one cut event here, so per-listing == per-event
-    assert r["avg_cut_pct"] == 15.0           # mean(10, 20)
-
-
-def test_price_cuts_avg_is_per_listing_not_per_event(db):
-    """A listing cut twice must contribute ONE value (its whole-lifecycle
-    first->last drop), not one value per drop event — else choppy repricers
-    over-weight the mean."""
-    h = hoods(db)[0]
-    ins(db, 1, h, seen=10)   # cut twice: 100 -> 90 -> 80 (two events, 20% lifecycle)
-    ins(db, 2, h, seen=10)   # cut once: 200 -> 150 (25% lifecycle)
-    for pid, drops in [(1, [(100, 10), (90, 8), (80, 5)]),
-                        (2, [(200, 10), (150, 5)])]:
-        for price, days in drops:
-            db.execute(
-                "INSERT INTO price_history (cl_post_id, price, observed_at) "
-                "VALUES (%s, %s, %s)", (pid, price, ts(days)))
-    db.commit()
-
-    r = client.get("/api/stats/price-cuts").json()
-    # per-listing: mean(20, 25) = 22.5 -- NOT mean(10, 11.11, 25) = 15.4, which
-    # is what the old per-event average would have produced for listing 1's
-    # two drop events plus listing 2's one.
-    assert r["avg_cut_pct"] == 22.5
-
-
-def test_price_cuts_excludes_hidden_listing(db):
-    """A soft-hidden (scam-suspect) listing's price cut must not leak into
-    the public price-cuts stats -- neither the daily events series nor the
-    per-listing average (queries.price_cuts, mirrors market()'s hidden_at
-    exclusion)."""
-    h = hoods(db)[0]
-    ins(db, 1, h, seen=10)   # visible: 30% lifecycle cut, counted
-    ins(db, 2, h, seen=10)   # hidden: 50% lifecycle cut, must be excluded
-    for pid, drops in [(1, [(100, 8), (70, 3)]), (2, [(200, 8), (100, 3)])]:
-        for price, days in drops:
-            db.execute(
-                "INSERT INTO price_history (cl_post_id, price, observed_at) "
-                "VALUES (%s, %s, %s)", (pid, price, ts(days)))
-    db.execute(
-        "UPDATE listings SET hidden_at = now() - interval '1 day', "
-        "hidden_reason = 'below_market_scam' WHERE cl_post_id = 2")
-    db.commit()
-
-    r = client.get("/api/stats/price-cuts").json()
-    ev = {e["day"]: e for e in r["events"]}
-    day3 = pacific_date(3)
-    assert ev[day3]["price_cuts"] == 1     # only listing 1's cut counted
-    assert r["avg_cut_pct"] == 30.0        # hidden listing's 50% drop excluded
 
 
 # --- listings envelope ----------------------------------------------------

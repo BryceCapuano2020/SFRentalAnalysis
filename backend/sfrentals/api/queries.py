@@ -656,76 +656,25 @@ def gate_accuracy(conn: psycopg.Connection, days: int = 30) -> dict:
     }
 
 
-def price_cuts(conn: psycopg.Connection, since: datetime | None) -> dict:
+def reposts(conn: psycopg.Connection, since: datetime | None) -> dict:
+    """Daily count of repost events (a listing reappearing under a new post
+    within the same repost_group_id/beds cohort)."""
     events = conn.execute(
         f"""
-        WITH reposts AS (
-          SELECT {_day_bucket("first_seen")} AS day, count(*) AS reposts
-          FROM (
-            SELECT first_seen,
-                   row_number() OVER (PARTITION BY repost_group_id, beds
-                                      ORDER BY first_seen, cl_post_id) AS rn
-            FROM listings WHERE repost_group_id IS NOT NULL AND hidden_at IS NULL
-          ) r
-          WHERE rn > 1 AND (%(since)s::timestamptz IS NULL OR first_seen >= %(since)s)
-          GROUP BY 1
-        ),
-        cuts AS (
-          SELECT {_day_bucket("observed_at")} AS day, count(*) AS price_cuts
-          FROM (
-            SELECT cl_post_id, observed_at, price,
-                   lag(price) OVER (PARTITION BY cl_post_id
-                                    ORDER BY observed_at, id) AS prev
-            FROM price_history
-          ) p
-          JOIN listings l ON l.cl_post_id = p.cl_post_id AND l.hidden_at IS NULL
-          WHERE p.prev IS NOT NULL AND p.price < p.prev
-            AND (%(since)s::timestamptz IS NULL OR p.observed_at >= %(since)s)
-          GROUP BY 1
-        )
-        SELECT COALESCE(reposts.day, cuts.day) AS day,
-               COALESCE(reposts.reposts, 0), COALESCE(cuts.price_cuts, 0)
-        FROM reposts FULL OUTER JOIN cuts ON reposts.day = cuts.day
+        SELECT {_day_bucket("first_seen")} AS day, count(*) AS reposts
+        FROM (
+          SELECT first_seen,
+                 row_number() OVER (PARTITION BY repost_group_id, beds
+                                    ORDER BY first_seen, cl_post_id) AS rn
+          FROM listings WHERE repost_group_id IS NOT NULL AND hidden_at IS NULL
+        ) r
+        WHERE rn > 1 AND (%(since)s::timestamptz IS NULL OR first_seen >= %(since)s)
+        GROUP BY 1
         ORDER BY 1
         """,
         {"since": since},
     ).fetchall()
-    # Per-listing, not per-event: a listing cut 3 times should contribute ONE
-    # value to the average, not 3 (which over-weights choppy repricers). `since`
-    # gates which listings are in scope (had a qualifying cut event in the
-    # window); the magnitude averaged is each listing's whole-lifecycle
-    # first->last drop, mirroring negotiation()'s _TOTAL_CUT_PCT grain.
-    avg = conn.execute(
-        """
-        WITH cut_listings AS (
-          SELECT DISTINCT p.cl_post_id
-          FROM (
-            SELECT cl_post_id, observed_at, price,
-                   lag(price) OVER (PARTITION BY cl_post_id
-                                    ORDER BY observed_at, id) AS prev
-            FROM price_history
-          ) p
-          JOIN listings l ON l.cl_post_id = p.cl_post_id AND l.hidden_at IS NULL
-          WHERE p.prev IS NOT NULL AND p.price < p.prev
-            AND (%(since)s::timestamptz IS NULL OR p.observed_at >= %(since)s)
-        ),
-        ph AS (
-          SELECT cl_post_id,
-                 (array_agg(price ORDER BY observed_at, id))[1] AS first_price,
-                 (array_agg(price ORDER BY observed_at DESC, id DESC))[1] AS last_price
-          FROM price_history
-          GROUP BY cl_post_id
-        )
-        SELECT avg((ph.first_price - ph.last_price)::numeric / ph.first_price * 100)
-        FROM cut_listings cl JOIN ph ON ph.cl_post_id = cl.cl_post_id
-        WHERE ph.last_price < ph.first_price
-        """,
-        {"since": since},
-    ).fetchone()[0]
-    return {
-        "events": [{"day": d, "reposts": rp, "price_cuts": pc} for d, rp, pc in events],
-        "avg_cut_pct": round(float(avg), 1) if avg is not None else None,
-    }
+    return {"events": [{"day": d, "reposts": rp} for d, rp in events]}
 
 
 # --- negotiation dashboard -------------------------------------------------
