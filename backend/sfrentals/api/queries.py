@@ -98,13 +98,18 @@ DELISTED_SQL = "l.delisted_at IS NOT NULL"
 # Defense-in-depth (D1): a live stage='llm' verdict in rejected_listings must
 # never be servable even if hidden_at is somehow NULL (historically, a
 # pre-advisory-lock dual-scraper race let an accept and a reject land for the
-# same post -- see migration 0027). NOT EXISTS keeps this a single reusable
-# predicate rather than copy-pasting the join at every call site.
-NOT_HIDDEN_SQL = (
-    "l.hidden_at IS NULL AND NOT EXISTS ("
-    "SELECT 1 FROM rejected_listings r "
-    "WHERE r.cl_post_id = l.cl_post_id AND r.stage = 'llm')"
-)
+# same post -- see migration 0027). Factored as a function (not a bare string)
+# so call sites scanning `listings` under a different alias -- or no alias, as
+# in comps.deduped_comps_sql's bare FROM listings -- can still get the exact
+# same predicate instead of drifting via copy-paste.
+def _not_llm_rejected_sql(cl_post_id_expr: str) -> str:
+    return (
+        f"NOT EXISTS (SELECT 1 FROM rejected_listings r "
+        f"WHERE r.cl_post_id = {cl_post_id_expr} AND r.stage = 'llm')"
+    )
+
+
+NOT_HIDDEN_SQL = f"l.hidden_at IS NULL AND {_not_llm_rejected_sql('l.cl_post_id')}"
 
 # Signed % of the latest decrease; NULL for non-cut rows so they sort NULLS LAST.
 _CUT_PCT = "CASE WHEN cu.price < cu.prev THEN (cu.price - cu.prev)::float / cu.prev END"
@@ -1193,7 +1198,8 @@ def _listing_comps(conn: psycopg.Connection, hood: int | None, beds: int | None,
         return {"n": 0, "median": None, "p25": None, "p75": None,
                 "percentile": None, "degenerate": True}
     dedup_sql = comps.deduped_comps_sql(
-        "neighborhood_id = %(hood)s AND beds = %(beds)s")
+        "neighborhood_id = %(hood)s AND beds = %(beds)s AND "
+        f"{_not_llm_rejected_sql('listings.cl_post_id')}")
     n, median, p25, p75, pct, lo, hi = conn.execute(
         f"""
         SELECT count(*),
@@ -1227,16 +1233,16 @@ def _repost_group(conn: psycopg.Connection, gid, beds: int | None,
     if gid is None:
         return None
     rows = conn.execute(
-        """
-        SELECT cl_post_id, title, price, first_seen, delisted_at,
-               min(LEAST(posted_at, first_seen)) OVER () AS group_start,
+        f"""
+        SELECT l.cl_post_id, l.title, l.price, l.first_seen, l.delisted_at,
+               min(LEAST(l.posted_at, l.first_seen)) OVER () AS group_start,
                count(*) OVER () AS total
-        FROM listings
-        WHERE repost_group_id = %s AND beds IS NOT DISTINCT FROM %s
-          AND hidden_at IS NULL
+        FROM listings l
+        WHERE l.repost_group_id = %s AND l.beds IS NOT DISTINCT FROM %s
+          AND {NOT_HIDDEN_SQL}
         -- Deterministic across reloads: a bulk scrape can stamp many members the
         -- same first_seen, so cl_post_id is the required tiebreaker.
-        ORDER BY first_seen ASC, cl_post_id ASC
+        ORDER BY l.first_seen ASC, l.cl_post_id ASC
         """,
         (gid, beds),
     ).fetchall()

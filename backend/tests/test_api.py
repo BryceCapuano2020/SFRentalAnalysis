@@ -1357,6 +1357,45 @@ def test_detail_active_full_blocks(db):
     assert r["post_mortem"] is None
 
 
+def test_detail_repost_group_excludes_live_llm_reject(db):
+    """D1 defense-in-depth (queries.NOT_HIDDEN_SQL): a listing can be LLM-rejected
+    (rejected_listings stage='llm') before the async soft-hide sweep stamps its
+    hidden_at, so a bare `hidden_at IS NULL` repost-group scan would still surface
+    it -- republishing its verbatim scraped title on a sibling's public detail
+    page. _repost_group must apply the same NOT EXISTS guard as listing_detail's
+    own row query."""
+    import uuid
+    a = hoods(db)[0]
+    g = uuid.uuid4()
+    ins(db, 1, a, beds=1, seen=10, repost_group=g)               # visible
+    ins(db, 2, a, beds=1, seen=5, repost_group=g)                # llm-rejected, hidden_at still NULL
+    db.execute("INSERT INTO rejected_listings (cl_post_id, stage, reason_code) "
+               "VALUES (2, 'llm', 'x')")
+    db.commit()
+
+    rg = client.get("/api/listings/1").json()["repost_group"]
+    assert rg["total_listings"] == 1
+    assert [m["cl_post_id"] for m in rg["members"]] == [1]
+    assert "Listing 2" not in [m["title"] for m in rg["members"]]  # no title leak
+
+
+def test_listing_comps_excludes_live_llm_reject(db):
+    """Same D1 gap as above, in _listing_comps' aggregate (comps.deduped_comps_sql
+    scans a bare, non-aliased `listings` so needs the NOT EXISTS clause spelled
+    against `listings.cl_post_id` rather than NOT_HIDDEN_SQL's l.-aliased form)."""
+    a = hoods(db)[0]
+    ins(db, 1, a, price=2700, beds=1, seen=12)                   # subject
+    for i, p in enumerate((3000, 3000, 3000, 4000)):
+        ins(db, 10 + i, a, price=p, beds=1, seen=1)
+    ins(db, 20, a, price=100, beds=1, seen=1)                    # llm-rejected outlier
+    db.execute("INSERT INTO rejected_listings (cl_post_id, stage, reason_code) "
+               "VALUES (20, 'llm', 'x')")
+    db.commit()
+
+    c = client.get("/api/listings/1").json()["comps"]
+    assert c["n"] == 5 and c["median"] == 3000                   # pid 20 excluded
+
+
 def test_detail_repost_members_deterministic_order(db):
     # Members sharing first_seen (a bulk scrape) must order by cl_post_id so the
     # list is stable across reloads.
