@@ -611,6 +611,79 @@ def test_run_cycle_blocked_pings_heartbeat_fail(db, monkeypatch):
     assert fake_urlopen.calls == ["https://hc-ping.com/test-token/fail"]
 
 
+def _degraded_cycle(monkeypatch, pid: int, backend):
+    """Run one cycle with a single ambiguous NEW listing (ties up the
+    rule/gate path the same way test_run_cycle_failopen_marks_run_degraded
+    does) so ``backend`` decides whether this cycle comes out 'ok' or
+    'degraded'."""
+    item = IndexItem(cl_post_id=pid, subarea="sfc", url=f"u/{pid}", price=2200)
+    parsed = ParsedListing(cl_post_id=pid, subarea="sfc", url=f"u/{pid}",
+                           title="Cozy studio", body="Text me at 415-555-1212 for a tour.",
+                           price=2200, beds=0, lat=37.7749, lng=-122.4194, image_count=3)
+    monkeypatch.setattr(index, "fetch", lambda client: [item])
+    monkeypatch.setattr(detail, "classify_removal", lambda code, html: detail.UNKNOWN)
+    monkeypatch.setattr(detail, "parse", lambda html, it: parsed)
+    monkeypatch.setattr(pipeline, "_capture_images", lambda *a, **k: ([], 0))
+    client = _FakeClient({f"u/{pid}": (200, "<html></html>")})
+    return pipeline.run_cycle(client=client, backend=backend)
+
+
+def _healthy_cycle(monkeypatch, pid: int):
+    """Run one cleanly-parsed, non-ambiguous cycle (mirrors
+    test_null_rates_recorded_on_normal_run) -- always comes out 'ok'."""
+    item = IndexItem(cl_post_id=pid, subarea="sfc", url=f"u/{pid}", price=2200)
+    parsed = ParsedListing(cl_post_id=pid, subarea="sfc", url=f"u/{pid}", title="Cozy 1BR",
+                           body=_UNIT_BODY, price=2200, beds=1, baths=1.0, sqft=650,
+                           lat=37.7749, lng=-122.4194, image_count=0)
+    monkeypatch.setattr(index, "fetch", lambda client: [item])
+    monkeypatch.setattr(detail, "classify_removal", lambda code, html: detail.UNKNOWN)
+    monkeypatch.setattr(detail, "parse", lambda html, it: parsed)
+    monkeypatch.setattr(pipeline, "_capture_images", lambda *a, **k: ([], 0))
+    client = _FakeClient({f"u/{pid}": (200, "<html></html>")})
+    return pipeline.run_cycle(client=client, backend=_CleanBackend())
+
+
+def test_run_cycle_pings_heartbeat_fail_after_sustained_degraded_streak(db, monkeypatch):
+    # A revoked API key / expired claude CLI login fail-opens every ambiguous
+    # listing cycle after cycle. One degraded cycle is tolerable (fail-open is
+    # by design), but settings.degraded_streak_threshold consecutive ones must
+    # flip the heartbeat to /fail -- the missed-checkin monitor can't catch
+    # this on its own, since each degraded cycle still completes and would
+    # otherwise ping success.
+    fake_urlopen = _FakeUrlOpen()
+    monkeypatch.setattr(pipeline.heartbeat.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(pipeline, "settings", dataclasses.replace(
+        settings, scrape_heartbeat_url="https://hc-ping.com/test-token",
+        degraded_streak_threshold=2))
+
+    res1 = _degraded_cycle(monkeypatch, 1, _FailopenBackend())
+    assert res1.status == "degraded"
+    assert fake_urlopen.calls == ["https://hc-ping.com/test-token"]  # 1st: still tolerable
+
+    res2 = _degraded_cycle(monkeypatch, 2, _FailopenBackend())
+    assert res2.status == "degraded"
+    assert fake_urlopen.calls[-1] == "https://hc-ping.com/test-token/fail"  # 2 straight: alert
+
+
+def test_run_cycle_pings_heartbeat_success_on_single_degraded_after_healthy(db, monkeypatch):
+    # A lone transient degraded cycle following healthy ones must NOT trip the
+    # failure signal -- fail-open on one ambiguous listing is normal, expected
+    # behavior, not the sustained-blind-gate scenario this alert targets.
+    fake_urlopen = _FakeUrlOpen()
+    monkeypatch.setattr(pipeline.heartbeat.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(pipeline, "settings", dataclasses.replace(
+        settings, scrape_heartbeat_url="https://hc-ping.com/test-token",
+        degraded_streak_threshold=3))
+
+    for pid in (1, 2):
+        res = _healthy_cycle(monkeypatch, pid)
+        assert res.status == "ok"
+
+    res = _degraded_cycle(monkeypatch, 3, _FailopenBackend())
+    assert res.status == "degraded"
+    assert fake_urlopen.calls[-1] == "https://hc-ping.com/test-token"  # no false alarm
+
+
 def test_refresh_matviews(db):
     _persist(db, mk(pid=1))
     persist.refresh_matviews(db)

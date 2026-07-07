@@ -61,6 +61,19 @@ def record_matview_refresh(conn: psycopg.Connection, run_id: int, ok: bool) -> N
     )
 
 
+def recent_statuses(conn: psycopg.Connection, through_run_id: int, limit: int) -> list[str]:
+    """The most recent ``limit`` scrape_runs.status values up to and including
+    ``through_run_id``, newest first. Used to detect a SUSTAINED (N-consecutive)
+    degraded streak -- e.g. a revoked API key / expired claude CLI login
+    silently reducing the scam gate to rules-only for hours -- as distinct
+    from one transient fail-open cycle (tolerable; fail-open is by design)."""
+    rows = conn.execute(
+        "SELECT status FROM scrape_runs WHERE id <= %s ORDER BY id DESC LIMIT %s",
+        (through_run_id, limit),
+    ).fetchall()
+    return [r[0] for r in rows]
+
+
 def previous_null_rates(conn: psycopg.Connection, before_run_id: int) -> dict[str, float] | None:
     """Parser-drift baseline (review #26): the most recent completed run's
     per-field NULL rates before ``before_run_id``. None with no prior

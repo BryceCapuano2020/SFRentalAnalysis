@@ -113,6 +113,12 @@ class Settings:
     # pinged at the end of every completed scrape cycle. Optional -- unset is
     # a no-op, so dev/local is unaffected.
     scrape_heartbeat_url: str | None = None
+    # A single 'degraded' cycle is tolerable (fail-open is by design), but N
+    # consecutive ones likely means the scam gate has been silently blind for
+    # hours (revoked API key, expired claude CLI login) -- that needs fast
+    # alerting a missed heartbeat doesn't cover, since a degraded run still
+    # completes and pings success. See scraper/pipeline.py::_sustained_degraded.
+    degraded_streak_threshold: int = 3
     # API docs (/docs, /redoc, /openapi.json): off by default (prod-safe).
     api_docs_enabled: bool = False
     # Day/week stat bucketing (api/queries.APP_TZ, matview day columns): a named
@@ -158,6 +164,7 @@ class Settings:
             api_docs_enabled=_bool_env("API_DOCS"),
             app_timezone=os.environ.get("APP_TIMEZONE", "America/Los_Angeles"),
             scrape_heartbeat_url=os.environ.get("SCRAPE_HEARTBEAT_URL"),
+            degraded_streak_threshold=_int_env("DEGRADED_STREAK_THRESHOLD", 3),
             cors_origins=_tuple_env(
                 "CORS_ORIGINS", ("http://localhost:5173", "http://localhost:8080")
             ),

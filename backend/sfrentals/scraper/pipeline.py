@@ -200,6 +200,22 @@ class _Gathered:
     image_hash_missing_count: int      # rows demoted by build_scam_context (blind image-dup signal)
 
 
+def _sustained_degraded(dsn: str | None, res: CycleResult) -> bool:
+    """True once this cycle's own 'degraded' status extends an unbroken streak
+    of settings.degraded_streak_threshold consecutive scrape_runs (this one
+    included) -- the signal a single transient fail-open cycle deliberately
+    doesn't trip. Reads scrape_runs.status directly rather than re-deriving
+    from llm_failopen/image_hash_missing_count: 'degraded' is already the
+    persisted union of every less-trustworthy-cycle cause (gate fail-open,
+    blind image-dup signal, parser drift)."""
+    if res.status != "degraded" or res.run_id is None:
+        return False
+    n = settings.degraded_streak_threshold
+    with connect(dsn, autocommit=True) as conn:
+        statuses = persist.recent_statuses(conn, res.run_id, n)
+    return len(statuses) >= n and all(s == "degraded" for s in statuses)
+
+
 def run_cycle(client: PoliteClient | None = None, backend=None,
               dsn: str | None = None) -> CycleResult:
     """Run one full scrape cycle. Uses its own PoliteClient if none supplied.
@@ -214,7 +230,10 @@ def run_cycle(client: PoliteClient | None = None, backend=None,
     Best-effort dead-man's-switch heartbeat (heartbeat.py, settings.
     scrape_heartbeat_url) fires on every genuinely completed cycle -- never on
     a skipped_locked early return, since nothing ran. See inline comments below
-    for the ok/blocked/exception -> success/fail mapping."""
+    for the ok/blocked/exception -> success/fail mapping, and
+    _sustained_degraded for the one case that flips a completed, persisted run
+    from success to failure: the scam gate silently fail-opening for
+    settings.degraded_streak_threshold consecutive cycles running."""
     own_client = client is None
     client = client or PoliteClient()
     backend = backend or scam_backend.resolve()
@@ -238,9 +257,17 @@ def run_cycle(client: PoliteClient | None = None, backend=None,
                 # 403s) -- alert like a hard failure. 'ok'/'degraded' both
                 # completed and persisted data (degraded just means the scam
                 # gate or parser was less trustworthy this cycle, not that the
-                # process died) -- ping success either way.
+                # process died) -- ping success, UNLESS 'degraded' has now run
+                # settings.degraded_streak_threshold cycles straight: fail-open
+                # is by design for one bad cycle, but a sustained streak means
+                # the gate has likely been silently rules-only for hours (a
+                # revoked API key, an expired claude CLI login) -- exactly the
+                # scenario a missed-heartbeat monitor can't catch, since each
+                # degraded run still completes and would otherwise ping success.
                 heartbeat.ping(settings.scrape_heartbeat_url,
-                               ok=(res.status != "blocked"), name="scrape")
+                               ok=(res.status != "blocked"
+                                   and not _sustained_degraded(dsn, res)),
+                               name="scrape")
                 return res
             finally:
                 lock_conn.execute("SELECT pg_advisory_unlock(%s)", (SCRAPE_CYCLE_LOCK_KEY,))
