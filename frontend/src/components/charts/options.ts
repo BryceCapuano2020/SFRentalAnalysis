@@ -253,8 +253,11 @@ export function repostsOption(res: RepostsResponse): EChartsOption {
 export function supplyOption(supply: MarketSupplyPoint[]): EChartsOption {
   const days = supply.map((p) => p.day.slice(5)); // MM-DD
   return {
-    legend: { data: ['New', 'Delisted'] },
-    grid: { left: 40, right: 12, top: 28, bottom: 28, containLabel: true },
+    // Pinned to the bottom edge with a short swatch — grid.bottom below
+    // reserves enough room so it never overlaps the date labels above it
+    // (the default legend/grid spacing collided here with 14 categories).
+    legend: { data: ['New', 'Delisted'], bottom: 0, itemHeight: 8 },
+    grid: { left: 40, right: 12, top: 32, bottom: 46, containLabel: true },
     tooltip: {
       trigger: 'axis',
       formatter: (p: unknown) => {
