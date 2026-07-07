@@ -682,3 +682,22 @@ def test_regate_over_cap_leaves_legit_listing_untouched(db):
     assert db.execute(
         "SELECT hidden_at FROM listings WHERE cl_post_id=1"
     ).fetchone()[0] is None
+
+
+# --- regate_over_cap SQL vs. scam.rules.luxury_price_cap parity -------------
+# regate.py hand-derives the same LEAST/GREATEST shape in SQL rather than
+# calling luxury_price_cap directly (no cross-language function call), so the
+# two formulas could silently drift. Pin them equal, beds=None included (the
+# `beds or 1` / COALESCE(beds, 1) null-floor) and a high value that trips the
+# LUXURY_CAP_MAX clamp, so both branches of both formulas are exercised.
+@pytest.mark.parametrize("beds", [None, 0, 1, 2, 3, 50])
+def test_regate_over_cap_sql_matches_luxury_price_cap(db, beds):
+    sql_value = db.execute(
+        """
+        SELECT LEAST(%(cap_max)s,
+                    GREATEST(COALESCE(%(beds)s::smallint, 1), 1) * %(cap_per_bed)s)
+        """,
+        {"cap_max": rules.LUXURY_CAP_MAX, "cap_per_bed": rules.LUXURY_CAP_PER_BED,
+         "beds": beds},
+    ).fetchone()[0]
+    assert sql_value == rules.luxury_price_cap(beds)
