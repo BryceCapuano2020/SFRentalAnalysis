@@ -16,6 +16,17 @@ const LABEL: Record<RunStatus, string> = {
   error: 'Data delayed',
 };
 
+// Shared between the ok/error render paths below so the wording can't drift.
+const STALE_TITLE =
+  'Last scrape run is more than 2x the usual interval old — data may be stale';
+const SNAPSHOT_STALE_TITLE =
+  "The scrape completed, but refreshing the dashboard's aggregated stats afterward failed — neighborhood snapshot and trend charts may show the previous cycle's numbers";
+// Plain-language accessible name for the re-gate chip — the visible "N
+// re-gated" label and its title stay terse/technical, but touch users (no
+// hover) need the explanation reachable without scraper-ops jargon.
+const regateAriaLabel = (n: number) =>
+  `${n} listing${n === 1 ? '' : 's'} re-checked and re-classified since last run`;
+
 export function LastUpdated() {
   const { data, isLoading, isError } = useLastRun();
   if (isLoading) {
@@ -35,7 +46,8 @@ export function LastUpdated() {
           <span
             className="chip"
             style={{ color: 'var(--neg)' }}
-            title="Last scrape run is more than 2x the usual interval old — data may be stale"
+            title={STALE_TITLE}
+            aria-label={STALE_TITLE}
           >
             <span className="dot" style={{ background: 'var(--neg)' }} />
             Stale
@@ -45,7 +57,8 @@ export function LastUpdated() {
           <span
             className="chip"
             style={{ color: 'var(--warn)' }}
-            title="The scrape completed, but refreshing the dashboard's aggregated stats afterward failed — neighborhood snapshot and trend charts may show the previous cycle's numbers"
+            title={SNAPSHOT_STALE_TITLE}
+            aria-label={SNAPSHOT_STALE_TITLE}
           >
             <span className="dot" style={{ background: 'var(--warn)' }} />
             Showing last good snapshot
@@ -56,12 +69,13 @@ export function LastUpdated() {
             className="chip"
             style={{ color: 'var(--warn)' }}
             title="Periodic re-gate sweep hid listings that previously passed the scam gate but no longer meet it"
+            aria-label={regateAriaLabel(data.rejected_regate)}
           >
             <span className="dot" style={{ background: 'var(--warn)' }} />
             {data.rejected_regate} re-gated
           </span>
         )}
-        <span className="chip error">
+        <span className="chip error" aria-label="Status: Unreachable — could not reach the server">
           <span className="dot" />
           Unreachable
         </span>
@@ -82,7 +96,8 @@ export function LastUpdated() {
         <span
           className="chip"
           style={{ color: 'var(--neg)' }}
-          title="Last scrape run is more than 2x the usual interval old — data may be stale"
+          title={STALE_TITLE}
+          aria-label={STALE_TITLE}
         >
           <span className="dot" style={{ background: 'var(--neg)' }} />
           Stale
@@ -92,7 +107,8 @@ export function LastUpdated() {
         <span
           className="chip"
           style={{ color: 'var(--warn)' }}
-          title="The scrape completed, but refreshing the dashboard's aggregated stats afterward failed — neighborhood snapshot and trend charts may show the previous cycle's numbers"
+          title={SNAPSHOT_STALE_TITLE}
+          aria-label={SNAPSHOT_STALE_TITLE}
         >
           <span className="dot" style={{ background: 'var(--warn)' }} />
           Showing last good snapshot
@@ -103,12 +119,13 @@ export function LastUpdated() {
           className="chip"
           style={{ color: 'var(--warn)' }}
           title="Periodic re-gate sweep hid listings that previously passed the scam gate but no longer meet it"
+          aria-label={regateAriaLabel(data.rejected_regate)}
         >
           <span className="dot" style={{ background: 'var(--warn)' }} />
           {data.rejected_regate} re-gated
         </span>
       )}
-      <span className={`chip ${data.status}`}>
+      <span className={`chip ${data.status}`} aria-label={`Status: ${LABEL[data.status]}`}>
         <span className="dot" />
         {LABEL[data.status]}
       </span>

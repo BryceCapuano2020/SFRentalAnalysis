@@ -426,6 +426,7 @@ input:focus {
   letter-spacing: 0.06em;
   font-weight: 600;
   color: var(--dim);
+  white-space: nowrap; /* wrap BETWEEN chips, never mid-word within one */
 }
 .chip .dot {
   width: 7px;
@@ -1403,9 +1404,11 @@ tbody tr:hover {
   .updated > span:first-child {
     display: none;
   }
-  .updated .chip {
-    gap: 0;
-    font-size: 0;
+  /* Chips wrap onto their own row instead of shrinking to color-only dots —
+     each chip's text stays legible (WCAG 1.4.1: status can't be color-only). */
+  .updated {
+    flex-wrap: wrap;
+    gap: 8px 14px;
   }
 
   /* Filters shrink to fit rather than overflow the row. */
