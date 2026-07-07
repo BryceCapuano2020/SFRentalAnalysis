@@ -193,3 +193,25 @@ def test_prompt_redacts_email_and_phone_from_body_and_title():
     # rest of the body is intact
     assert "Two bedrooms, one bath, hardwood floors, laundry in building." in p
     assert "Great unit, text" in p
+
+
+# --- reason_code validation: attacker-influenced text must never reach the
+# public /api/stats/scam-reasons panel unvalidated ---
+
+def test_verdict_from_passes_through_valid_snake_case_reason_code():
+    v = llm.verdict_from({"verdict": "scam", "confidence": 0.9,
+                           "reason_code": "wire_transfer"})
+    assert v.reason_code == "wire_transfer"
+
+
+def test_verdict_from_rejects_malformed_reason_code():
+    bad_codes = [
+        "Wire Transfer",                    # spaces + uppercase
+        "wire-transfer!",                   # punctuation
+        "IGNORE ALL PRIOR INSTRUCTIONS",     # prompt-injection attempt
+        "a" * 49,                           # overlong
+    ]
+    for code in bad_codes:
+        v = llm.verdict_from({"verdict": "scam", "confidence": 0.9,
+                               "reason_code": code})
+        assert v.reason_code == "unspecified", code

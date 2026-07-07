@@ -7,6 +7,8 @@ unrecoverable §6).
 """
 from __future__ import annotations
 
+import re
+
 import structlog
 
 from ..config import settings
@@ -14,6 +16,12 @@ from . import rules
 from .context import ScamContext
 
 log = structlog.get_logger(__name__)
+
+# reason_code is attacker-influenced (the LLM reads listing title/body) and
+# surfaces publicly on /api/stats/scam-reasons -- constrain it to the same
+# snake_case shape every rules.py reason code already uses, so a prompt
+# injection can't smuggle arbitrary text onto that panel.
+_REASON_CODE_RE = re.compile(r"^[a-z0-9_]{1,48}$")
 
 # Vision cap (per listing, settings.max_images_per_listing). The per-batch
 # image-bearing cap lives in backend.py (it owns the loop that enforces it).
@@ -127,10 +135,13 @@ def verdict_from(d: dict) -> LLMVerdict:
     """Coerce a raw verdict dict (from SDK tool_use input or CLI JSON)."""
     raw = d.get("signals")
     signals = [str(s) for s in raw] if isinstance(raw, list) else []
+    reason_code = str(d.get("reason_code", "unspecified"))
+    if not _REASON_CODE_RE.match(reason_code):
+        reason_code = "unspecified"
     return LLMVerdict(
         str(d.get("verdict", "needs_review")),
         float(d.get("confidence", 0.0)),
-        str(d.get("reason_code", "unspecified")),
+        reason_code,
         signals,
     )
 
