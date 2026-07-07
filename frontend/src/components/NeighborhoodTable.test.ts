@@ -64,15 +64,17 @@ describe('hoodHref', () => {
 describe('sortable headers', () => {
   it('reflects the active sort column via aria-sort and toggles on Enter', () => {
     render(createElement(MemoryRouter, null, createElement(NeighborhoodTable, { rows })));
-    // Default sort is Median rent desc.
+    // aria-sort lives on the <th> (columnheader role); the click/keyboard
+    // target is the nested <button>.
     const rent = screen.getByRole('button', { name: /^Median rent/ });
-    expect(rent.getAttribute('aria-sort')).toBe('descending');
     const name = screen.getByRole('button', { name: /^Neighborhood/ });
-    expect(name.getAttribute('aria-sort')).toBe('none');
+    // Default sort is Median rent desc.
+    expect(rent.closest('th')?.getAttribute('aria-sort')).toBe('descending');
+    expect(name.closest('th')?.getAttribute('aria-sort')).toBe('none');
 
     fireEvent.keyDown(name, { key: 'Enter' });
-    expect(name.getAttribute('aria-sort')).toBe('ascending');
-    expect(rent.getAttribute('aria-sort')).toBe('none');
+    expect(name.closest('th')?.getAttribute('aria-sort')).toBe('ascending');
+    expect(rent.closest('th')?.getAttribute('aria-sort')).toBe('none');
   });
 });
 

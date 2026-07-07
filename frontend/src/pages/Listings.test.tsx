@@ -82,16 +82,18 @@ describe('Listings sortable headers', () => {
         <Listings />
       </MemoryRouter>,
     );
+    // aria-sort lives on the <th> (columnheader role); the click/keyboard
+    // target is the nested <button>.
     // Default sort is Posted desc.
     const posted = screen.getByRole('button', { name: /^Posted/ });
-    expect(posted.getAttribute('aria-sort')).toBe('descending');
+    expect(posted.closest('th')?.getAttribute('aria-sort')).toBe('descending');
     // Exact match: a "Price drops" filter chip also renders as a button.
     const price = screen.getByRole('button', { name: 'Price' });
-    expect(price.getAttribute('aria-sort')).toBe('none');
+    expect(price.closest('th')?.getAttribute('aria-sort')).toBe('none');
 
     fireEvent.keyDown(price, { key: 'Enter' });
-    expect(price.getAttribute('aria-sort')).toBe('descending');
-    expect(posted.getAttribute('aria-sort')).toBe('none');
+    expect(price.closest('th')?.getAttribute('aria-sort')).toBe('descending');
+    expect(posted.closest('th')?.getAttribute('aria-sort')).toBe('none');
   });
 });
 
@@ -111,16 +113,18 @@ describe('Listings DOM/VS MKT header tooltips', () => {
       </MemoryRouter>,
     );
 
+    // DOM/VS MKT: the sort button (accessible name from its own text only)
+    // and the InfoTip trigger are sibling elements inside the shared <th>.
     const dom = screen.getByRole('button', { name: 'DOM' });
     expect(dom.hasAttribute('title')).toBe(false);
     const domTip = screen.getByRole('button', { name: 'What is DOM?' });
     expect(domTip.tagName).toBe('BUTTON');
-    expect(dom.contains(domTip)).toBe(true);
+    expect(dom.closest('th')?.contains(domTip)).toBe(true);
 
     const vsMkt = screen.getByRole('button', { name: 'VS MKT' });
     expect(vsMkt.hasAttribute('title')).toBe(false);
     const vsMktTip = screen.getByRole('button', { name: 'What is VS MKT?' });
-    expect(vsMkt.contains(vsMktTip)).toBe(true);
+    expect(vsMkt.closest('th')?.contains(vsMktTip)).toBe(true);
   });
 });
 

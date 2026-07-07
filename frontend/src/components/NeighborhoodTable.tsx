@@ -2,7 +2,7 @@
 // Client-side sortable (data is a small snapshot).
 
 import { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import type { NeighborhoodStat } from '../api/types';
 import { fmtDelta, fmtInt, fmtUsd, fmtUsd2 } from '../utils/format';
 
@@ -111,23 +111,27 @@ export function NeighborhoodTable({
             {cols.map((c) => (
               <th
                 key={c.key}
-                className={`sortable ${c.num ? 'num' : ''}`}
+                scope="col"
+                className={c.num ? 'num' : ''}
                 aria-sort={key === c.key ? (dir === 'asc' ? 'ascending' : 'descending') : 'none'}
-                tabIndex={0}
-                role="button"
-                onClick={() => onSort(c.key)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    onSort(c.key);
-                  }
-                }}
                 title={c.title}
               >
-                {c.label}
-                {key === c.key && (
-                  <span className="arrow">{dir === 'asc' ? '▲' : '▼'}</span>
-                )}
+                <button
+                  type="button"
+                  className="sortable"
+                  onClick={() => onSort(c.key)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onSort(c.key);
+                    }
+                  }}
+                >
+                  {c.label}
+                  {key === c.key && (
+                    <span className="arrow">{dir === 'asc' ? '▲' : '▼'}</span>
+                  )}
+                </button>
               </th>
             ))}
           </tr>
@@ -140,22 +144,21 @@ export function NeighborhoodTable({
             return (
               <tr
                 key={r.neighborhood_id}
-                role="link"
-                tabIndex={0}
-                aria-label={`View listings in ${r.name}`}
                 onClick={go}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    go();
-                  }
-                }}
                 style={{
                   cursor: 'pointer',
                   ...(selected ? { background: 'var(--pine-wash)' } : {}),
                 }}
               >
-                <td>{r.name}</td>
+                <td>
+                  <Link
+                    className="link-title"
+                    to={hoodHref(r.neighborhood_id, beds)}
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {r.name}
+                  </Link>
+                </td>
                 <td className="num" {...thinCell(thin)}>
                   {fmtUsd(r.median_rent)}
                 </td>

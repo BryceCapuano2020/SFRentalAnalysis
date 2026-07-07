@@ -273,39 +273,34 @@ export function Listings() {
                           return (
                             <th
                               key={h.label}
-                              className={`${h.key ? 'sortable' : ''} ${h.num ? 'num' : ''}`}
-                              // Explicit name so the InfoTip's own nested
-                              // trigger (below) doesn't get folded into the
-                              // header's accessible name-from-content.
-                              aria-label={h.tip ? h.label : undefined}
+                              scope="col"
+                              className={h.num ? 'num' : ''}
                               aria-sort={ariaSort}
-                              tabIndex={h.key ? 0 : undefined}
-                              role={h.key ? 'button' : undefined}
-                              onClick={() => onSort(h.key)}
-                              onKeyDown={(e) => {
-                                if (!h.key) return;
-                                if (e.key === 'Enter' || e.key === ' ') {
-                                  e.preventDefault();
-                                  onSort(h.key);
-                                }
-                              }}
                             >
-                              {h.label}
-                              {sorted && (
-                                <span className="arrow">
-                                  {filters.sortDesc ? '▼' : '▲'}
-                                </span>
+                              {h.key ? (
+                                <button
+                                  type="button"
+                                  className="sortable"
+                                  onClick={() => onSort(h.key)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter' || e.key === ' ') {
+                                      e.preventDefault();
+                                      onSort(h.key);
+                                    }
+                                  }}
+                                >
+                                  {h.label}
+                                  {sorted && (
+                                    <span className="arrow">
+                                      {filters.sortDesc ? '▼' : '▲'}
+                                    </span>
+                                  )}
+                                </button>
+                              ) : (
+                                h.label
                               )}
                               {h.tip && (
-                                // Nested trigger would otherwise inherit the
-                                // header's sort click/keydown — keep the tip
-                                // independent of the sortable header behavior.
-                                <span
-                                  onClick={(e) => e.stopPropagation()}
-                                  onKeyDown={(e) => e.stopPropagation()}
-                                >
-                                  <InfoTip label={`What is ${h.label}?`}>{h.tip}</InfoTip>
-                                </span>
+                                <InfoTip label={`What is ${h.label}?`}>{h.tip}</InfoTip>
                               )}
                             </th>
                           );

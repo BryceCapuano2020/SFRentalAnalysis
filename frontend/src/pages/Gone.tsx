@@ -190,15 +190,15 @@ export function Gone() {
                 <table className="g-table">
                   <thead>
                     <tr>
-                      <th>Delisted</th>
-                      <th>Title</th>
-                      <th className="num">Final ask</th>
+                      <th scope="col">Delisted</th>
+                      <th scope="col">Title</th>
+                      <th scope="col" className="num">Final ask</th>
                       {showDelta && (
-                        <th className="num g-hide-sm">Δ from initial</th>
+                        <th scope="col" className="num g-hide-sm">Δ from initial</th>
                       )}
-                      <th className="num">DOM</th>
-                      <th className="g-hide-sm">Hood</th>
-                      <th className="g-hide-sm">Beds</th>
+                      <th scope="col" className="num">DOM</th>
+                      <th scope="col" className="g-hide-sm">Hood</th>
+                      <th scope="col" className="g-hide-sm">Beds</th>
                     </tr>
                   </thead>
                   <tbody>

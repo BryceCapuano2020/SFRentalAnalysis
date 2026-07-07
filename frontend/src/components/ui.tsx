@@ -24,7 +24,7 @@ export function Card({
   return (
     <section className={`card col-${span}${flush ? ' flush' : ''}`}>
       <div className="card-head">
-        <div className="card-title">{title}</div>
+        <h3 className="card-title">{title}</h3>
         {sub != null && <div className="card-sub">{sub}</div>}
       </div>
       <div className="card-body">{children}</div>
