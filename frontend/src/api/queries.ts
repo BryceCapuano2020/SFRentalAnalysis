@@ -13,7 +13,6 @@ import type {
   BudgetFilter,
   BudgetResponse,
   DelistedListing,
-  DistributionResponse,
   GateAccuracyResponse,
   GeoFilter,
   GeoListing,
@@ -28,6 +27,7 @@ import type {
   Neighborhood,
   NeighborhoodStatsResponse,
   Paginated,
+  RentByBedsResponse,
   RepostsResponse,
   ScamRateResponse,
   ScamReasonsResponse,
@@ -114,12 +114,12 @@ export function useVelocity(f: StatsFilter): UseQueryResult<VelocityResponse> {
   });
 }
 
-export function useDistribution(
+export function useRentByBeds(
   f: StatsFilter,
-): UseQueryResult<DistributionResponse> {
+): UseQueryResult<RentByBedsResponse> {
   return useQuery({
-    queryKey: ['distribution', f],
-    queryFn: () => api.distribution(f),
+    queryKey: ['rent-by-beds', f],
+    queryFn: () => api.rentByBeds(f),
     staleTime: STALE,
     placeholderData: keepPreviousData,
   });

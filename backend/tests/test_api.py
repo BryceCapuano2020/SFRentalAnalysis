@@ -332,54 +332,65 @@ def test_velocity_excludes_outage_inflated_delist(db):
     assert detail["post_mortem"]["days_tracked"] == 30
 
 
-# --- distribution ---------------------------------------------------------
+# --- rent by beds ---------------------------------------------------------
 
-def test_distribution_buckets_cover_all(db):
+def test_rent_by_beds_ordered_percentiles(db):
+    # Rows ascend by beds; each carries an integer median with p25 <= median
+    # <= p75 and a positive count. Studio through 2BR at distinct price bands.
     h = hoods(db)[0]
-    prices = [1000, 1500, 2000, 2500, 3000]
-    for i, p in enumerate(prices):
-        ins(db, 200 + i, h, price=p, seen=2)
+    pid = 200
+    for beds, prices in ((0, (1500, 2000, 2500)),
+                         (1, (2500, 3000, 3500)),
+                         (2, (4000, 5000, 6000))):
+        for p in prices:
+            ins(db, pid, h, price=p, beds=beds, seen=2); pid += 1
     db.commit()
-    r = client.get("/api/stats/distribution").json()
-    assert r["n"] == len(prices)
-    assert len(r["buckets"]) == 12
-    assert r["buckets"][0]["min"] == 1000
-    assert r["buckets"][-1]["max"] == 3000
-    assert sum(b["count"] for b in r["buckets"]) == len(prices)
+    r = client.get("/api/stats/rent-by-beds").json()
+    assert r["n"] == 9
+    assert [row["beds"] for row in r["rows"]] == [0, 1, 2]         # ascending
+    assert [row["label"] for row in r["rows"]] == ["0", "1", "2"]
+    for row in r["rows"]:
+        assert isinstance(row["median"], int)
+        assert row["p25"] <= row["median"] <= row["p75"]
+        assert row["count"] > 0
+    medians = [row["median"] for row in r["rows"]]
+    assert medians == sorted(medians)                              # rents rise with beds
+    assert r["rows"][1]["median"] == 3000                          # middle of {2500,3000,3500}
 
 
-def test_distribution_collapses_repost_group_to_one_unit(db):
-    # A repost group must contribute ONE price point to the histogram (its own
-    # median), not one per row — otherwise a farm's dupes skew the bucket.
+def test_rent_by_beds_collapses_repost_group_to_one_unit(db):
+    # A repost group contributes ONE price point (its own median), not one per
+    # row — a farm's dupes must not skew a bucket's percentiles or count.
     import uuid
     h = hoods(db)[0]
     g = uuid.uuid4()
-    for i, price in enumerate((1000, 1000, 1000)):
-        ins(db, 200 + i, h, price=price, seen=2, repost_group=g)
-    ins(db, 210, h, price=3000, seen=2)                 # distinct, ungrouped
+    for i, price in enumerate((3000, 3000, 3000)):
+        ins(db, 200 + i, h, price=price, beds=1, seen=2, repost_group=g)
+    ins(db, 210, h, price=5000, beds=1, seen=2)          # distinct, ungrouped
     db.commit()
-    r = client.get("/api/stats/distribution").json()
-    assert r["n"] == 2                                  # not 4
-    assert sum(b["count"] for b in r["buckets"]) == 2
+    r = client.get("/api/stats/rent-by-beds").json()
+    assert r["n"] == 2                                   # not 4
+    assert r["rows"][0]["count"] == 2
 
 
-def test_distribution_clamps_outlier_to_top_bucket(db):
-    # A lone typo'd/miscategorized price ($1.5M for-sale post) must not stretch
-    # the axis and flatten every real bucket. Real rents spread across the band;
-    # the outlier folds into the (clamped) top bucket, counts are conserved.
-    h = hoods(db)[0]
-    real = [2000, 5000, 10000, 20000, 40000]
-    for i, p in enumerate(real + [1_500_000]):
-        ins(db, 200 + i, h, price=p, seen=2)
+def test_rent_by_beds_shows_all_beds_and_filters(db):
+    # Ignores any beds filter (all bed counts always shown) but honors hood and
+    # window; 5+ collapses beds >= 5 into one "5+" bucket.
+    h0, h1 = hoods(db)[0], hoods(db)[1]
+    ins(db, 200, h0, price=3000, beds=1, seen=2)
+    ins(db, 201, h0, price=9000, beds=6, seen=2)         # → "5+" bucket
+    ins(db, 202, h1, price=4000, beds=1, seen=2)         # other hood
+    ins(db, 203, h0, price=2500, beds=1, seen=400)       # outside 365d window
     db.commit()
-    body = client.get("/api/stats/distribution").json()
-    assert body["n"] == len(real) + 1
-    r = body["buckets"]
-    assert len(r) == 12
-    assert r[-1]["max"] <= 50000                 # axis clamped, not 1.5M
-    assert r[-1]["count"] == 1                   # outlier isolated up top
-    assert sum(b["count"] for b in r) == 6       # nothing dropped
-    assert sum(1 for b in r if b["count"]) >= 4  # bulk keeps its resolution
+
+    r = client.get("/api/stats/rent-by-beds", params={"hood": h0}).json()
+    labels = [row["label"] for row in r["rows"]]
+    assert labels == ["1", "5+"]                          # both beds present
+    assert r["n"] == 3                                    # other hood excluded, stale kept
+
+    windowed = client.get(
+        "/api/stats/rent-by-beds", params={"hood": h0, "window": "365d"}).json()
+    assert windowed["n"] == 2                             # stale 2500 row dropped
 
 
 # --- inventory ------------------------------------------------------------

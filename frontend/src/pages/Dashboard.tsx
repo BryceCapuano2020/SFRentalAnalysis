@@ -1,4 +1,4 @@
-// Dashboard: global filters drive trend, comparison, velocity, distribution,
+// Dashboard: global filters drive trend, comparison, velocity, rent-by-beds,
 // inventory and scam-rate views (DESIGN.md §9).
 
 import { useMemo } from 'react';
@@ -14,18 +14,18 @@ import { ScamPatterns } from '../components/ScamPatterns';
 import { KpiSkeleton } from '../components/Skeleton';
 import { AsyncState, Card, Stat } from '../components/ui';
 import {
-  distributionOption,
   inventoryOption,
+  rentByBedsOption,
   repostsOption,
   scamRateOption,
   trendOption,
   velocityOption,
 } from '../components/charts/options';
 import {
-  useDistribution,
   useGateAccuracy,
   useInventory,
   useNeighborhoodStats,
+  useRentByBeds,
   useReposts,
   useScamRate,
   useTrends,
@@ -53,8 +53,9 @@ export function Dashboard() {
   const trends = useTrends(statFilter);
   const stats = useNeighborhoodStats();
   const velocity = useVelocity(statFilter);
-  const distribution = useDistribution(statFilter);
-  // Chart = all-beds distribution (hood only); KPIs = hood + beds scope.
+  // Rent-by-beds shows ALL bed counts (hood + window only, no beds filter).
+  const rentByBeds = useRentByBeds({ hood: filters.hood, window: filters.window });
+  // Chart = all-beds inventory (hood only); KPIs = hood + beds scope.
   const inventoryChart = useInventory({ hood: filters.hood });
   const inventoryKpi = useInventory({ hood: filters.hood, beds: filters.beds });
   const scam = useScamRate(filters.window);
@@ -92,9 +93,9 @@ export function Dashboard() {
     () => inventoryChart.data && inventoryOption(inventoryChart.data),
     [inventoryChart.data],
   );
-  const distributionChartOption = useMemo(
-    () => distribution.data && distributionOption(distribution.data),
-    [distribution.data],
+  const rentByBedsChartOption = useMemo(
+    () => rentByBeds.data && rentByBedsOption(rentByBeds.data),
+    [rentByBeds.data],
   );
   const velocityChartOption = useMemo(
     () => velocity.data && velocityOption(velocity.data),
@@ -259,22 +260,26 @@ export function Dashboard() {
           </Card>
 
           <Card
-            title="Rent distribution"
-            sub="current filter"
+            title="Rent by bedrooms"
+            sub={
+              filters.beds !== undefined
+                ? 'median · p25–p75 · all beds'
+                : 'median · p25–p75'
+            }
             span={4}
           >
             <AsyncState
-              isLoading={distribution.isLoading}
-              isError={distribution.isError}
-              isEmpty={!distribution.data?.buckets.length}
+              isLoading={rentByBeds.isLoading}
+              isError={rentByBeds.isError}
+              isEmpty={!rentByBeds.data?.rows.length}
               skeleton="chart"
               skeletonProps={{ height: 300 }}
             >
-              {distributionChartOption && (
+              {rentByBedsChartOption && (
                 <Chart
-                  option={distributionChartOption}
+                  option={rentByBedsChartOption}
                   height={300}
-                  ariaLabel="Rent distribution histogram for the current filter"
+                  ariaLabel="Median rent per bedroom count with p25–p75 range"
                 />
               )}
             </AsyncState>

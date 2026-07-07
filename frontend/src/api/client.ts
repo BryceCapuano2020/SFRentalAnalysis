@@ -3,7 +3,7 @@
 // Contract assumptions beyond the doc's column sketches:
 //   - /stats/trends       → { series: [{ beds, points: [{day,p25,median,p75,n}] }] }
 //   - /stats/velocity     → { median_dom, distribution: [{label,count}] }
-//   - /stats/distribution → { buckets: [{min,max,count}] }
+//   - /stats/rent-by-beds → { rows: [{beds,label,median,p25,p75,count}], n }
 //   - /stats/inventory    → { counts: [{beds,count}] }
 //   - /stats/reposts      → { events: [{day,reposts}] }
 //   - /stats/scam-rate    → { points: [{day,rejected_rule,rejected_llm,accepted,scam_rate}], overall_rate }
@@ -20,7 +20,6 @@ import type {
   ApiClient,
   BudgetFilter,
   BudgetResponse,
-  DistributionResponse,
   GateAccuracyResponse,
   GeoFilter,
   GeoListing,
@@ -34,6 +33,7 @@ import type {
   Neighborhood,
   NeighborhoodStatsResponse,
   Paginated,
+  RentByBedsResponse,
   RepostsResponse,
   ScamRateResponse,
   ScamReasonsResponse,
@@ -47,8 +47,8 @@ export const httpClient: ApiClient = {
   neighborhoodStats: () =>
     get<NeighborhoodStatsResponse>('/stats/neighborhoods'),
   velocity: (f: StatsFilter) => get<VelocityResponse>('/stats/velocity', f),
-  distribution: (f: StatsFilter) =>
-    get<DistributionResponse>('/stats/distribution', f),
+  rentByBeds: (f: StatsFilter) =>
+    get<RentByBedsResponse>('/stats/rent-by-beds', f),
   inventory: (f) => get<InventoryResponse>('/stats/inventory', f),
   market: () => get<MarketResponse>('/stats/market'),
   budget: (f: BudgetFilter) => get<BudgetResponse>('/stats/budget', f),

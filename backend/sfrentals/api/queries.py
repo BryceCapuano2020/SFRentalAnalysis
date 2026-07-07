@@ -36,10 +36,6 @@ def _amenities(attrs: dict | None) -> dict:
         "housing_type": a.get("housing_type"),
     }
 
-# Rent-histogram axis ceiling (USD/mo). Real SF rents top out well below this;
-# matches the stage-1 gate hard-reject bound (scam.rules.GATE_PRICE_MAX).
-PRICE_CAP = 50000
-
 # Market start honoring the Craigslist post date: LEAST skips NULLs, so this is
 # min(posted_at, first_seen) when posted_at is set, else first_seen. For a repost
 # group it's the earliest start across all members (groups.group_start) = true
@@ -350,62 +346,36 @@ def velocity(conn: psycopg.Connection, hood: int | None, beds: int | None,
     return {"median_dom": median, "n": row[1], "distribution": distribution}
 
 
-# One row per physical unit (comps.dedupe_units_sql) over the same windowed
-# scope as before — a repost farm's dupes must not manufacture extra points in
-# the histogram any more than in the gate's own median.
-_DIST_SCOPE = f"""
-    SELECT price FROM ({comps.dedupe_units_sql(
-        "price IS NOT NULL AND hidden_at IS NULL"
+def rent_by_beds(conn: psycopg.Connection, hood: int | None,
+                 since: datetime | None) -> dict:
+    """Median rent per beds bucket with a p25-p75 range, over the same windowed
+    scope as trends() (priced, bedded, not soft-hidden; first_seen >= since,
+    optional hood), ONE ROW PER PHYSICAL UNIT (comps.dedupe_units_sql) — a
+    repost farm's dupes must not skew a bucket's percentiles. Shows ALL bed
+    counts (no beds filter), the hood/window companion to the rent trend."""
+    dedup_sql = comps.dedupe_units_sql(
+        "price IS NOT NULL AND beds IS NOT NULL AND hidden_at IS NULL"
         " AND (%(hood)s::int IS NULL OR neighborhood_id = %(hood)s)"
-        f" AND (%(beds)s::int IS NULL OR {beds_filter_sql()})"
         " AND (%(since)s::timestamptz IS NULL OR first_seen >= %(since)s)"
-    )}) deduped
-"""
-
-
-def distribution(conn: psycopg.Connection, hood: int | None, beds: int | None,
-                 since: datetime | None, n_buckets: int = 12) -> dict:
-    p = {"hood": hood, "beds": beds, "since": since}
-    n, lo, hi = conn.execute(
-        f"SELECT count(*), min(price), least(max(price), {PRICE_CAP}) "
-        f"FROM ({_DIST_SCOPE}) s",
-        p,
-    ).fetchone()
-    if not n:
-        return {"buckets": [], "n": 0}
-    # Clamp the top of the range to a plausible rent ceiling so a lone typo'd
-    # or miscategorized price (e.g. a $1.5M for-sale post) that ever slips the
-    # scam gate can't stretch the axis and flatten every real bucket. Values
-    # above the ceiling fold into the top bucket. Ceiling matches the stage-1
-    # gate's hard-reject bound (scam.rules.GATE_PRICE_MAX).
-    if hi <= lo:
-        return {"buckets": [{"min": round(lo), "max": round(lo), "count": n}], "n": n}
+    )
     rows = conn.execute(
         f"""
-        WITH idx AS (
-          -- width_bucket bins are right-open [lo, hi) in n_buckets steps;
-          -- clamp folds sub-lo underflow (idx 0) and hi+ overflow (idx n+1),
-          -- e.g. a clamped-price outlier, into the first/last bucket rather
-          -- than dropping them.
-          SELECT greatest(1, least(%(n_buckets)s,
-                   width_bucket(price, %(lo)s, %(hi)s, %(n_buckets)s))) AS i
-          FROM ({_DIST_SCOPE}) s
-        ),
-        counts AS (SELECT i, count(*) AS c FROM idx GROUP BY i)
-        SELECT gs.i,
-               %(lo)s + (gs.i - 1) * %(width)s AS bmin,
-               %(lo)s + gs.i * %(width)s AS bmax,
-               coalesce(counts.c, 0) AS count
-        FROM generate_series(1, %(n_buckets)s) AS gs(i)
-        LEFT JOIN counts ON counts.i = gs.i
-        ORDER BY gs.i
+        SELECT {BEDS_BUCKET_SQL} AS beds,
+               percentile_cont(0.25) WITHIN GROUP (ORDER BY price) AS p25,
+               percentile_cont(0.50) WITHIN GROUP (ORDER BY price) AS median,
+               percentile_cont(0.75) WITHIN GROUP (ORDER BY price) AS p75,
+               count(*) AS n
+        FROM ({dedup_sql}) deduped
+        GROUP BY {BEDS_BUCKET_SQL}
+        ORDER BY {BEDS_BUCKET_SQL}
         """,
-        {**p, "n_buckets": n_buckets, "lo": lo, "hi": hi,
-         "width": (hi - lo) / n_buckets},
+        {"hood": hood, "since": since},
     ).fetchall()
-    buckets = [{"min": round(bmin), "max": round(bmax), "count": c}
-               for _, bmin, bmax, c in rows]
-    return {"buckets": buckets, "n": n}
+    out = [{"beds": b, "label": beds_bucket_label(b),
+            "median": round(median), "p25": round(p25), "p75": round(p75),
+            "count": n}
+           for b, p25, median, p75, n in rows]
+    return {"rows": out, "n": sum(r["count"] for r in out)}
 
 
 def budget(conn: psycopg.Connection, max_price: int, beds: int | None) -> dict:

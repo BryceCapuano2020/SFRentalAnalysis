@@ -16,7 +16,7 @@ Status: founding design. Decisions below are settled; this doc specifies them.
 - Fresh-on-scrape "real-time": scraper every ~2h; dashboard shows "updated N min ago".
 - Two-stage scam gate at ingest; scam listings never persisted.
 - Analytics: price trends, neighborhood comparison, days-on-market/velocity,
-  inventory by beds, rent-distribution histograms, repost tracking,
+  inventory by beds, rent by bedrooms (median + p25/p75 range), repost tracking,
   scam-rate trend.
 - Neighborhood filtering via dropdown (normalized + polygon-validated).
 - Filterable listing browser linking to Craigslist posts.
@@ -524,7 +524,7 @@ Small surface. JSON, read-only (writes come only from the scraper).
 | `/api/stats/trends` | `hood`, `beds`, `window` (e.g. 90d) | time series of p25/median/p75, n per day |
 | `/api/stats/neighborhoods` | — | comparison table: median_rent, median_ppsf, inventory, wow_change |
 | `/api/stats/velocity` | `hood`, `beds` | days-on-market distribution, median DOM |
-| `/api/stats/distribution` | `hood`, `beds`, `window` | rent histogram buckets |
+| `/api/stats/rent-by-beds` | `hood`, `window` | median rent + p25/p75 per beds bucket (all beds) |
 | `/api/stats/inventory` | `hood` | active counts by beds |
 | `/api/stats/reposts` | `window` | daily repost events |
 | `/api/stats/scam-rate` | `window` | rejected/(rejected+accepted) per day, by stage |
@@ -558,8 +558,8 @@ beds, date window) persisted in URL query state.
   inventory still shown.
 - Velocity: median DOM + DOM distribution, measured from the group-aware
   market start (§4 `_START` — repost groups don't reset the clock), with `n`.
-- Distribution: rent histogram for current filters, bucketed in SQL via
-  `width_bucket`, with `n`.
+- Rent by bedrooms: median rent per beds bucket with a p25–p75 range (all bed
+  counts, hood + window scope), echoing the trend chart's median+band styling.
 - Inventory by beds; scam-rate trend (small ops-flavored chart).
 
 **Listings**
@@ -628,7 +628,7 @@ everywhere, with no exception, as a hard product invariant.
 - **M1 — Ingest core:** scraper (index→diff→detail→parse), schema/migrations,
   scam gate (rules + Haiku), rejected ledger, scrape_runs.
 - **M2 — Aggregates + API:** matviews, rollups, FastAPI endpoints, last-run meta.
-- **M3 — Dashboard UI:** React app, trend/comparison/velocity/distribution
+- **M3 — Dashboard UI:** React app, trend/comparison/velocity/rent-by-beds
   charts, filters, listings table, freshness/health.
 - **M4 — Lifecycle/repost polish:** delist detection tuning, repost chaining,
   scam-rate analytics.

@@ -8,7 +8,6 @@ import type {
   BudgetResponse,
   DelistedListing,
   DetailListing,
-  DistributionResponse,
   GateAccuracyResponse,
   GeoFilter,
   GeoListing,
@@ -23,6 +22,7 @@ import type {
   NeighborhoodStat,
   NeighborhoodStatsResponse,
   Paginated,
+  RentByBedsResponse,
   RepostsResponse,
   ScamRateResponse,
   ScamReasonsResponse,
@@ -154,22 +154,23 @@ export const mockClient: ApiClient = {
     return delay({ median_dom: 16 + Math.round(rand() * 10), distribution });
   },
 
-  async distribution(f: StatsFilter): Promise<DistributionResponse> {
-    const rand = rng((f.hood ?? 0) * 11 + (f.beds ?? 1) * 17 + 3);
-    const center = medianRent(f.hood ?? 1, f.beds ?? 1, 0);
-    const width = center * 0.18;
-    const nBuckets = 12;
-    const lo = Math.max(500, center - width * 4);
-    const buckets = [];
-    for (let i = 0; i < nBuckets; i++) {
-      const min = Math.round(lo + i * width);
-      const max = Math.round(lo + (i + 1) * width);
-      // bell-ish around center.
-      const dist = Math.abs(i - nBuckets / 2) / (nBuckets / 2);
-      const count = Math.round((1 - dist) * (60 + rand() * 40));
-      buckets.push({ min, max, count: Math.max(0, count) });
-    }
-    return delay({ buckets });
+  // All bed counts always shown (hood + window only, no beds filter) — median
+  // rent per bucket with a p25<median<p75 range, ascending studio→5+.
+  async rentByBeds(f: StatsFilter): Promise<RentByBedsResponse> {
+    const rows = [0, 1, 2, 3, 4, 5].map((beds) => {
+      const rand = rng((f.hood ?? 0) * 23 + beds * 31 + 7);
+      const median = medianRent(f.hood ?? 1, beds, 0);
+      const spread = median * (0.12 + rand() * 0.06);
+      return {
+        beds,
+        label: beds >= 5 ? '5+' : String(beds),
+        median,
+        p25: Math.round(median - spread),
+        p75: Math.round(median + spread * (1 + rand() * 0.4)),
+        count: Math.round(30 + rand() * 90),
+      };
+    });
+    return delay({ rows, n: rows.reduce((s, r) => s + r.count, 0) });
   },
 
   async inventory(

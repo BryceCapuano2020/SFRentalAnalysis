@@ -12,12 +12,12 @@ from ..schemas import (
     ConcessionStatsResponse,
 
     BudgetResponse,
-    DistributionResponse,
     GateAccuracyResponse,
     InventoryResponse,
     MarketResponse,
     NegotiationResponse,
     NeighborhoodStat,
+    RentByBedsResponse,
     RepostsResponse,
     ScamRateResponse,
     ScamReasonsResponse,
@@ -51,11 +51,10 @@ def velocity(hood: int | None = Hood, beds: int | None = Beds,
     return q.velocity(conn, hood, beds, q.since_of(window))
 
 
-@router.get("/distribution", response_model=DistributionResponse)
-def distribution(hood: int | None = Hood, beds: int | None = Beds,
-                 window: Window | None = None,
+@router.get("/rent-by-beds", response_model=RentByBedsResponse)
+def rent_by_beds(hood: int | None = Hood, window: Window | None = None,
                  conn: psycopg.Connection = Depends(get_conn)):
-    return q.distribution(conn, hood, beds, q.since_of(window))
+    return q.rent_by_beds(conn, hood, q.since_of(window))
 
 
 @router.get("/inventory", response_model=InventoryResponse)

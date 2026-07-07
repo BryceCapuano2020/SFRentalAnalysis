@@ -3,16 +3,16 @@
 import type { EChartsOption } from 'echarts';
 import type {
   BudgetResponse,
-  DistributionResponse,
   InventoryResponse,
   MarketSupplyPoint,
+  RentByBedsResponse,
   RepostsResponse,
   ScamRateResponse,
   TrendsResponse,
   VelocityResponse,
 } from '../../api/types';
 import { PALETTE } from '../Chart';
-import { bedsLabel, fmtInt, fmtPct, fmtUsd } from '../../utils/format';
+import { bedsLabel, fmtInt, fmtPct, fmtUsd, fmtUsdK } from '../../utils/format';
 
 // Keeps single-category bars from ballooning to full plot width (e.g. one day
 // of scrape data, or a hood/bed filter with a single bucket).
@@ -88,31 +88,57 @@ export function trendOption(res: TrendsResponse): EChartsOption {
   };
 }
 
-export function distributionOption(res: DistributionResponse): EChartsOption {
-  const labels = res.buckets.map((b) => `${fmtUsd(b.min)}`);
+// Rent by bedrooms: median rent per bed count with a floating p25–p75 range,
+// echoing the rent-trend chart's median+band aesthetic. The band is a
+// transparent base bar (lifts to p25) + a translucent (p75−p25) bar stacked
+// on top; the median rides as a flat tick across the same bar column.
+export function rentByBedsOption(res: RentByBedsResponse): EChartsOption {
+  const rows = [...res.rows].sort((a, b) => a.beds - b.beds);
+  const color = PALETTE[0];
   return {
+    grid: { left: 12, right: 12, top: 16, bottom: 24, containLabel: true },
     tooltip: {
       trigger: 'axis',
+      axisPointer: { type: 'shadow' },
       formatter: (p: unknown) => {
-        const arr = p as { dataIndex: number; value: number }[];
-        const b = res.buckets[arr[0].dataIndex];
-        return `${fmtUsd(b.min)}–${fmtUsd(b.max)}<br/><b>${b.count}</b> listings`;
+        const r = rows[(p as { dataIndex: number }[])[0].dataIndex];
+        return `${bedsLabel(r.beds)}<br/><b>${fmtUsd(r.median)}</b> median<br/>${fmtUsd(
+          r.p25,
+        )}–${fmtUsd(r.p75)} · n=${r.count}`;
       },
     },
-    xAxis: {
-      type: 'category',
-      data: labels,
-      axisLabel: { interval: 1, rotate: 0 },
-    },
-    // Listing counts are whole numbers — keep sparse data off fractional ticks.
-    yAxis: { type: 'value', minInterval: 1 },
+    xAxis: { type: 'category', data: rows.map((r) => bedsLabel(r.beds)) },
+    yAxis: { type: 'value', axisLabel: { formatter: (v: number) => fmtUsdK(v) } },
     series: [
+      // Transparent base lifts the visible band up to p25.
       {
         type: 'bar',
-        data: res.buckets.map((b) => b.count),
-        itemStyle: { color: PALETTE[0], borderRadius: [2, 2, 0, 0] },
-        barCategoryGap: '18%',
+        stack: 'iqr',
+        data: rows.map((r) => r.p25),
+        itemStyle: { color: 'transparent' },
+        silent: true,
+        tooltip: { show: false },
         barMaxWidth: BAR_MAX_WIDTH,
+      },
+      // Translucent p25–p75 range.
+      {
+        type: 'bar',
+        stack: 'iqr',
+        data: rows.map((r) => r.p75 - r.p25),
+        itemStyle: { color, opacity: 0.18, borderRadius: 2 },
+        barMaxWidth: BAR_MAX_WIDTH,
+      },
+      // Median tick — a flat solid marker per bed (line series with symbols
+      // only, no connecting line), echoing the trend chart's median markers.
+      {
+        type: 'line',
+        data: rows.map((r) => r.median),
+        symbol: 'rect',
+        symbolSize: [BAR_MAX_WIDTH, 3],
+        lineStyle: { opacity: 0 },
+        itemStyle: { color },
+        silent: true,
+        tooltip: { show: false },
       },
     ],
   };

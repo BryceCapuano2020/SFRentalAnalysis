@@ -74,15 +74,18 @@ export interface VelocityResponse {
   n?: number; // sample size backing median_dom
 }
 
-export interface HistogramBucket {
-  min: number;
-  max: number;
+export interface RentByBedsRow {
+  beds: number; // 5 = the "5+" bucket
+  label: string; // "0" | "1" | "2" | "3" | "4" | "5+"
+  median: number;
+  p25: number;
+  p75: number;
   count: number;
 }
 
-export interface DistributionResponse {
-  buckets: HistogramBucket[];
-  n?: number; // total listings backing the histogram
+export interface RentByBedsResponse {
+  rows: RentByBedsRow[];
+  n?: number; // total priced listings backing the chart
 }
 
 export interface InventoryCount {
@@ -356,7 +359,7 @@ export interface ApiClient {
   trends(f: StatsFilter): Promise<TrendsResponse>;
   neighborhoodStats(): Promise<NeighborhoodStatsResponse>;
   velocity(f: StatsFilter): Promise<VelocityResponse>;
-  distribution(f: StatsFilter): Promise<DistributionResponse>;
+  rentByBeds(f: StatsFilter): Promise<RentByBedsResponse>;
   inventory(f: Pick<StatsFilter, 'hood' | 'beds'>): Promise<InventoryResponse>;
   market(): Promise<MarketResponse>;
   budget(f: BudgetFilter): Promise<BudgetResponse>;

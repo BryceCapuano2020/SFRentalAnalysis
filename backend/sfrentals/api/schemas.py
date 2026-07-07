@@ -53,15 +53,18 @@ class VelocityResponse(BaseModel):
     distribution: list[VelocityBucket]
 
 
-class HistogramBucket(BaseModel):
-    min: int
-    max: int
+class RentByBedsRow(BaseModel):
+    beds: int   # 5 = the "5+" bucket
+    label: str  # "0" | "1" | "2" | "3" | "4" | "5+"
+    median: int
+    p25: int
+    p75: int
     count: int
 
 
-class DistributionResponse(BaseModel):
+class RentByBedsResponse(BaseModel):
     n: int  # total priced listings in scope, always present (empty-state honesty)
-    buckets: list[HistogramBucket]
+    rows: list[RentByBedsRow]
 
 
 class InventoryCount(BaseModel):
