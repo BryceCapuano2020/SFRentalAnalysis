@@ -15,5 +15,7 @@ describe('Terms', () => {
     expect(screen.getByText(/not affiliated with craigslist/i)).toBeTruthy();
     expect(screen.getByText(/never wire money/i)).toBeTruthy();
     expect(screen.getByText(/no scraping or bulk redistribution/i)).toBeTruthy();
+    expect(screen.getByText(/liability is capped/i)).toBeTruthy();
+    expect(screen.getByText(/california law applies/i)).toBeTruthy();
   });
 });

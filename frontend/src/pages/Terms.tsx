@@ -37,6 +37,28 @@ export function Terms() {
         </p>
       </section>
 
+      {/*
+        Limitation of liability + governing law below are placeholder terms,
+        not drafted by a lawyer. Have counsel review before relying on them
+        for public launch.
+      */}
+      <section className="section">
+        <div className="section-head">
+          <div className="eyebrow">Limitation of liability</div>
+          <h2 className="section-title">Liability is capped</h2>
+        </div>
+        <p>
+          To the maximum extent permitted by law, the site is provided as is
+          and the operator is not liable for indirect, incidental, or
+          consequential damages, or for any loss arising from reliance on
+          the data or from a rental transaction or scam interaction
+          connected to a listing found here. Because the site is free, the
+          operator&apos;s total aggregate liability for any claim is limited
+          to US$100 or the amount you paid to use the site, whichever is
+          greater.
+        </p>
+      </section>
+
       <section className="section">
         <div className="section-head">
           <div className="eyebrow">Third-party content</div>
@@ -86,6 +108,19 @@ export function Terms() {
         <p>
           The operator of this site may modify, suspend, or discontinue it,
           or these terms, at any time without notice.
+        </p>
+      </section>
+
+      <section className="section">
+        <div className="section-head">
+          <div className="eyebrow">Governing law</div>
+          <h2 className="section-title">California law applies</h2>
+        </div>
+        <p>
+          These terms are governed by the laws of the State of California,
+          without regard to conflict-of-law rules. Any dispute arising from
+          these terms or the site is subject to the exclusive jurisdiction
+          of the courts located in San Francisco County, California.
         </p>
       </section>
     </div>
