@@ -272,6 +272,12 @@ export function MapView() {
       map.on('mouseenter', 'unclustered-point', setCursor('pointer'));
       map.on('mouseleave', 'unclustered-point', setCursor(''));
 
+      // A dot/cluster sits on top of its hood — MapLibre fires handlers for
+      // every layer under the cursor, so click/hover both need this same
+      // precedence check to let the point/cluster win over the hood below it.
+      const hasPointFeature = (point: maplibregl.Point) =>
+        map.queryRenderedFeatures(point, { layers: ['clusters', 'unclustered-point'] }).length > 0;
+
       // No symbol layer/glyphs for an on-map count label — surface the exact
       // point_count via the same hover-tip affordance the hood choropleth
       // uses below, keyed on the layer's own `point_count` property.
@@ -283,6 +289,11 @@ export function MapView() {
       map.on('mouseleave', 'clusters', () => setClusterHover(null));
 
       map.on('mousemove', 'hood-fill', (e: MapLayerMouseEvent) => {
+        // Let the cluster/point tooltip win instead of stacking both.
+        if (hasPointFeature(e.point)) {
+          setHover(null);
+          return;
+        }
         const p = e.features?.[0]?.properties as Record<string, unknown> | undefined;
         if (!p) return;
         const median = p.median_rent;
@@ -299,6 +310,16 @@ export function MapView() {
         map.getCanvas().style.cursor = '';
       });
 
+      // Zoom/pan (scroll-wheel zoom, cluster-expand easeTo, drag) moves the
+      // map under a stationary cursor with no mousemove to re-sync the
+      // tooltip position — clear it rather than leave it pinned to stale data.
+      const clearHovers = () => {
+        setHover(null);
+        setClusterHover(null);
+      };
+      map.on('zoomstart', clearHovers);
+      map.on('movestart', clearHovers);
+
       // Drill through to Listings pre-filtered by this neighborhood (+ beds
       // and price, if the map's filters are set). Listings reads price as
       // `min`/`max` (state/listingsFilters.ts), not the map's own
@@ -308,11 +329,7 @@ export function MapView() {
         if (!p) return;
         // A dot sits on top of its hood — MapLibre fires both handlers on
         // click, so bail here and let the dot's popup take precedence.
-        if (
-          map.queryRenderedFeatures(e.point, { layers: ['clusters', 'unclustered-point'] })
-            .length
-        )
-          return;
+        if (hasPointFeature(e.point)) return;
         navigate(`/listings?${hoodDrillthroughParams(Number(p.id), filterRef.current)}`);
       });
 
@@ -325,6 +342,7 @@ export function MapView() {
     return () => {
       map.remove();
       mapRef.current = null;
+      if (import.meta.env.DEV) (window as unknown as { __map: maplibregl.Map | null }).__map = null;
       setReady(false);
     };
     // `navigate` (react-router) is a stable reference — safe to add without

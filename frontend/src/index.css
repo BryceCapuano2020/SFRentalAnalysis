@@ -757,7 +757,9 @@ tbody tr:hover {
   box-shadow: var(--shadow);
 }
 
-/* Overlays float above the canvas. */
+/* Overlays float above the canvas. pointer-events:none keeps pan/zoom (and
+   the zoom control) usable underneath — the overlay is status text only, no
+   interactive controls of its own. */
 .map-overlay {
   position: absolute;
   inset: 0;
@@ -768,6 +770,7 @@ tbody tr:hover {
   color: var(--dim);
   font-size: 13px;
   z-index: 5;
+  pointer-events: none;
 }
 .map-overlay.err {
   color: var(--neg);
