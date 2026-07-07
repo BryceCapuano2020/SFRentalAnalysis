@@ -279,6 +279,7 @@ describe('mockClient.lastRun', () => {
     expect(run.stale).toBe(false);
     expect(run.snapshot_stale).toBe(false);
     expect(run.matviews_refreshed).toBe(true);
+    expect(run.rejected_regate).toBe(3);
   });
 
   it('?mockRun=degraded exercises the snapshot-stale banner path', async () => {
@@ -287,6 +288,7 @@ describe('mockClient.lastRun', () => {
     expect(run.status).toBe('degraded');
     expect(run.snapshot_stale).toBe(true);
     expect(run.matviews_refreshed).toBe(false);
+    expect(run.rejected_regate).toBe(7);
   });
 
   it('?mockRun=stale exercises the dead-scraper banner path', async () => {

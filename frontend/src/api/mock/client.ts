@@ -439,6 +439,7 @@ export const mockClient: ApiClient = {
       new_count: 142,
       delisted_count: 61,
       rejected_rule: 11,
+      rejected_regate: state === 'degraded' ? 7 : 3,
       rejected_llm: 5,
       parse_errors: state === 'degraded' ? 9 : 2,
       llm_failopen: state === 'degraded' ? 3 : 0,

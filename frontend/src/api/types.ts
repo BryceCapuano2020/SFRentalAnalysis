@@ -19,6 +19,7 @@ export interface LastRun {
   new_count: number;
   delisted_count: number;
   rejected_rule: number;
+  rejected_regate: number; // sweep re-review hides of previously-passed listings, this run
   rejected_llm: number;
   parse_errors: number;
   llm_failopen: number;

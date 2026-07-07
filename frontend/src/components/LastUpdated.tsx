@@ -51,6 +51,16 @@ export function LastUpdated() {
             Showing last good snapshot
           </span>
         )}
+        {data && data.rejected_regate > 0 && (
+          <span
+            className="chip"
+            style={{ color: 'var(--warn)' }}
+            title="Periodic re-gate sweep hid listings that previously passed the scam gate but no longer meet it"
+          >
+            <span className="dot" style={{ background: 'var(--warn)' }} />
+            {data.rejected_regate} re-gated
+          </span>
+        )}
         <span className="chip error">
           <span className="dot" />
           Unreachable
@@ -86,6 +96,16 @@ export function LastUpdated() {
         >
           <span className="dot" style={{ background: 'var(--warn)' }} />
           Showing last good snapshot
+        </span>
+      )}
+      {data.rejected_regate > 0 && (
+        <span
+          className="chip"
+          style={{ color: 'var(--warn)' }}
+          title="Periodic re-gate sweep hid listings that previously passed the scam gate but no longer meet it"
+        >
+          <span className="dot" style={{ background: 'var(--warn)' }} />
+          {data.rejected_regate} re-gated
         </span>
       )}
       <span className={`chip ${data.status}`}>
