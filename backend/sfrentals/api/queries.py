@@ -753,26 +753,15 @@ _NEG_DTD_CTE = f"""
     )
 """
 
-# Cut-depth histogram edges (magnitude of the net cut, as fractions). Right-open
-# bins; the last is unbounded above.
-_CUT_DEPTH_EDGES = [0.02, 0.05, 0.10, 0.15]
-
-
 def negotiation(conn: psycopg.Connection, hood: int | None,
                 beds: int | None) -> dict:
     """Negotiation-intelligence dashboard, honoring optional hood/beds filters:
-    time-to-delist by beds and by hood, days-to-first-cut, cut-depth histogram,
-    and the biggest active cuts.
+    time-to-delist by beds and by hood.
 
     by_beds and by_hood read the same `d` row set (_NEG_DTD_CTE, beds-scoped
     per D2), just grouped differently, so they fold into ONE GROUPING SETS pass
     (mirrors market()): the (beds) set demuxes to by_beds, the (neighborhood_id,
-    name) set to by_hood, keyed on which grouping column survived per row.
-    days_to_first_cut and cut_depth both derive from a per-listing
-    price_history span (first/last price, sample count) -- one scan of
-    price_history + one join to listings covers both. biggest_active_cuts
-    returns a row list rather than an aggregate, so it stays its own query:
-    5 round trips -> 3."""
+    name) set to by_hood, keyed on which grouping column survived per row."""
     p = {"hood": hood, "beds": beds}
 
     with conn.cursor(row_factory=dict_row) as cur:
@@ -799,106 +788,8 @@ def negotiation(conn: psycopg.Connection, hood: int | None,
         for r in dtd_rows if r["hood_id"] is not None
     ]
 
-    # days_to_first_cut: days from market start to the FIRST observed price
-    # decrease, per listing. cut_depth: histogram of the NET cut magnitude
-    # (-total_cut_pct) over listings with an overall decrease. Both start from
-    # the same per-listing price_history span, so `ph` is scanned once and
-    # joined to listings once for both.
-    filters = " ,".join(
-        f"count(*) FILTER (WHERE mag >= {lo} AND mag < {hi})"
-        for lo, hi in zip([0.0] + _CUT_DEPTH_EDGES, _CUT_DEPTH_EDGES + [1e9])
-    )
-    fc_med, fc_n, *depth_counts = conn.execute(
-        f"""
-        WITH g AS (
-          SELECT repost_group_id, beds AS grp_beds, min(LEAST(posted_at, first_seen)) AS gs
-          FROM listings WHERE repost_group_id IS NOT NULL AND hidden_at IS NULL GROUP BY 1, 2
-        ),
-        ph AS (
-          SELECT cl_post_id,
-                 (array_agg(price ORDER BY observed_at, id))[1] AS first_price,
-                 (array_agg(price ORDER BY observed_at DESC, id DESC))[1] AS last_price,
-                 count(*) AS n,
-                 min(observed_at) FILTER (WHERE price < prev) AS first_cut_at
-          FROM (
-            SELECT cl_post_id, price, observed_at, id,
-                   lag(price) OVER (PARTITION BY cl_post_id
-                                    ORDER BY observed_at, id) AS prev
-            FROM price_history
-          ) c
-          GROUP BY cl_post_id
-        ),
-        scoped AS (
-          SELECT ph.first_cut_at,
-                 extract(epoch from (ph.first_cut_at
-                   - COALESCE(g.gs, LEAST(l.posted_at, l.first_seen)))) / 86400.0 AS days,
-                 CASE WHEN ph.n >= 2 AND ph.last_price < ph.first_price
-                      THEN -(ph.last_price - ph.first_price)::float / ph.first_price
-                 END AS mag
-          FROM listings l
-          JOIN ph ON ph.cl_post_id = l.cl_post_id
-          LEFT JOIN g ON g.repost_group_id = l.repost_group_id AND {_GROUP_JOIN}
-          WHERE l.hidden_at IS NULL
-            AND (%(hood)s::int IS NULL OR l.neighborhood_id = %(hood)s)
-            AND (%(beds)s::int IS NULL OR {beds_filter_sql('l.beds')})
-        )
-        SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY days)
-                 FILTER (WHERE first_cut_at IS NOT NULL),
-               count(*) FILTER (WHERE first_cut_at IS NOT NULL),
-               {filters}
-        FROM scoped
-        """, p).fetchone()
-    days_to_first_cut = {
-        "median_days": round(fc_med, 1) if fc_med is not None else None,
-        "n": fc_n,
-    }
-    edges = [0.0] + _CUT_DEPTH_EDGES + [1.0]
-    cut_depth = [
-        {"min": edges[i], "max": edges[i + 1], "count": depth_counts[i]}
-        for i in range(len(_CUT_DEPTH_EDGES) + 1)
-    ]
-
-    biggest_active_cuts = [
-        {"cl_post_id": cid, "title": title, "price": price,
-         "initial_price": init, "cut_pct": round(pct, 4) if pct is not None else None,
-         "neighborhood": name, "days_on_market": round(dom) if dom is not None else None}
-        for cid, title, price, init, pct, name, dom in conn.execute(
-            f"""
-            WITH g AS (
-              SELECT repost_group_id, beds AS grp_beds, min(LEAST(posted_at, first_seen)) AS gs
-              FROM listings WHERE repost_group_id IS NOT NULL AND hidden_at IS NULL GROUP BY 1, 2
-            ),
-            tot AS (
-              SELECT cl_post_id,
-                     (array_agg(price ORDER BY observed_at, id))[1] AS first_price,
-                     (array_agg(price ORDER BY observed_at DESC, id DESC))[1] AS last_price,
-                     count(*) AS n
-              FROM price_history GROUP BY cl_post_id
-            )
-            SELECT l.cl_post_id, l.title, l.price, t.first_price,
-                   (t.last_price - t.first_price)::float / t.first_price AS cut_pct,
-                   n.name,
-                   extract(epoch from (now()
-                     - COALESCE(g.gs, LEAST(l.posted_at, l.first_seen)))) / 86400.0
-              AS dom
-            FROM listings l
-            JOIN tot t ON t.cl_post_id = l.cl_post_id
-            LEFT JOIN neighborhoods n ON n.id = l.neighborhood_id
-            LEFT JOIN g ON g.repost_group_id = l.repost_group_id AND {_GROUP_JOIN}
-            WHERE l.delisted_at IS NULL AND l.hidden_at IS NULL
-              AND t.n >= 2 AND t.last_price < t.first_price
-              AND (%(hood)s::int IS NULL OR l.neighborhood_id = %(hood)s)
-              AND (%(beds)s::int IS NULL OR {beds_filter_sql('l.beds')})
-            ORDER BY cut_pct ASC, l.cl_post_id
-            LIMIT 10
-            """, p).fetchall()
-    ]
-
     return {
         "time_to_delist": {"by_beds": by_beds, "by_hood": by_hood},
-        "days_to_first_cut": days_to_first_cut,
-        "cut_depth": cut_depth,
-        "biggest_active_cuts": biggest_active_cuts,
     }
 
 

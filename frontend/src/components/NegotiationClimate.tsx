@@ -1,12 +1,8 @@
 // Negotiation Climate — market movement. How fast listings clear (time-to-
-// delist) and a cut watch (first-cut timing, cut-depth histogram, biggest
-// active cuts). Metrics are honestly sparse on a young tracker: buckets show
-// n, thin ones dim, and the cut watch shows one honest empty state until
-// cuts accrue — panels light up automatically.
+// delist), by beds and by neighborhood. Metrics are honestly sparse on a
+// young tracker: thin buckets dim and are called out rather than dropped.
 
 import { useMemo } from 'react';
-import { Link } from 'react-router-dom';
-import type { ReactNode } from 'react';
 import type { EChartsOption } from 'echarts';
 import { Chart } from './Chart';
 import { InfoTip } from './InfoTip';
@@ -14,22 +10,11 @@ import { AsyncState, Card } from './ui';
 import { useNegotiation } from '../api/queries';
 import { useFilters } from '../state/filters';
 import { DOM_CAVEAT, DOM_CAVEAT_SHORT, SINCE_LAUNCH } from '../utils/copy';
-import type {
-  NegotiationActiveCut,
-  NegotiationBedsBucket,
-  NegotiationCutBin,
-  NegotiationHoodBucket,
-} from '../api/types';
-import { bedsLabel, fmtInt, fmtUsd } from '../utils/format';
+import type { NegotiationBedsBucket, NegotiationHoodBucket } from '../api/types';
+import { bedsLabel } from '../utils/format';
 
 // Buckets thinner than this read as noise → dimmed / excluded with a note.
 const MIN_N = 5;
-
-// U+2212 minus signed percent from a signed fraction: "−12%".
-const fmtCut = (v: number): string => `−${Math.abs(Math.round(v * 100))}%`;
-
-const binLabel = (b: NegotiationCutBin): string =>
-  b.max >= 1 ? `${Math.round(b.min * 100)}%+` : `${Math.round(b.min * 100)}–${Math.round(b.max * 100)}%`;
 
 export function NegotiationClimate() {
   const { filters } = useFilters();
@@ -42,11 +27,9 @@ export function NegotiationClimate() {
         <div className="eyebrow">Negotiation Climate</div>
         <h2 className="pulse-title">Market movement</h2>
         <p className="pulse-desc">
-          How fast listings leave the market, and where prices are being cut.
+          How fast listings leave the market.
         </p>
       </div>
-
-      {d && <NegTiles neg={d} />}
 
       <div className="grid">
         <Card
@@ -95,81 +78,8 @@ export function NegotiationClimate() {
             {d && <DelistByHood rows={d.time_to_delist.by_hood} />}
           </AsyncState>
         </Card>
-
-        <Card
-          title="Cut watch"
-          sub="first-cut timing · depth · biggest active cuts"
-          span={12}
-        >
-          <AsyncState
-            isLoading={neg.isLoading}
-            isError={neg.isError}
-            skeleton="table"
-            // biggest_active_cuts is capped at 10 server-side.
-            skeletonProps={{ rows: 10 }}
-          >
-            {d && (
-              <CutWatch
-                firstCut={d.days_to_first_cut}
-                depth={d.cut_depth}
-                cuts={d.biggest_active_cuts}
-              />
-            )}
-          </AsyncState>
-        </Card>
       </div>
     </section>
-  );
-}
-
-// Open metric tiles (strip language, not boxed). Lean on the still-accruing
-// cut data until enough history has landed.
-function NegTiles({
-  neg,
-}: {
-  neg: NonNullable<ReturnType<typeof useNegotiation>['data']>;
-}) {
-  const cutsTracked = neg.cut_depth.reduce((s, b) => s + b.count, 0);
-  const first = neg.days_to_first_cut;
-  return (
-    <div className="pulse-strip">
-      <Tile
-        label="First price cut"
-        value={first.median_days != null ? `${first.median_days}d` : '—'}
-        sub={
-          <>
-            {first.n ? `median · ${fmtInt(first.n)} cuts` : 'no cuts yet'}
-            <InfoTip label="Why might this run high?" to="/methodology">
-              Detected between consecutive scrapes — a gap in scraping can
-              delay when a cut is observed, inflating this figure.
-            </InfoTip>
-          </>
-        }
-      />
-      <Tile
-        label="Active cuts"
-        value={fmtInt(cutsTracked)}
-        sub="listings with a cut"
-      />
-    </div>
-  );
-}
-
-function Tile({
-  label,
-  value,
-  sub,
-}: {
-  label: string;
-  value: string;
-  sub: ReactNode;
-}) {
-  return (
-    <div className="pulse-tile">
-      <div className="metric-label">{label}</div>
-      <div className="metric-value mono">{value}</div>
-      <div className="metric-sub">{sub}</div>
-    </div>
   );
 }
 
@@ -261,107 +171,6 @@ function DelistByHood({ rows }: { rows: NegotiationHoodBucket[] }) {
           (n&nbsp;&lt;&nbsp;{MIN_N}).
         </p>
       )}
-    </div>
-  );
-}
-
-// Cut watch — one honest combined empty state until any cut lands, then the
-// first-cut stat, depth histogram, and active-cut leaderboard fill in.
-function CutWatch({
-  firstCut,
-  depth,
-  cuts,
-}: {
-  firstCut: { median_days: number | null; n: number };
-  depth: NegotiationCutBin[];
-  cuts: NegotiationActiveCut[];
-}) {
-  const depthTotal = depth.reduce((s, b) => s + b.count, 0);
-  const isEmpty =
-    firstCut.median_days == null && depthTotal === 0 && cuts.length === 0;
-
-  // Chart.tsx uses notMerge — memoize on depth. Hooks must run unconditionally,
-  // so this sits above the isEmpty early return below.
-  const option = useMemo<EChartsOption>(
-    () => ({
-      grid: { left: 8, right: 16, top: 16, bottom: 26, containLabel: true },
-      tooltip: { trigger: 'axis' },
-      xAxis: { type: 'category', data: depth.map(binLabel) },
-      yAxis: { type: 'value', name: 'listings', nameGap: 22 },
-      series: [
-        { type: 'bar', barMaxWidth: 44, itemStyle: { color: '#b3541e' }, data: depth.map((b) => b.count) },
-      ],
-    }),
-    [depth],
-  );
-
-  if (isEmpty) {
-    return (
-      <div className="state cut-empty">
-        {SINCE_LAUNCH} — no price cuts observed yet, but the tracker records
-        every one from here on. Check back soon.
-      </div>
-    );
-  }
-
-  return (
-    <div className="cut-watch">
-      <div className="cut-lead">
-        <div className="metric">
-          <div className="metric-label">First cut</div>
-          <div className="metric-value mono">
-            {firstCut.median_days != null ? `${firstCut.median_days}d` : '—'}
-          </div>
-          <div className="metric-sub">
-            {firstCut.n ? `median · ${fmtInt(firstCut.n)} cuts` : 'no timing yet'}
-          </div>
-        </div>
-        <div className="cut-depth">
-          <div className="card-sub">Cut depth · magnitude off initial ask</div>
-          <Chart
-            option={option}
-            height={180}
-            ariaLabel="Price cut depth distribution"
-          />
-        </div>
-      </div>
-
-      {cuts.length > 0 && <CutLeaderboard cuts={cuts} />}
-    </div>
-  );
-}
-
-function CutLeaderboard({ cuts }: { cuts: NegotiationActiveCut[] }) {
-  return (
-    <div className="table-scroll cut-table">
-      <table>
-        <thead>
-          <tr>
-            <th>Listing</th>
-            <th>Neighborhood</th>
-            <th className="num">Now</th>
-            <th className="num">Was</th>
-            <th className="num">Cut</th>
-            <th className="num">DOM</th>
-          </tr>
-        </thead>
-        <tbody>
-          {cuts.map((c) => (
-            <tr key={c.cl_post_id}>
-              <td>
-                <Link className="link-title" to={`/listing/${c.cl_post_id}`}>
-                  Listing #{c.cl_post_id}
-                </Link>
-              </td>
-              <td>{c.neighborhood ?? '—'}</td>
-              <td className="num">{fmtUsd(c.price)}</td>
-              <td className="num">{fmtUsd(c.initial_price)}</td>
-              <td className="num cut-neg">{fmtCut(c.cut_pct)}</td>
-              <td className="num">{c.days_on_market}d</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
     </div>
   );
 }

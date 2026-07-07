@@ -900,13 +900,8 @@ mockClient.listings = async (f) => {
 // --- negotiation climate (mock) --------------------------------------------
 // Standalone endpoint (not on ApiClient); useNegotiation dispatches on USE_MOCK.
 // Derived from the mock listing set so hood/beds filters propagate and BOTH the
-// sparse and full-data states are reachable — mock carries real cuts so the cut
-// watch panels render under VITE_MOCK=1.
-import type {
-  NegotiationActiveCut,
-  NegotiationFilter,
-  NegotiationResponse,
-} from '../types';
+// sparse and full-data states are reachable.
+import type { NegotiationFilter, NegotiationResponse } from '../types';
 
 export function mockNegotiation(
   f: NegotiationFilter,
@@ -942,44 +937,5 @@ export function mockNegotiation(
     }))
     .sort((a, b) => b.n - a.n);
 
-  // Cuts: draw from the listings that carry a recent price drop.
-  const cutRows = active.filter((l) => l.price_cut != null);
-  const BINS: [number, number][] = [
-    [0, 0.02],
-    [0.02, 0.05],
-    [0.05, 0.1],
-    [0.1, 0.15],
-    [0.15, 1.0],
-  ];
-  const cut_depth = BINS.map(([min, max]) => ({
-    min,
-    max,
-    count: cutRows.filter((l) => {
-      const m = Math.abs(l.price_cut!.pct);
-      return m >= min && (max === 1.0 ? m <= max : m < max);
-    }).length,
-  }));
-
-  const biggest_active_cuts: NegotiationActiveCut[] = [...cutRows]
-    .sort((a, b) => a.price_cut!.pct - b.price_cut!.pct) // most negative first
-    .slice(0, 10)
-    .map((l) => ({
-      cl_post_id: l.cl_post_id,
-      title: l.title,
-      price: l.price ?? 0,
-      initial_price: (l.price ?? 0) - l.price_cut!.amount, // amount is negative
-      cut_pct: l.price_cut!.pct,
-      neighborhood: l.neighborhood,
-      days_on_market: l.days_on_market ?? 0,
-    }));
-
-  return delay({
-    time_to_delist: { by_beds, by_hood },
-    days_to_first_cut: {
-      median_days: cutRows.length ? 12 : null,
-      n: cutRows.length,
-    },
-    cut_depth,
-    biggest_active_cuts,
-  });
+  return delay({ time_to_delist: { by_beds, by_hood } });
 }

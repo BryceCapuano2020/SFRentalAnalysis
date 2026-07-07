@@ -1243,8 +1243,8 @@ tbody tr:hover {
 }
 
 /* Tablet: trim table cell padding so all 7 columns fit ~1280px. Also applies
-   to .table-scroll (NeighborhoodTable, cut-table) so their trailing numeric
-   column — e.g. $/sqft — isn't clipped in a col-8 card at ~1360-1440px. */
+   to .table-scroll (NeighborhoodTable) so their trailing numeric column —
+   e.g. $/sqft — isn't clipped in a col-8 card at ~1360-1440px. */
 @media (max-width: 1360px) {
   .table-wrap th,
   .table-wrap td,
@@ -1879,9 +1879,8 @@ select:focus-visible {
   color: var(--neg);
 }
 /* ── Negotiation Climate ──────────────────────────────────────────────────
-   Reuses .pulse / .pulse-strip / .grid for the time-to-delist hood bars and
-   the cut-watch leaderboard. Paper + hairlines, pine/copper/amber accents,
-   mono numerals — no boxes on the metric strip. */
+   Reuses .pulse / .grid for the time-to-delist hood bars. Paper + hairlines,
+   pine accents, mono numerals. */
 .neg .card-body { min-height: auto; }
 
 /* Time-to-delist by neighborhood — horizontal hairline bars. */
@@ -1923,21 +1922,7 @@ select:focus-visible {
   color: var(--faint);
 }
 
-/* Cut watch — first-cut stat + depth histogram + active-cut leaderboard. */
-.cut-empty { text-align: center; line-height: 1.5; }
-.cut-lead {
-  display: grid;
-  grid-template-columns: 150px 1fr;
-  gap: 16px;
-  align-items: start;
-  padding: 6px 4px 4px;
-}
-.cut-lead .metric-value { font-size: 30px; }
-.cut-depth .card-sub { margin-bottom: 2px; }
-.cut-table { margin-top: 10px; border-top: 1px solid var(--border); }
-.cut-neg { color: var(--neg); }
 @media (max-width: 700px) {
-  .cut-lead { grid-template-columns: 1fr; }
   .neg-row { grid-template-columns: 110px 1fr 70px; }
 }
 

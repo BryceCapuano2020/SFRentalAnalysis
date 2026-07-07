@@ -2,22 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { mockNegotiation } from './client';
 
 describe('mockNegotiation', () => {
-  it('exercises the full-data state (non-empty cuts)', async () => {
+  it('exercises the full-data state (non-empty time-to-delist)', async () => {
     const d = await mockNegotiation({});
-    expect(d.biggest_active_cuts.length).toBeGreaterThan(0);
-    expect(d.cut_depth.reduce((s, b) => s + b.count, 0)).toBeGreaterThan(0);
-    expect(d.days_to_first_cut.n).toBeGreaterThan(0);
-  });
-
-  it('caps the leaderboard at 10 and keeps cut_pct signed-negative, sorted deepest-first', async () => {
-    const { biggest_active_cuts: cuts } = await mockNegotiation({});
-    expect(cuts.length).toBeLessThanOrEqual(10);
-    for (const c of cuts) {
-      expect(c.cut_pct).toBeLessThan(0);
-      expect(c.initial_price).toBeGreaterThanOrEqual(c.price);
-    }
-    for (let i = 1; i < cuts.length; i++)
-      expect(cuts[i].cut_pct).toBeGreaterThanOrEqual(cuts[i - 1].cut_pct);
+    expect(d.time_to_delist.by_beds.length).toBeGreaterThan(0);
+    expect(d.time_to_delist.by_hood.length).toBeGreaterThan(0);
   });
 
   it('propagates the beds filter to every time-to-delist bucket', async () => {

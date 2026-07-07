@@ -495,30 +495,9 @@ export interface NegotiationHoodBucket {
   n: number;
 }
 
-// Signed-magnitude cut bins (fractions): 0–.02, .02–.05, .05–.10, .10–.15, .15–1.
-export interface NegotiationCutBin {
-  min: number;
-  max: number;
-  count: number;
-}
-
-// Top active listings by cut depth. cut_pct is signed negative (the drop).
-export interface NegotiationActiveCut {
-  cl_post_id: number;
-  title: string;
-  price: number; // current asking
-  initial_price: number;
-  cut_pct: number; // signed fraction, e.g. -0.12
-  neighborhood: string | null;
-  days_on_market: number;
-}
-
 export interface NegotiationResponse {
   time_to_delist: {
     by_beds: NegotiationBedsBucket[];
     by_hood: NegotiationHoodBucket[];
   };
-  days_to_first_cut: { median_days: number | null; n: number };
-  cut_depth: NegotiationCutBin[];
-  biggest_active_cuts: NegotiationActiveCut[];
 }

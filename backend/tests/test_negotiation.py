@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests.test_api import client, hoods, ins, ph, refresh_matviews
+from tests.test_api import client, hoods, ins, refresh_matviews
 
 pytestmark = pytest.mark.db
 
@@ -20,8 +20,6 @@ def seed_delist_norm(db, hood, *, beds=1, n=5, start=40, delisted=30, first=200)
 def test_negotiation_stats(db):
     a = hoods(db)[0]
     seed_delist_norm(db, a, beds=1, n=5)          # dtd = 10d each
-    ins(db, 100, a, beds=1, price=3000, seen=20)
-    ph(db, 100, (3200, 20), (3000, 10), (2900, 2))  # first cut day 10, net -9.4%
     db.commit()
     refresh_matviews()
 
@@ -30,17 +28,6 @@ def test_negotiation_stats(db):
     by_beds = {b["beds"]: b for b in r["time_to_delist"]["by_beds"]}
     assert by_beds[1]["n"] == 5 and abs(by_beds[1]["median_days"] - 10) < 0.5
     assert any(h["neighborhood_id"] == a for h in r["time_to_delist"]["by_hood"])
-
-    assert r["days_to_first_cut"]["n"] == 1
-    assert abs(r["days_to_first_cut"]["median_days"] - 10) < 0.5
-
-    # net cut ~9.4% lands in the 5-10% bucket.
-    b = next(x for x in r["cut_depth"] if x["min"] == 0.05 and x["max"] == 0.10)
-    assert b["count"] == 1
-
-    top = r["biggest_active_cuts"]
-    assert top[0]["cl_post_id"] == 100 and top[0]["initial_price"] == 3200
-    assert top[0]["cut_pct"] < -0.09
 
 
 def test_negotiation_hood_filter(db):
@@ -90,12 +77,11 @@ def test_negotiation_dtd_not_blended_across_mixed_beds_group(db):
     assert abs(by_beds[1]["median_days"] - 10) < 0.5
 
 
-def test_negotiation_combined_beds_hood_cuts_pins_merged_query(db):
-    """E4: by_beds/by_hood now share one GROUPING SETS round trip, and
-    days_to_first_cut/cut_depth share one price_history scan. Pins every
+def test_negotiation_combined_beds_hood_pins_merged_query(db):
+    """E4: by_beds/by_hood share one GROUPING SETS round trip. Pins every
     number across two beds x two neighborhoods x a repost group, so a demux
-    mistake in either merge (wrong grouping column, wrong FILTER) shows up as
-    a wrong value here rather than just "the query still returns something"."""
+    mistake (wrong grouping column) shows up as a wrong value here rather
+    than just "the query still returns something"."""
     a, b = hoods(db)[:2]
 
     # hoodA/beds=1: a 2-member repost group -- group start is the EARLIEST
@@ -108,12 +94,6 @@ def test_negotiation_combined_beds_hood_cuts_pins_merged_query(db):
 
     # hoodB/beds=2: two independent delisted listings, dtd = 30d each.
     seed_delist_norm(db, b, beds=2, n=2, start=50, delisted=20, first=400)
-
-    # Active listings with price cuts, one per hood/beds, distinct depths/days.
-    ins(db, 100, a, beds=1, price=2800, seen=30)
-    ph(db, 100, (3000, 30), (2850, 15), (2800, 5))   # first cut day 15, mag ~6.67%
-    ins(db, 200, b, beds=2, price=3520, seen=20)
-    ph(db, 200, (4000, 20), (3520, 8))                # first cut day 12, mag 12%
     db.commit()
     refresh_matviews()
 
@@ -126,47 +106,6 @@ def test_negotiation_combined_beds_hood_cuts_pins_merged_query(db):
     by_hood = {x["neighborhood_id"]: x for x in r["time_to_delist"]["by_hood"]}
     assert by_hood[a]["n"] == 2 and abs(by_hood[a]["median_days"] - 22.5) < 0.5
     assert by_hood[b]["n"] == 2 and abs(by_hood[b]["median_days"] - 30) < 0.5
-
-    assert r["days_to_first_cut"]["n"] == 2
-    assert abs(r["days_to_first_cut"]["median_days"] - 13.5) < 0.5
-
-    depth = {(x["min"], x["max"]): x["count"] for x in r["cut_depth"]}
-    assert depth[(0.05, 0.10)] == 1     # listing 100, ~6.67%
-    assert depth[(0.10, 0.15)] == 1     # listing 200, 12%
-    assert depth[(0.0, 0.02)] == 0
-
-    top = r["biggest_active_cuts"]
-    assert [t["cl_post_id"] for t in top] == [200, 100]   # deepest cut first
-    assert top[0]["initial_price"] == 4000 and top[0]["cut_pct"] < -0.11
-    assert top[1]["initial_price"] == 3000 and -0.07 < top[1]["cut_pct"] < -0.06
-
-
-def test_negotiation_excludes_hidden_listing_cuts(db):
-    """A soft-hidden (scam-suspect) listing's price cut must not leak into
-    days_to_first_cut / cut_depth / biggest_active_cuts (mirrors market()'s
-    hidden_at exclusion)."""
-    a = hoods(db)[0]
-    ins(db, 100, a, beds=1, price=2800, seen=30)
-    ph(db, 100, (3000, 30), (2800, 15))            # visible: first cut day 15, mag ~6.67%
-
-    ins(db, 200, a, beds=1, price=1500, seen=30)
-    ph(db, 200, (3000, 30), (1500, 5))              # hidden: 50% cut, must be excluded
-    db.execute(
-        "UPDATE listings SET hidden_at = now() - interval '1 day', "
-        "hidden_reason = 'below_market_scam' WHERE cl_post_id = 200")
-    db.commit()
-    refresh_matviews()
-
-    r = client.get("/api/stats/negotiation").json()
-    assert r["days_to_first_cut"]["n"] == 1
-    assert abs(r["days_to_first_cut"]["median_days"] - 15) < 0.5
-
-    depth = {(x["min"], x["max"]): x["count"] for x in r["cut_depth"]}
-    assert depth[(0.05, 0.10)] == 1        # only listing 100
-    assert sum(depth.values()) == 1        # listing 200's 50% cut excluded
-
-    top_ids = [t["cl_post_id"] for t in r["biggest_active_cuts"]]
-    assert top_ids == [100]                # hidden listing never surfaces
 
 
 def test_negotiation_dtd_excludes_outage_inflated_delist(db):

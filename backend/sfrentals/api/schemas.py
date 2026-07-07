@@ -397,29 +397,5 @@ class TimeToDelist(BaseModel):
     by_hood: list[DelistByHood]
 
 
-class FirstCut(BaseModel):
-    median_days: float | None
-    n: int
-
-
-class CutDepthBucket(BaseModel):
-    min: float           # magnitude fraction, e.g. 0.05 = 5%
-    max: float
-    count: int
-
-
-class BiggestCut(BaseModel):
-    cl_post_id: int
-    title: str
-    price: int | None
-    initial_price: int | None
-    cut_pct: float | None  # net (final-initial)/initial, negative
-    neighborhood: str | None
-    days_on_market: int | None
-
-
 class NegotiationResponse(BaseModel):
     time_to_delist: TimeToDelist
-    days_to_first_cut: FirstCut
-    cut_depth: list[CutDepthBucket]
-    biggest_active_cuts: list[BiggestCut]
