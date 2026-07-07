@@ -680,6 +680,31 @@ def test_price_cuts_avg_is_per_listing_not_per_event(db):
     assert r["avg_cut_pct"] == 22.5
 
 
+def test_price_cuts_excludes_hidden_listing(db):
+    """A soft-hidden (scam-suspect) listing's price cut must not leak into
+    the public price-cuts stats -- neither the daily events series nor the
+    per-listing average (queries.price_cuts, mirrors market()'s hidden_at
+    exclusion)."""
+    h = hoods(db)[0]
+    ins(db, 1, h, seen=10)   # visible: 30% lifecycle cut, counted
+    ins(db, 2, h, seen=10)   # hidden: 50% lifecycle cut, must be excluded
+    for pid, drops in [(1, [(100, 8), (70, 3)]), (2, [(200, 8), (100, 3)])]:
+        for price, days in drops:
+            db.execute(
+                "INSERT INTO price_history (cl_post_id, price, observed_at) "
+                "VALUES (%s, %s, %s)", (pid, price, ts(days)))
+    db.execute(
+        "UPDATE listings SET hidden_at = now() - interval '1 day', "
+        "hidden_reason = 'below_market_scam' WHERE cl_post_id = 2")
+    db.commit()
+
+    r = client.get("/api/stats/price-cuts").json()
+    ev = {e["day"]: e for e in r["events"]}
+    day3 = pacific_date(3)
+    assert ev[day3]["price_cuts"] == 1     # only listing 1's cut counted
+    assert r["avg_cut_pct"] == 30.0        # hidden listing's 50% drop excluded
+
+
 # --- listings envelope ----------------------------------------------------
 
 def test_listings_pagination_and_flatten(db):

@@ -633,13 +633,14 @@ def price_cuts(conn: psycopg.Connection, since: datetime | None) -> dict:
         cuts AS (
           SELECT {_day_bucket("observed_at")} AS day, count(*) AS price_cuts
           FROM (
-            SELECT observed_at, price,
+            SELECT cl_post_id, observed_at, price,
                    lag(price) OVER (PARTITION BY cl_post_id
                                     ORDER BY observed_at, id) AS prev
             FROM price_history
           ) p
-          WHERE prev IS NOT NULL AND price < prev
-            AND (%(since)s::timestamptz IS NULL OR observed_at >= %(since)s)
+          JOIN listings l ON l.cl_post_id = p.cl_post_id AND l.hidden_at IS NULL
+          WHERE p.prev IS NOT NULL AND p.price < p.prev
+            AND (%(since)s::timestamptz IS NULL OR p.observed_at >= %(since)s)
           GROUP BY 1
         )
         SELECT COALESCE(reposts.day, cuts.day) AS day,
@@ -657,15 +658,16 @@ def price_cuts(conn: psycopg.Connection, since: datetime | None) -> dict:
     avg = conn.execute(
         """
         WITH cut_listings AS (
-          SELECT DISTINCT cl_post_id
+          SELECT DISTINCT p.cl_post_id
           FROM (
             SELECT cl_post_id, observed_at, price,
                    lag(price) OVER (PARTITION BY cl_post_id
                                     ORDER BY observed_at, id) AS prev
             FROM price_history
           ) p
-          WHERE prev IS NOT NULL AND price < prev
-            AND (%(since)s::timestamptz IS NULL OR observed_at >= %(since)s)
+          JOIN listings l ON l.cl_post_id = p.cl_post_id AND l.hidden_at IS NULL
+          WHERE p.prev IS NOT NULL AND p.price < p.prev
+            AND (%(since)s::timestamptz IS NULL OR p.observed_at >= %(since)s)
         ),
         ph AS (
           SELECT cl_post_id,

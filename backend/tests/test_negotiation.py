@@ -141,6 +141,34 @@ def test_negotiation_combined_beds_hood_cuts_pins_merged_query(db):
     assert top[1]["initial_price"] == 3000 and -0.07 < top[1]["cut_pct"] < -0.06
 
 
+def test_negotiation_excludes_hidden_listing_cuts(db):
+    """A soft-hidden (scam-suspect) listing's price cut must not leak into
+    days_to_first_cut / cut_depth / biggest_active_cuts (mirrors market()'s
+    hidden_at exclusion)."""
+    a = hoods(db)[0]
+    ins(db, 100, a, beds=1, price=2800, seen=30)
+    ph(db, 100, (3000, 30), (2800, 15))            # visible: first cut day 15, mag ~6.67%
+
+    ins(db, 200, a, beds=1, price=1500, seen=30)
+    ph(db, 200, (3000, 30), (1500, 5))              # hidden: 50% cut, must be excluded
+    db.execute(
+        "UPDATE listings SET hidden_at = now() - interval '1 day', "
+        "hidden_reason = 'below_market_scam' WHERE cl_post_id = 200")
+    db.commit()
+    refresh_matviews()
+
+    r = client.get("/api/stats/negotiation").json()
+    assert r["days_to_first_cut"]["n"] == 1
+    assert abs(r["days_to_first_cut"]["median_days"] - 15) < 0.5
+
+    depth = {(x["min"], x["max"]): x["count"] for x in r["cut_depth"]}
+    assert depth[(0.05, 0.10)] == 1        # only listing 100
+    assert sum(depth.values()) == 1        # listing 200's 50% cut excluded
+
+    top_ids = [t["cl_post_id"] for t in r["biggest_active_cuts"]]
+    assert top_ids == [100]                # hidden listing never surfaces
+
+
 def test_negotiation_dtd_excludes_outage_inflated_delist(db):
     """A delist whose last-observed-present timestamp trails delisted_at by a
     scraper-outage-sized gap must not pollute the time-to-delist median
