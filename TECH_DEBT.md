@@ -6,22 +6,19 @@ per the trigger noted.
 
 ---
 
-## V1 — Fair-price comp fallback ladder
+## V1 — Fair-price comp fallback ladder — IMPLEMENTED
 
 - **Finding:** the "Is this listing fairly priced?" comp read is blank for
   the large majority of listings because active inventory (~263 across 32
   neighborhoods × bed buckets) is below the honest 4-comp floor in most cells.
-- **Why deferred:** genuine multi-day feature build, not a fix; the honest
-  "not enough comps" state is acceptable to launch with.
-- **Recommended approach:** an honest comp *fallback ladder* — neighborhood →
-  citywide-by-beds → include recent delisted comps — with the fallback level
-  shown explicitly (e.g. "vs 47 SF-wide 1BR listings — no neighborhood read
-  yet"). Convert "we can't tell you" into "here's a wider, labeled read." Do
-  not silently lower the comp floor. Relevant code:
-  `backend/sfrentals/comps.py`, and the fair-price display in
+- **Shipped:** `71d06f0` wires the citywide-by-beds fallback tier
+  (`comps.citywide_beds_median_cte`, already trusted by the scam gate/sweep)
+  into the display path — bulk listings and listing detail, plus their
+  frontends — labeled as a wider, neighborhood-blind read ("SF-wide 1BR" /
+  "no neighborhood read yet") rather than silently lowering the comp floor.
+  The true "not enough comps at all" state (even citywide too thin) is
+  preserved. Relevant code: `backend/sfrentals/comps.py`,
   `frontend/src/pages/Listings.tsx`.
-- **Effort:** M. **Revisit when:** active inventory grows or users report the
-  blank comp read as a gap.
 
 ---
 
@@ -40,6 +37,9 @@ per the trigger noted.
   live comp.
 - **Effort:** M. **Revisit when:** prioritizing dashboard trust/accuracy
   improvements post-launch.
+- **Still deferred (2026-07-07 review pass):** a full ACS/HUD baseline
+  pipeline is a separate multi-day build; the median-skew stays disclosed on
+  Methodology rather than corrected this pass.
 
 ---
 
@@ -55,12 +55,16 @@ per the trigger noted.
   or navigation pain motivates it.
 - **Effort:** S. **Revisit when:** it next causes a merge conflict or
   materially slows navigation.
+- **Partial mitigation (2026-07-07):** `ad0ad84` replaced positional
+  tuple-index row decoding (`_row()`/`_detail_row()`) with `dict_row`, so a
+  reordered/inserted `_ROW_SELECT` column can no longer silently cross-wire
+  a same-type field. That removed the sharpest reason this file's size was
+  risky; the file split itself is still deferred.
 
 ---
 
 ## Minor known gaps (low priority)
 
-- Frontend `LastRun` type omits `rejected_regate` (present in the backend
-  `LastRun` Pydantic schema) — a small frontend/backend contract gap
-  surfaced while completing the mock's degraded-state fields. Harmless
-  today; align the type when next touching that surface.
+- ~~Frontend `LastRun` type omits `rejected_regate`~~ — **RESOLVED** (`17e01c9`):
+  added to the frontend type + mock, now surfaced as a "N re-gated" chip in
+  `LastUpdated`.

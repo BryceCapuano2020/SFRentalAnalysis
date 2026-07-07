@@ -609,6 +609,18 @@ fresh-on-scrape UX (poll `/api/meta/last-run`; refetch views on new run id).
 | Comp bootstrap (scam price rule needs comps) | Price signal disabled until sufficient volume; language/photo signals still active. |
 | LLM cost/latency creep | Only ambiguous middle hits Haiku; batch within a run; cost tracked per run. |
 
+**Verbatim titles — fair-use decision** (documented product decision, not a
+legal opinion; pending the recommended counsel review). List, map, and Gone
+surfaces show only a neutral `Listing #<id>` — no title, no CL URL. The
+listing **detail** page is the sole exception: it intentionally shows the
+verbatim poster-written title, framed "Title from the original Craigslist
+post ↗" with attribution and a link back to the source post. Kept, on
+balance, as defensible fair use: titles are short, factual, and attributed;
+every page on the site is `noindex` (no search-engine redistribution
+surface); raw listing bodies are never served on any public surface; and
+per-listing scam verdicts are never published — a hidden listing 404s
+everywhere, with no exception, as a hard product invariant.
+
 ---
 
 ## 12. Roadmap
