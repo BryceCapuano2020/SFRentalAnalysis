@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ladderScale, sizeLabel, visiblePremiums } from './market';
+import { ladderScale, premiumScale, sizeLabel, visiblePremiums } from './market';
 import { fmtSignedPct, fmtSignedUsd, fmtUsdK } from './format';
 import type { MarketAmenity, MarketBedsBucket } from '../api/types';
 
@@ -69,6 +69,20 @@ describe('visiblePremiums', () => {
     expect(rows.map((r) => r.key)).toEqual(['furnished', 'pets_any', 'no_smoking']);
     expect(rows[0].delta).toBe(500);
     expect(rows[1].delta).toBe(-100);
+  });
+});
+
+describe('premiumScale', () => {
+  it('is the largest absolute delta, so the axis ends match the longest bar', () => {
+    const rows = visiblePremiums([
+      amenity({ key: 'furnished', median_price: 3300, median_price_without: 2800 }), // +500
+      amenity({ key: 'pets_any', median_price: 2700, median_price_without: 2800 }), // -100
+    ]);
+    expect(premiumScale(rows)).toBe(500);
+  });
+
+  it('avoids divide-by-zero when there are no visible rows', () => {
+    expect(premiumScale([])).toBe(1);
   });
 });
 

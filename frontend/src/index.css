@@ -1147,7 +1147,9 @@ tbody tr:hover {
   font-style: italic;
 }
 
-/* Amenity premiums — diverging signed bars off a shared center axis. */
+/* Amenity premiums — diverging signed bars off a shared center axis. Colors
+   reuse the app-wide --pos/--neg convention (green = higher, red = lower) so
+   the sign reads the same way it does in NeighborhoodTable's WoW column. */
 .premiums {
   display: flex;
   flex-direction: column;
@@ -1183,11 +1185,11 @@ tbody tr:hover {
   height: 12px;
 }
 .prem-bar.pos {
-  background: var(--pine);
+  background: var(--pos);
   border-radius: 0 2px 2px 0;
 }
 .prem-bar.neg {
-  background: #b3541e;
+  background: var(--neg);
   border-radius: 2px 0 0 2px;
 }
 .prem-val {
@@ -1195,10 +1197,80 @@ tbody tr:hover {
   font-size: 13px;
   color: var(--ink);
 }
+.prem-val.pos {
+  color: var(--pos);
+}
+.prem-val.neg {
+  color: var(--neg);
+}
 .prem-share {
   text-align: right;
   font-size: 12px;
   color: var(--faint);
+}
+
+/* Header/legend row: labels the axis ($0 center, ±max ends) and the two
+   numeric columns so first-time readers know what the bars mean before
+   scanning any single row. */
+.prem-head {
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+.prem-head .prem-val,
+.prem-head .prem-share {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--faint);
+}
+.prem-scale {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.prem-scale .neg {
+  color: var(--neg);
+}
+.prem-scale .pos {
+  color: var(--pos);
+}
+.prem-scale-zero {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  color: var(--faint);
+}
+
+/* Narrow widths: the label + two numeric columns leave almost no room for
+   the bar itself. Reflow each row to a label/value line over a full-width
+   track so the bar stays legible instead of shrinking to a sliver. */
+@media (max-width: 480px) {
+  .prem-row {
+    grid-template-columns: 1fr auto auto;
+    grid-template-areas: 'label val share' 'track track track';
+    row-gap: 6px;
+  }
+  .prem-label {
+    grid-area: label;
+  }
+  .prem-val {
+    grid-area: val;
+  }
+  .prem-share {
+    grid-area: share;
+  }
+  .prem-track {
+    grid-area: track;
+  }
+  .prem-head .prem-scale {
+    grid-area: track;
+  }
+  .prem-head {
+    row-gap: 4px;
+  }
 }
 
 /* Right-edge scroll affordance for the listings table: fades the last column to

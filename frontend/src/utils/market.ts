@@ -64,3 +64,10 @@ export function visiblePremiums(
     }))
     .sort((x, y) => Math.abs(y.delta) - Math.abs(x.delta));
 }
+
+// Diverging-bar domain: scale every bar to the largest |premium| so lengths
+// are comparable and the axis ends have a concrete dollar meaning. Falls
+// back to $1 to avoid divide-by-zero when every visible delta is ~0.
+export function premiumScale(rows: Premium[]): number {
+  return Math.max(...rows.map((r) => Math.abs(r.delta)), 1);
+}

@@ -9,7 +9,7 @@ import { supplyOption } from './charts/options';
 import { useMarketStats } from '../api/queries';
 import type { MarketAmenity, MarketBedsBucket, MarketCoverage } from '../api/types';
 import { SINCE_LAUNCH } from '../utils/copy';
-import { ladderScale, sizeLabel, visiblePremiums } from '../utils/market';
+import { ladderScale, premiumScale, sizeLabel, visiblePremiums } from '../utils/market';
 import { fmtInt, fmtPct, fmtSignedUsd, fmtUsd, fmtUsdK } from '../utils/format';
 
 // Below this disclosure share a coverage field is called out as still accruing
@@ -199,8 +199,10 @@ function Coverage({ coverage }: { coverage: MarketCoverage }) {
   );
 }
 
-// Amenity premiums — diverging signed bars off a shared center axis. Keys below
-// the coverage floor are hidden rather than shown as noise.
+// Amenity premiums — diverging signed bars off a shared center axis. A header
+// row spells out the axis (−max · 0 · +max) and column meanings so the bars
+// read as dollars, not just relative lengths; keys below the coverage floor
+// are hidden rather than shown as noise.
 function AmenityPremiums({ amenities }: { amenities: MarketAmenity[] }) {
   const rows = visiblePremiums(amenities);
   if (!rows.length) {
@@ -210,23 +212,34 @@ function AmenityPremiums({ amenities }: { amenities: MarketAmenity[] }) {
       </div>
     );
   }
-  const maxAbs = Math.max(...rows.map((r) => Math.abs(r.delta)), 1);
+  const maxAbs = premiumScale(rows);
   return (
     <div className="premiums">
+      <div className="prem-row prem-head">
+        <div className="prem-label" aria-hidden="true" />
+        <div className="prem-scale">
+          <span className="neg">−{fmtUsd(maxAbs)}</span>
+          <span className="prem-scale-zero">$0</span>
+          <span className="pos">+{fmtUsd(maxAbs)}</span>
+        </div>
+        <div className="prem-val">Δ vs. base</div>
+        <div className="prem-share">share</div>
+      </div>
       {rows.map((r) => {
         const w = (Math.abs(r.delta) / maxAbs) * 50;
         const pos = r.delta >= 0;
+        const sign = pos ? 'pos' : 'neg';
         return (
           <div className="prem-row" key={r.key}>
             <div className="prem-label">{r.label}</div>
             <div className="prem-track">
               <div className="prem-axis" />
               <div
-                className={`prem-bar ${pos ? 'pos' : 'neg'}`}
+                className={`prem-bar ${sign}`}
                 style={pos ? { left: '50%', width: `${w}%` } : { right: '50%', width: `${w}%` }}
               />
             </div>
-            <div className="prem-val mono">{fmtSignedUsd(r.delta)}</div>
+            <div className={`prem-val mono ${sign}`}>{fmtSignedUsd(r.delta)}</div>
             <div className="prem-share mono">{fmtPct(r.share)}</div>
           </div>
         );
