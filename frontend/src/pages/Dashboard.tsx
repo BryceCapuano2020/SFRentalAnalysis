@@ -9,8 +9,8 @@ import { InfoTip } from '../components/InfoTip';
 import { MarketPulse } from '../components/MarketPulse';
 import { NegotiationClimate } from '../components/NegotiationClimate';
 import { NeighborhoodTable } from '../components/NeighborhoodTable';
-import { ScamDefense } from '../components/ScamDefense';
 import { ScamHero } from '../components/ScamHero';
+import { ScamPatterns } from '../components/ScamPatterns';
 import { KpiSkeleton } from '../components/Skeleton';
 import { AsyncState, Card, Stat } from '../components/ui';
 import {
@@ -224,8 +224,6 @@ export function Dashboard() {
         </div>
       </section>
 
-      <ScamDefense />
-
       <section className="section">
         <div className="section-head">
           <div className="eyebrow">Neighborhoods</div>
@@ -348,7 +346,9 @@ export function Dashboard() {
             </AsyncState>
           </Card>
 
-          <Card title="Reposts" sub="SF-wide" span={12}>
+          <ScamPatterns />
+
+          <Card title="Reposts" sub="SF-wide" span={6}>
             <AsyncState
               isLoading={reposts.isLoading}
               isError={reposts.isError}
