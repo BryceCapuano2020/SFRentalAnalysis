@@ -1,12 +1,16 @@
 // Inline "what does this mean" affordance — a focusable ⓘ button that reveals
-// a short explanation on hover/focus (CSS-driven bubble; JS only clamps its
-// horizontal position to the viewport). Escape blurs the trigger so the
-// bubble dismisses without moving the pointer.
+// a short explanation on hover/focus. The bubble renders with `position:
+// fixed` at JS-computed viewport coordinates (not CSS-anchored to the
+// trigger) so it can escape ancestors that clip overflow, e.g. `.table-wrap`'s
+// scroll box. Escape blurs the trigger so the bubble dismisses without moving
+// the pointer.
 import { useId, useLayoutEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 
 // Keep the bubble this far from the viewport edge when it would overflow.
 const EDGE_MARGIN = 8;
+// Gap between the trigger and the bubble.
+const GAP = 7;
 
 interface InfoTipProps {
   /** Accessible name for the trigger button, e.g. "What's median rent?" */
@@ -19,35 +23,70 @@ interface InfoTipProps {
 
 export function InfoTip({ label, children, to }: InfoTipProps) {
   const tipId = useId();
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const bubbleRef = useRef<HTMLSpanElement>(null);
 
-  // The bubble is always in the DOM (hidden via opacity/visibility, not
-  // display:none), so it can be measured without waiting for it to open.
-  // Re-measuring its default centered position and nudging it back inside
-  // the viewport keeps it from overflowing near screen edges at any width.
+  // Positioning is computed on activation (hover/focus) rather than up
+  // front, since the bubble opens above the trigger by default and flips
+  // below when there isn't room — both need the trigger's live position.
   useLayoutEffect(() => {
+    const trigger = triggerRef.current;
     const bubble = bubbleRef.current;
-    if (!bubble) return;
+    if (!trigger || !bubble) return;
 
-    const clamp = () => {
-      bubble.style.removeProperty('--tip-shift');
-      const rect = bubble.getBoundingClientRect();
-      let shift = 0;
-      if (rect.left < EDGE_MARGIN) shift = EDGE_MARGIN - rect.left;
-      else if (rect.right > window.innerWidth - EDGE_MARGIN) {
-        shift = window.innerWidth - EDGE_MARGIN - rect.right;
-      }
-      if (shift !== 0) bubble.style.setProperty('--tip-shift', `${shift}px`);
+    let active = false;
+
+    const place = () => {
+      const triggerRect = trigger.getBoundingClientRect();
+      const bubbleRect = bubble.getBoundingClientRect();
+
+      const openAbove = triggerRect.top - bubbleRect.height - GAP >= EDGE_MARGIN;
+      const top = openAbove
+        ? triggerRect.top - bubbleRect.height - GAP
+        : triggerRect.bottom + GAP;
+
+      const maxLeft = Math.max(window.innerWidth - bubbleRect.width - EDGE_MARGIN, EDGE_MARGIN);
+      const left = Math.min(
+        Math.max(triggerRect.left + triggerRect.width / 2 - bubbleRect.width / 2, EDGE_MARGIN),
+        maxLeft,
+      );
+
+      bubble.style.top = `${top}px`;
+      bubble.style.left = `${left}px`;
     };
 
-    clamp();
-    window.addEventListener('resize', clamp);
-    return () => window.removeEventListener('resize', clamp);
+    const activate = () => {
+      active = true;
+      place();
+    };
+    const deactivate = () => {
+      active = false;
+    };
+    const reposition = () => {
+      if (active) place();
+    };
+
+    trigger.addEventListener('mouseenter', activate);
+    trigger.addEventListener('focus', activate);
+    trigger.addEventListener('mouseleave', deactivate);
+    trigger.addEventListener('blur', deactivate);
+    window.addEventListener('scroll', reposition, true);
+    window.addEventListener('resize', reposition);
+
+    return () => {
+      trigger.removeEventListener('mouseenter', activate);
+      trigger.removeEventListener('focus', activate);
+      trigger.removeEventListener('mouseleave', deactivate);
+      trigger.removeEventListener('blur', deactivate);
+      window.removeEventListener('scroll', reposition, true);
+      window.removeEventListener('resize', reposition);
+    };
   }, []);
 
   return (
     <span className="infotip">
       <button
+        ref={triggerRef}
         type="button"
         className="infotip-trigger"
         aria-label={label}

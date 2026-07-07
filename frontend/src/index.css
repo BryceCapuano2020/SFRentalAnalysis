@@ -1532,7 +1532,11 @@ a.filter-chip.rss-link:hover {
 }
 
 /* InfoTip — inline "?" affordance, bubble shown via :hover/:focus-within so
-   it works with mouse, keyboard, and screen readers alike (no JS state). */
+   it works with mouse, keyboard, and screen readers alike. Its position is
+   `fixed` at coordinates InfoTip.tsx computes from the trigger's live
+   bounding rect, so it can escape ancestors that clip overflow (e.g.
+   .table-wrap's scroll box) and flip below the trigger near the viewport
+   top — plain top/left here are overwritten before the bubble opens. */
 .infotip {
   position: relative;
   display: inline-flex;
@@ -1560,12 +1564,9 @@ a.filter-chip.rss-link:hover {
   color: var(--pine);
 }
 .infotip-bubble {
-  position: absolute;
-  bottom: calc(100% + 7px);
-  left: 50%;
-  /* --tip-shift is set by InfoTip.tsx to clamp the bubble inside the
-     viewport near screen edges; 0px keeps it centered on its trigger. */
-  transform: translateX(calc(-50% + var(--tip-shift, 0px)));
+  position: fixed;
+  top: 0;
+  left: 0;
   width: max-content;
   max-width: 240px;
   padding: 8px 10px;
