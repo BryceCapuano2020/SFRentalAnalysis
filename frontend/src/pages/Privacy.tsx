@@ -44,9 +44,13 @@ export function Privacy() {
         <p>
           Listing coordinates shown on the map are rounded to roughly 110
           meters before they&apos;re served, so exact addresses aren&apos;t
-          exposed. Listing contact details (phone, email, reply-to) are
-          never collected or served by this site — only price, beds,
-          location, and dates.
+          exposed. This site doesn&apos;t collect structured contact fields
+          (phone, email, reply-to) — only price, beds, location, and dates
+          are served. The raw listing text is stored at rest, and a
+          poster&apos;s contact info is sometimes embedded in that free
+          text; it&apos;s never shown on this site, it&apos;s redacted
+          before being sent to any automated classifier, and it&apos;s
+          deleted after roughly 365 days.
         </p>
       </section>
 
@@ -70,7 +74,12 @@ export function Privacy() {
         </div>
         <p>
           If what this site collects ever changes, this page will be
-          updated to reflect it.
+          updated to reflect it. Privacy questions or requests to remove a
+          listing:{' '}
+          <a href="mailto:bryce.capuano@gmail.com">
+            bryce.capuano@gmail.com
+          </a>
+          .
         </p>
       </section>
     </div>
