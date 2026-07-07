@@ -230,19 +230,51 @@ function timelineOption(points: PricePoint[]): EChartsOption {
 
 function MarketPosition({ comps, d }: { comps: CompStats; d: Detail }) {
   const price = d.listing.price;
-  const ok = comps.median != null && comps.p25 != null && comps.p75 != null && price != null;
+  const hasBand = comps.median != null && comps.p25 != null && comps.p75 != null && price != null;
+  // V1 comp fallback ladder: the hood x beds bucket was too thin, but the
+  // citywide-by-beds tier (comps.is_citywide) had enough comps for a median —
+  // no p25/p75 at that scope, so show a labeled vs-median read instead of the
+  // full IQR band. Only the true "not enough comps at all" state (median null)
+  // falls through to the dim caveat below.
+  const citywideOnly = !hasBand && comps.is_citywide && comps.median != null && price != null;
 
   return (
     <section className="ld-panel">
       <div className="eyebrow">Market position</div>
-      {ok ? (
+      {hasBand ? (
         <MarketBand comps={comps} price={price!} beds={d.listing.beds} />
+      ) : citywideOnly ? (
+        <CitywideReadout comps={comps} price={price!} beds={d.listing.beds} />
       ) : (
         <div className="ld-flat dim">
           n={comps.n} — too few comparable listings to place this price (need 4+).
         </div>
       )}
     </section>
+  );
+}
+
+// Median-only read over the citywide-by-beds fallback tier: no IQR at that
+// scope, so this is a plain "vs the wider market" line rather than the band —
+// labeled SF-wide so it's never mistaken for a neighborhood read.
+function CitywideReadout({
+  comps,
+  price,
+  beds,
+}: {
+  comps: CompStats;
+  price: number;
+  beds: number | null;
+}) {
+  const median = comps.median!;
+  const pct = (price - median) / median;
+  const dir = pct < 0 ? 'below' : pct > 0 ? 'above' : 'at';
+  return (
+    <div className="ld-flat">
+      <span className="mono">{fmtSignedPct(pct)}</span> {dir} the{' '}
+      <span className="mono">{fmtUsd(median)}</span> median of {comps.n} SF-wide{' '}
+      {bedsLabel(beds)} listings — no neighborhood read yet.
+    </div>
   );
 }
 

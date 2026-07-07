@@ -124,6 +124,48 @@ describe('Listings DOM/VS MKT header tooltips', () => {
   });
 });
 
+// V1 comp fallback ladder: when the hood x beds bucket was too thin and
+// vs_market/comp_count fell back to the citywide-by-beds tier, the VS MKT
+// cell's tooltip must label it as a wider, neighborhood-blind read instead of
+// silently presenting it as a same-hood comparison.
+describe('Listings VS MKT citywide fallback label', () => {
+  it('labels a citywide fallback read as SF-wide, not same-hood', () => {
+    const citywideListing: Listing = {
+      ...listing,
+      vs_market: -0.1,
+      comp_count: 12,
+      vs_market_citywide: true,
+    };
+    useNeighborhoods.mockReturnValue({ data: [{ id: 1, name: 'Mission' }] });
+    useListings.mockReturnValue({
+      data: { data: [citywideListing], page: 1, total: 1 },
+      isLoading: false,
+      isError: false,
+    });
+    render(
+      <MemoryRouter initialEntries={['/listings']}>
+        <Listings />
+      </MemoryRouter>,
+    );
+    const cell = screen.getByTitle(
+      '−10% below the median of 12 SF-wide 2 BR listings — no neighborhood read yet',
+    );
+    expect(cell.textContent).toBe('−10%');
+  });
+
+  it('flags a truly thin comp bucket (even citywide) distinctly from a hood read', () => {
+    useNeighborhoods.mockReturnValue({ data: [{ id: 1, name: 'Mission' }] });
+    useListings.mockReturnValue({ data, isLoading: false, isError: false });
+    render(
+      <MemoryRouter initialEntries={['/listings']}>
+        <Listings />
+      </MemoryRouter>,
+    );
+    const cell = screen.getByTitle('Not enough comparable listings yet, even citywide');
+    expect(cell.textContent).toBe('—');
+  });
+});
+
 // Data-driven quick-filter chips (REVIEW.md P2): each toggles its own
 // ListingFilters boolean via the URL, independent of the others.
 describe('Listings quick-filter chips', () => {

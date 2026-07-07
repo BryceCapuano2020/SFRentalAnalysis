@@ -12,7 +12,7 @@ from psycopg.rows import dict_row
 
 from .. import comps
 from ..config import settings
-from ..scam.rules import COMP_MIN_SAMPLE
+from ..scam.rules import COMP_CITYWIDE_MIN_SAMPLE, COMP_MIN_SAMPLE
 from ..scraper.amenities import PARKING_HAS
 
 WINDOW_DAYS = {"30d": 30, "90d": 90, "180d": 180, "365d": 365}
@@ -122,7 +122,12 @@ _CUT_PCT = "CASE WHEN cu.price < cu.prev THEN (cu.price - cu.prev)::float / cu.p
 # neighborhood x beds comps (same basis as persist.comp_median's hood tier,
 # min sample COMP_MIN_SAMPLE) — neutral displayed/sortable stat, not a filter.
 _DOM_EXPR = f"round({_DOM})"
-_VS_MARKET_EXPR = "round((l.price / c.median - 1)::numeric, 4)::float"
+# COALESCE onto the citywide-by-beds tier (comps.citywide_beds_median_cte,
+# joined as `city`) when the hood x beds bucket is too thin to trust (V1 comp
+# fallback ladder) — same fallback the scam gate already uses
+# (persist.comp_median), now wired into the display path so a thin hood no
+# longer blanks the fair-price read outright.
+_VS_MARKET_EXPR = "round((l.price / COALESCE(c.median, city.median) - 1)::numeric, 4)::float"
 
 # Beds bucket for every ANALYTICS/DISPLAY beds-grouping: 0,1,2,3,4 verbatim;
 # 5,6,7 (sparse) collapse into one "5+" bucket. Single source of truth for both
@@ -880,6 +885,9 @@ def negotiation(conn: psycopg.Connection, hood: int | None,
 #           true previous price.
 #   ph    — per-listing price span: earliest->latest observed price + sample
 #           count, for final/initial price and the whole-lifecycle total_cut_pct.
+#   city  — the citywide-by-beds fallback tier (comps.citywide_beds_median_cte),
+#           joined alongside comps/hood: COALESCE'd in wherever the hood bucket
+#           is too thin (V1 comp fallback ladder — see _VS_MARKET_EXPR).
 #
 # cuts/ph both run a full pass over price_history (LAG window / array_agg).
 # listings() below needs cuts (only) unscoped for its filter/sort stage
@@ -888,6 +896,7 @@ def negotiation(conn: psycopg.Connection, hood: int | None,
 # and ph get re-scoped to that small id set (`where` param) for row decoration,
 # instead of re-running either pass over the whole table.
 _COMPS_CTE = f"comps AS ({comps.hood_beds_median_cte('comp_min')})"
+_CITY_CTE = f"city AS ({comps.citywide_beds_median_cte('city_min')})"
 
 _GROUPS_CTE = """
     groups AS (
@@ -927,16 +936,17 @@ def _ph_cte(where: str = "") -> str:
 
 
 # Full-table CTEs — used by listing_detail (single row: scoping wouldn't help).
-_CTES = f"WITH {_COMPS_CTE}, {_GROUPS_CTE}, {_cuts_cte()}, {_ph_cte()}"
+_CTES = f"WITH {_COMPS_CTE}, {_CITY_CTE}, {_GROUPS_CTE}, {_cuts_cte()}, {_ph_cte()}"
 
 # Filter/sort-stage CTEs for listings(): comps/groups/cuts feed WHERE
 # predicates (reposted, has_price_cut) or ORDER BY (vs_market, price_cut), so
 # they must see the whole table. ph feeds neither — omitted.
-_FILTER_CTES = f"WITH {_COMPS_CTE}, {_GROUPS_CTE}, {_cuts_cte()}"
+_FILTER_CTES = f"WITH {_COMPS_CTE}, {_CITY_CTE}, {_GROUPS_CTE}, {_cuts_cte()}"
 
 _FILTER_JOINS = f"""
     FROM listings l
     LEFT JOIN comps c ON c.neighborhood_id = l.neighborhood_id AND c.beds = l.beds
+    LEFT JOIN city ON city.beds = l.beds
     LEFT JOIN cuts cu ON cu.cl_post_id = l.cl_post_id
     LEFT JOIN groups g ON g.repost_group_id = l.repost_group_id AND {_GROUP_JOIN}
 """
@@ -947,15 +957,17 @@ def _page_ctes(id_param: str) -> str:
     resolved page's cl_post_ids, so their price_history passes cost O(page
     size), not O(price_history)."""
     where = f" WHERE cl_post_id = ANY(%({id_param})s)"
-    return f"WITH {_COMPS_CTE}, {_GROUPS_CTE}, {_cuts_cte(where)}, {_ph_cte(where)}"
+    return (f"WITH {_COMPS_CTE}, {_CITY_CTE}, {_GROUPS_CTE}, "
+            f"{_cuts_cte(where)}, {_ph_cte(where)}")
 
 
 # Shared joins for the list/detail row projection. Requires _CTES or
-# _page_ctes (same CTE names: comps/groups/cuts/ph).
+# _page_ctes (same CTE names: comps/city/groups/cuts/ph).
 _ROW_JOINS = f"""
     FROM listings l
     LEFT JOIN neighborhoods n ON n.id = l.neighborhood_id
     LEFT JOIN comps c ON c.neighborhood_id = l.neighborhood_id AND c.beds = l.beds
+    LEFT JOIN city ON city.beds = l.beds
     LEFT JOIN cuts cu ON cu.cl_post_id = l.cl_post_id
     LEFT JOIN groups g ON g.repost_group_id = l.repost_group_id AND {_GROUP_JOIN}
     LEFT JOIN ph ON ph.cl_post_id = l.cl_post_id
@@ -967,13 +979,14 @@ _TOTAL_CUT_PCT = ("CASE WHEN ph.n >= 2 THEN round((ph.last_price - ph.first_pric
 
 
 # Shared row projection (list + detail): the Listing columns (r[0..21]) then
-# r[22] the comps_degenerate sample-honesty flag. Requires _ROW_JOINS.
+# r[22] the comps_degenerate sample-honesty flag and r[23] vs_market_citywide
+# (V1 comp fallback ladder). Requires _ROW_JOINS.
 _ROW_SELECT = f"""
     SELECT l.cl_post_id, l.title, l.price, l.beds, l.baths::float, l.sqft,
            n.name AS neighborhood, l.posted_at, l.first_seen,
            {_DOM_EXPR}::int AS days_on_market, l.url, l.concessions,
            {_VS_MARKET_EXPR} AS vs_market,
-           c.n::int AS comp_count,
+           COALESCE(c.n, city.n)::int AS comp_count,
            CASE WHEN cu.price < cu.prev THEN cu.price - cu.prev END AS cut_amount,
            round({_CUT_PCT}::numeric, 4)::float AS cut_pct,
            CASE WHEN cu.price < cu.prev THEN cu.observed_at END AS cut_since,
@@ -981,7 +994,10 @@ _ROW_SELECT = f"""
            {_START} AS group_first_seen,
            l.attrs, l.delisted_at,
            {_TOTAL_CUT_PCT} AS total_cut_pct,
-           (c.n IS NULL OR c.min_price = c.max_price) AS comps_degenerate
+           (COALESCE(c.n, city.n) IS NULL
+             OR COALESCE(c.min_price, city.min_price)
+                = COALESCE(c.max_price, city.max_price)) AS comps_degenerate,
+           (c.n IS NULL AND city.n IS NOT NULL) AS vs_market_citywide
     {_ROW_JOINS}
 """
 
@@ -1002,6 +1018,10 @@ def _row(r: tuple) -> dict:
         # None) OR zero price spread (a vs-market rank over one price point is
         # meaningless even though the number still computes).
         "comps_degenerate": r[22],
+        # True when the hood x beds bucket was too thin and vs_market/comp_count
+        # fell back to the citywide-by-beds tier (V1 comp fallback ladder) — the
+        # UI must label this read as a wider, neighborhood-blind comparison.
+        "vs_market_citywide": bool(r[23]),
         "price_cut": ({"amount": r[14], "pct": r[15], "since": r[16]}
                       if r[14] is not None else None),
         "repost_count": r[17], "group_first_seen": r[18],
@@ -1030,7 +1050,7 @@ def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
              page: int, page_size: int = 25) -> dict:
     # Hidden = scam-suspect soft-hide; excluded from every status (incl. 'all').
     where = [NOT_HIDDEN_SQL]
-    params = {"comp_min": COMP_MIN_SAMPLE}
+    params = {"comp_min": COMP_MIN_SAMPLE, "city_min": COMP_CITYWIDE_MIN_SAMPLE}
     if hood is not None:
         where.append("l.neighborhood_id = %(hood)s"); params["hood"] = hood
     if beds is not None:
@@ -1139,7 +1159,8 @@ def listing_detail(conn: psycopg.Connection, cl_post_id: int) -> dict | None:
     (unknown or rejected ids are never in `listings`)."""
     row = conn.execute(
         f"{_CTES} {_ROW_SELECT} WHERE l.cl_post_id = %(pid)s AND {NOT_HIDDEN_SQL}",
-        {"pid": cl_post_id, "comp_min": COMP_MIN_SAMPLE},
+        {"pid": cl_post_id, "comp_min": COMP_MIN_SAMPLE,
+         "city_min": COMP_CITYWIDE_MIN_SAMPLE},
     ).fetchone()
     if row is None:  # unknown, rejected, or hidden
         return None
@@ -1195,10 +1216,21 @@ def _listing_comps(conn: psycopg.Connection, hood: int | None, beds: int | None,
     (its price rank). degenerate flags a thin bucket OR one with zero price
     spread (min == max comp price) — a percentile/median over a single price
     point is technically computable but not a meaningful rank, so the UI
-    should caveat it."""
+    should caveat it.
+
+    V1 comp fallback ladder: when the hood x beds bucket is too thin, fall
+    back to the citywide-by-beds tier (comps.citywide_beds_median_cte — the
+    SAME fallback the scam gate already trusts, persist.comp_median) instead
+    of going straight to "not enough data". That tier is median-only (no
+    p25/p75/percentile — a citywide IQR isn't a meaningful per-listing rank),
+    so is_citywide=True results carry n/median/degenerate but null IQR/
+    percentile; the UI labels this read as a wider, neighborhood-blind
+    comparison rather than rendering the full rank band. Only when even the
+    citywide bucket is too thin does this fall through to the honest
+    "not enough comps at all" state (median None, degenerate True)."""
     if hood is None or beds is None:
         return {"n": 0, "median": None, "p25": None, "p75": None,
-                "percentile": None, "degenerate": True}
+                "percentile": None, "degenerate": True, "is_citywide": False}
     dedup_sql = comps.deduped_comps_sql(
         "neighborhood_id = %(hood)s AND beds = %(beds)s AND "
         f"{_not_llm_rejected_sql('listings.cl_post_id')}")
@@ -1215,15 +1247,24 @@ def _listing_comps(conn: psycopg.Connection, hood: int | None, beds: int | None,
         """,
         {"hood": hood, "beds": beds, "price": price},
     ).fetchone()
-    if n < COMP_MIN_SAMPLE:
-        return {"n": n, "median": None, "p25": None, "p75": None,
-                "percentile": None, "degenerate": True}
-    return {
-        "n": n, "median": round(median), "p25": round(p25), "p75": round(p75),
-        "percentile": round(pct, 4) if pct is not None and price is not None
-        else None,
-        "degenerate": lo == hi,
-    }
+    if n >= COMP_MIN_SAMPLE:
+        return {
+            "n": n, "median": round(median), "p25": round(p25), "p75": round(p75),
+            "percentile": round(pct, 4) if pct is not None and price is not None
+            else None,
+            "degenerate": lo == hi, "is_citywide": False,
+        }
+    city = conn.execute(
+        f"WITH city AS ({comps.citywide_beds_median_cte('city_min')}) "
+        "SELECT median, n, min_price, max_price FROM city WHERE beds = %(beds)s",
+        {"beds": beds, "city_min": COMP_CITYWIDE_MIN_SAMPLE},
+    ).fetchone()
+    if city is not None:
+        c_median, c_n, c_lo, c_hi = city
+        return {"n": c_n, "median": round(c_median), "p25": None, "p75": None,
+                "percentile": None, "degenerate": c_lo == c_hi, "is_citywide": True}
+    return {"n": n, "median": None, "p25": None, "p75": None,
+            "percentile": None, "degenerate": True, "is_citywide": False}
 
 
 def _repost_group(conn: psycopg.Connection, gid, beds: int | None,

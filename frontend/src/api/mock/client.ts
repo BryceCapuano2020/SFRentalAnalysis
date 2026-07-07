@@ -707,13 +707,26 @@ function buildListings(): DetailListing[] {
     }
   }
   // Fair-price gauge: price vs the median of same hood×beds comps (>= 4 rows),
-  // mirroring the backend. Thin buckets stay null.
+  // mirroring the backend. V1 comp fallback ladder: a thin hood×beds bucket
+  // falls back to the citywide-by-beds tier (>= 8 rows, comps.
+  // citywide_beds_median_cte's mock counterpart) instead of going straight to
+  // null — flagged via vs_market_citywide so the UI labels it as a wider read.
+  // Only a bucket thin even citywide stays null.
   const COMP_MIN = 4;
+  const CITYWIDE_MIN = 8;
   const buckets = new Map<string, DetailListing[]>();
+  const cityBuckets = new Map<number, DetailListing[]>();
   for (const l of rows) {
-    if (l.neighborhood == null || l.beds == null || l.price == null) continue;
+    if (l.beds == null || l.price == null) continue;
+    (cityBuckets.get(l.beds) ?? cityBuckets.set(l.beds, []).get(l.beds)!).push(l);
+    if (l.neighborhood == null) continue;
     const key = `${l.neighborhood}|${l.beds}`;
     (buckets.get(key) ?? buckets.set(key, []).get(key)!).push(l);
+  }
+  const cityMedians = new Map<number, { median: number; n: number }>();
+  for (const [beds, group] of cityBuckets) {
+    if (group.length < CITYWIDE_MIN) continue;
+    cityMedians.set(beds, { median: median(group.map((l) => l.price))!, n: group.length });
   }
   for (const group of buckets.values()) {
     if (group.length < COMP_MIN) continue;
@@ -722,6 +735,14 @@ function buildListings(): DetailListing[] {
       l.vs_market = +((l.price! - med) / med).toFixed(4);
       l.comp_count = group.length;
     }
+  }
+  for (const l of rows) {
+    if (l.vs_market != null || l.beds == null || l.price == null) continue;
+    const city = cityMedians.get(l.beds);
+    if (!city) continue;
+    l.vs_market = +((l.price! - city.median) / city.median).toFixed(4);
+    l.comp_count = city.n;
+    l.vs_market_citywide = true;
   }
   cache = rows;
   return rows;
@@ -739,19 +760,25 @@ function buildDetail(id: number): ListingDetail | null {
   const first = l.group_first_seen;
   const dom = l.days_on_market ?? daysSinceIso(first);
 
-  // Comps: reuse the row's hood×beds bucket (comp_count/vs_market already set).
+  // Comps: reuse the row's hood×beds (or citywide-fallback) bucket —
+  // comp_count/vs_market/vs_market_citywide already set by buildListings.
   const compN = l.comp_count ?? 0;
-  const hasComps = compN >= 4 && l.price != null && l.vs_market != null;
+  const isCitywide = l.vs_market_citywide === true;
+  const hasComps = l.price != null && l.vs_market != null;
   const median = hasComps ? Math.round(l.price! / (1 + l.vs_market!)) : null;
   const comps: ListingDetail['comps'] = {
     n: compN,
     median,
-    p25: median != null ? Math.round(median * 0.9) : null,
-    p75: median != null ? Math.round(median * 1.12) : null,
+    // No IQR/percentile at the citywide tier — mirrors the backend's
+    // median-only citywide_beds_median_cte fallback (V1 comp ladder).
+    p25: hasComps && !isCitywide ? Math.round(median! * 0.9) : null,
+    p75: hasComps && !isCitywide ? Math.round(median! * 1.12) : null,
     // percentile ≈ position within the bucket implied by vs_market.
-    percentile: hasComps
-      ? +Math.min(1, Math.max(0, 0.5 + l.vs_market! * 2.5)).toFixed(2)
-      : null,
+    percentile:
+      hasComps && !isCitywide
+        ? +Math.min(1, Math.max(0, 0.5 + l.vs_market! * 2.5)).toFixed(2)
+        : null,
+    is_citywide: isCitywide,
   };
 
   // Repost group: synthesize members spanning the group's life when reposted.

@@ -879,7 +879,9 @@ def test_listings_comps_degenerate_zero_spread(db):
 
 
 def test_listings_vs_market_null_when_thin_or_absent(db):
-    # 3 comps in a bucket is below COMP_MIN_SAMPLE (4) → vs_market null.
+    # 3 comps in a bucket is below COMP_MIN_SAMPLE (4) → vs_market null. Also
+    # below COMP_CITYWIDE_MIN_SAMPLE (8) citywide, so the fallback tier can't
+    # rescue it either — the true "not enough comps at all" state.
     a, b = hoods(db)[:2]
     for i, p in enumerate((3000, 3100, 3200)):
         ins(db, 10 + i, a, price=p, beds=1, seen=1)
@@ -889,7 +891,30 @@ def test_listings_vs_market_null_when_thin_or_absent(db):
             for r in client.get("/api/listings").json()["data"]}
     assert all(rows[i]["vs_market"] is None and rows[i]["comp_count"] is None
                and rows[i]["comps_degenerate"] is True
+               and rows[i]["vs_market_citywide"] is False
                for i in (10, 11, 12, 50))
+
+
+def test_listings_vs_market_citywide_fallback(db):
+    # Hood a's beds=3 bucket is thin (3 < COMP_MIN_SAMPLE=4), but the citywide
+    # beds=3 bucket spans 9 comps across 3 hoods (>= COMP_CITYWIDE_MIN_SAMPLE=8)
+    # — the V1 fallback ladder should rescue vs_market/comp_count off that
+    # wider tier instead of leaving it null, and label it as such.
+    a, b, c = hoods(db)[:3]
+    prices = {1: 2000, 2: 2100, 3: 2200,      # hood a (thin: n=3)
+              10: 2300, 11: 2400, 12: 2500,   # hood b
+              20: 2600, 21: 2700, 22: 2800}   # hood c
+    for pid, hood in ((1, a), (2, a), (3, a), (10, b), (11, b), (12, b),
+                      (20, c), (21, c), (22, c)):
+        ins(db, pid, hood, price=prices[pid], beds=3, seen=1)
+    db.commit()
+    rows = {r["cl_post_id"]: r
+            for r in client.get("/api/listings").json()["data"]}
+    # citywide median over the 9 sorted prices (2000..2800) is 2400.
+    assert rows[1]["comp_count"] == 9
+    assert rows[1]["vs_market"] == round(2000 / 2400 - 1, 4)
+    assert rows[1]["vs_market_citywide"] is True
+    assert rows[1]["comps_degenerate"] is False       # 2000..2800 spread
 
 
 def test_listings_vs_market_sort(db):
@@ -1447,7 +1472,30 @@ def test_detail_minimal_active_no_comps_no_history(db):
     c = r["comps"]
     assert c["n"] == 1 and c["median"] is None and c["percentile"] is None
     assert c["degenerate"] is True                   # thin (n < COMP_MIN_SAMPLE)
+    assert c["is_citywide"] is False                 # citywide tier is thin too
     assert r["listing"]["comps_degenerate"] is True
+
+
+def test_detail_comps_citywide_fallback(db):
+    # Same shape as test_listings_vs_market_citywide_fallback: hood a's beds=3
+    # bucket is thin (n=3 < COMP_MIN_SAMPLE=4), but citywide beds=3 spans 9
+    # comps across 3 hoods (>= COMP_CITYWIDE_MIN_SAMPLE=8) — _listing_comps
+    # should fall back to that tier instead of returning "not enough comps".
+    a, b, c_hood = hoods(db)[:3]
+    prices = {1: 2000, 2: 2100, 3: 2200,      # hood a (subject's own bucket)
+              10: 2300, 11: 2400, 12: 2500,   # hood b
+              20: 2600, 21: 2700, 22: 2800}   # hood c
+    for pid, hood in ((1, a), (2, a), (3, a), (10, b), (11, b), (12, b),
+                      (20, c_hood), (21, c_hood), (22, c_hood)):
+        ins(db, pid, hood, price=prices[pid], beds=3, seen=1)
+    db.commit()
+    r = client.get("/api/listings/1").json()
+    c = r["comps"]
+    assert c["n"] == 9 and c["median"] == 2400        # citywide median, not hood's
+    assert c["p25"] is None and c["p75"] is None and c["percentile"] is None
+    assert c["degenerate"] is False                   # 2000..2800 spread
+    assert c["is_citywide"] is True
+    assert r["listing"]["vs_market_citywide"] is True  # bulk-row field agrees
 
 
 def test_detail_comps_degenerate_zero_spread(db):

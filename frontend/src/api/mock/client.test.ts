@@ -207,6 +207,38 @@ describe('mockClient.listingDetail', () => {
   });
 });
 
+// V1 comp fallback ladder (mock parity): a thin hood×beds bucket should fall
+// back to the citywide-by-beds tier (>= 8 rows) rather than staying null —
+// exercised in VITE_MOCK=1 mode since the seeded 380-row set makes most
+// per-hood buckets (~3-4 rows on average) too thin to clear the 4-comp floor.
+describe('mockClient citywide comp fallback', () => {
+  it('flags a thin-hood row as a citywide read, with n/median but no IQR', async () => {
+    const { data: page1 } = await mockClient.listings({ page: 1 });
+    const row = page1.find((l) => l.vs_market_citywide === true);
+    expect(row).toBeDefined();
+    expect(row!.vs_market).not.toBeNull();
+    expect(row!.comp_count).toBeGreaterThanOrEqual(8);
+
+    const d = await mockClient.listingDetail(row!.cl_post_id);
+    expect(d.comps.is_citywide).toBe(true);
+    expect(d.comps.n).toBe(row!.comp_count);
+    expect(d.comps.median).toBeGreaterThan(0);
+    expect(d.comps.p25).toBeNull();
+    expect(d.comps.p75).toBeNull();
+    expect(d.comps.percentile).toBeNull();
+  });
+
+  it('never citywide-flags a listing whose hood×beds bucket already cleared the floor', async () => {
+    const { data: page1 } = await mockClient.listings({ page: 1 });
+    for (const row of page1) {
+      if (row.vs_market_citywide) continue;
+      if (row.vs_market == null) continue;
+      const d = await mockClient.listingDetail(row.cl_post_id);
+      expect(d.comps.is_citywide).toBeFalsy();
+    }
+  });
+});
+
 describe('mockClient.listings visibility (status)', () => {
   it('default (no status) is default-deny: excludes delisted rows', async () => {
     const res = await mockClient.listings({ page: 1 });

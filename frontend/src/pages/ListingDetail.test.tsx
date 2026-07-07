@@ -78,3 +78,41 @@ describe('ListingDetail title attribution', () => {
     expect(attribution.getAttribute('rel')).toBe('noreferrer');
   });
 });
+
+// V1 comp fallback ladder: a thin hood x beds bucket must render a labeled
+// citywide-by-beds read (not a blank/dead panel) — only the true "not enough
+// comps at all" case (median still null) should fall back to the dim caveat.
+describe('ListingDetail market position — citywide fallback', () => {
+  it('labels a citywide-only comp read as SF-wide, not a neighborhood band', () => {
+    const citywideDetail: Detail = {
+      ...detail,
+      comps: { n: 12, median: 3800, p25: null, p75: null, percentile: null, is_citywide: true },
+    };
+    useListingDetail.mockReturnValue({ data: citywideDetail, isLoading: false, isError: false });
+    render(
+      <MemoryRouter initialEntries={['/listing/777']}>
+        <Routes>
+          <Route path="/listing/:id" element={<ListingDetail />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    // price 4200 vs median 3800 → +11%. Text spans several inline <span>s, so
+    // read the whole panel's flattened text rather than matching one node.
+    const panel = screen.getByText('Market position').closest('section');
+    expect(panel?.textContent).toContain('+11% above the $3,800 median of 12 SF-wide 1 BR listings');
+    expect(panel?.textContent).toContain('no neighborhood read yet');
+    expect(screen.queryByText(/too few comparable listings/)).toBeNull();
+  });
+
+  it('still shows the honest "too few" caveat when even citywide is thin', () => {
+    useListingDetail.mockReturnValue({ data: detail, isLoading: false, isError: false }); // n:0
+    render(
+      <MemoryRouter initialEntries={['/listing/777']}>
+        <Routes>
+          <Route path="/listing/:id" element={<ListingDetail />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(screen.getByText(/too few comparable listings/)).toBeTruthy();
+  });
+});

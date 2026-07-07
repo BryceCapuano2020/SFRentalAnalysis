@@ -76,15 +76,18 @@ const htLabel = (t: HousingType): string => t[0].toUpperCase() + t.slice(1);
 // on the listing's own detail page.
 const rowLabel = (l: Listing): string => `Listing #${l.cl_post_id}`;
 
-// Title/tooltip for the fair-price gauge cell.
+// Title/tooltip for the fair-price gauge cell. V1 comp fallback ladder:
+// vs_market_citywide marks a citywide-by-beds fallback read (the hood x beds
+// bucket was too thin) — labeled SF-wide so it's never mistaken for a
+// neighborhood comparison.
 const vsTitle = (l: Listing): string => {
-  if (l.vs_market == null)
-    return 'No comparable same-bed listings in this neighborhood yet';
+  if (l.vs_market == null) return 'Not enough comparable listings yet, even citywide';
   const dir = l.vs_market < 0 ? 'below' : l.vs_market > 0 ? 'above' : 'at';
   const n = l.comp_count ?? 0;
-  return `${fmtVsMarket(l.vs_market)} ${dir} the median of ${n} same-bed ${
-    l.neighborhood ?? 'neighborhood'
-  } listings`;
+  const scope = l.vs_market_citywide
+    ? `${n} SF-wide ${bedsLabel(l.beds)} listings — no neighborhood read yet`
+    : `${n} same-bed ${l.neighborhood ?? 'neighborhood'} listings`;
+  return `${fmtVsMarket(l.vs_market)} ${dir} the median of ${scope}`;
 };
 
 // Title/tooltip for the price-drop cell.

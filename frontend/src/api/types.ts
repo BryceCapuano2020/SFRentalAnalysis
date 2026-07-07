@@ -195,6 +195,10 @@ export interface Listing {
   vs_market: number | null; // price vs hood×beds comp median; -0.12 = 12% below
   comp_count: number | null; // size of that comp bucket (null when no comps)
   comps_degenerate?: boolean; // comp bucket too thin/uniform to trust vs_market
+  // True when the hood×beds bucket was too thin and vs_market/comp_count fell
+  // back to the citywide-by-beds tier (V1 comp fallback ladder) — label this
+  // as a wider, neighborhood-blind read, not a local one.
+  vs_market_citywide?: boolean;
   price_cut: PriceCut | null; // latest decrease; null when last change was a raise
   repost_count: number; // total listings in this row's repost group (1 = ungrouped)
   group_first_seen: string; // earliest first_seen in the group = true time on market
@@ -382,12 +386,17 @@ export interface PricePoint {
 }
 
 // Active hood×beds comp bucket. Stats null when n < 4 (too thin to trust).
+// V1 comp fallback ladder: is_citywide marks n/median as the citywide-by-beds
+// tier (comps.citywide_beds_median_cte) instead — p25/p75/percentile stay
+// null at that scope (no meaningful per-listing rank citywide). median is
+// null (degenerate true) only when even the citywide bucket is too thin.
 export interface CompStats {
   n: number;
   median: number | null;
   p25: number | null;
   p75: number | null;
   percentile: number | null; // share of the bucket priced <= this listing, 0..1
+  is_citywide?: boolean;
 }
 
 export interface RepostMember {

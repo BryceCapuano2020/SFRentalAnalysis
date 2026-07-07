@@ -75,9 +75,13 @@ def hood_beds_median_cte(min_sample_param: str) -> str:
 def citywide_beds_median_cte(min_sample_param: str) -> str:
     """CTE body: the thin-hood fallback tier — comp set grouped by beds only
     (no neighborhood_id), same deduped basis and median expression as
-    ``hood_beds_median_cte`` so the two tiers sit on the same basis."""
+    ``hood_beds_median_cte`` (n/min_price/max_price included for the same
+    reason: callers that display this tier need sample size and spread, not
+    just the median) so the two tiers sit on the same basis."""
     return f"""SELECT beds,
-                 {MEDIAN_PRICE_SQL} AS median
+                 {MEDIAN_PRICE_SQL} AS median,
+                 count(*) AS n,
+                 min(price) AS min_price, max(price) AS max_price
           FROM ({deduped_comps_sql()}) deduped
           WHERE beds IS NOT NULL
           GROUP BY beds
