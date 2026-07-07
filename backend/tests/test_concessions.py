@@ -131,13 +131,14 @@ def test_backfill_parity_with_python(db):
 
 # --- endpoints -------------------------------------------------------------
 
-def _ins(db, pid, hood, *, title="Listing", body=None, concessions=None, delisted=False):
+def _ins(db, pid, hood, *, title="Listing", body=None, concessions=None,
+         delisted=False, repost_group=None):
     db.execute(
         "INSERT INTO listings (cl_post_id, subarea, title, body, url, "
-        "neighborhood_id, concessions, delisted_at) "
-        "VALUES (%s, 'sfc', %s, %s, %s, %s, %s, %s)",
+        "neighborhood_id, concessions, delisted_at, repost_group_id) "
+        "VALUES (%s, 'sfc', %s, %s, %s, %s, %s, %s, %s)",
         (pid, title, body, f"https://cl/{pid}", hood, concessions or [],
-         datetime.now(timezone.utc) if delisted else None),
+         datetime.now(timezone.utc) if delisted else None, repost_group),
     )
 
 
@@ -178,3 +179,21 @@ def test_concession_stats_overall_and_per_hood(db):
     assert (by_hood[h[0]]["total"], by_hood[h[0]]["with_concession"]) == (2, 1)
     assert by_hood[h[0]]["rate"] == 0.5
     assert by_hood[h[1]]["rate"] == 1.0
+
+
+@pytest.mark.db
+def test_concession_stats_collapses_repost_group_to_one_unit(db):
+    """A farm reposting one concession'd unit 3x must count as ONE
+    with-concession unit, not 3 — matching every other rate/median in this
+    file (comps.dedupe_units_sql)."""
+    import uuid
+    h = db.execute("SELECT id FROM neighborhoods ORDER BY id LIMIT 1").fetchone()[0]
+    g = uuid.uuid4()
+    for i in range(3):
+        _ins(db, 10 + i, h, concessions=["month_free"], repost_group=g)
+    _ins(db, 20, h, concessions=[])          # distinct, ungrouped unit, no concession
+    db.commit()
+
+    r = client.get("/api/stats/concessions").json()
+    assert r["total"] == 2 and r["with_concession"] == 1   # not 4 / 3
+    assert r["overall_rate"] == 0.5

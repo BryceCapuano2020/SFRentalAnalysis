@@ -1296,18 +1296,26 @@ def listings_geo(conn: psycopg.Connection, *, beds: int | None,
 
 
 def concession_stats(conn: psycopg.Connection) -> dict:
-    """Concession rate over active listings: overall + per neighborhood."""
+    """Concession rate over active listings, ONE ROW PER PHYSICAL UNIT
+    (comps.dedupe_units_sql) — a repost farm's dupes must not inflate the
+    concession count/rate any more than any other rate in this file. A unit
+    counts as "with concession" if ANY repost in its group carries one
+    (bool_or)."""
+    dedup_sql = comps.dedupe_units_sql(
+        "delisted_at IS NULL AND hidden_at IS NULL",
+        extra_select="bool_or(cardinality(concessions) > 0) AS has_concession")
     tot, wc = conn.execute(
-        "SELECT count(*), count(*) FILTER (WHERE cardinality(concessions) > 0) "
-        "FROM listings WHERE delisted_at IS NULL AND hidden_at IS NULL"
+        f"""
+        SELECT count(*), count(*) FILTER (WHERE has_concession)
+        FROM ({dedup_sql}) deduped
+        """
     ).fetchone()
     rows = conn.execute(
-        """
+        f"""
         SELECT n.id, n.name, count(*) AS total,
-               count(*) FILTER (WHERE cardinality(l.concessions) > 0) AS wc
-        FROM listings l
-        JOIN neighborhoods n ON n.id = l.neighborhood_id
-        WHERE l.delisted_at IS NULL AND l.hidden_at IS NULL
+               count(*) FILTER (WHERE d.has_concession) AS wc
+        FROM ({dedup_sql}) d
+        JOIN neighborhoods n ON n.id = d.neighborhood_id
         GROUP BY n.id, n.name
         ORDER BY n.name
         """
