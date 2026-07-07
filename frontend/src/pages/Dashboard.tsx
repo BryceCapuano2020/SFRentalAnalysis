@@ -10,6 +10,7 @@ import { MarketPulse } from '../components/MarketPulse';
 import { NegotiationClimate } from '../components/NegotiationClimate';
 import { NeighborhoodTable } from '../components/NeighborhoodTable';
 import { ScamDefense } from '../components/ScamDefense';
+import { ScamHero } from '../components/ScamHero';
 import { KpiSkeleton } from '../components/Skeleton';
 import { AsyncState, Card, Stat } from '../components/ui';
 import {
@@ -61,7 +62,7 @@ export function Dashboard() {
   const priceCuts = usePriceCuts(filters.window);
 
   const bedsFiltered = filters.beds !== undefined;
-  const scamPct = scam.data ? fmtPct(scam.data.overall_rate) : '—';
+  const scamPct = scam.data ? fmtPct(scam.data.overall_rate) : null;
   // Honest counterweight to the headline: of what we DO pass, how much still
   // slips through and gets caught later (backend gate_accuracy's M1 rate).
   const escapeRate = gateAccuracy.data?.m1_escape_rate ?? null;
@@ -121,29 +122,11 @@ export function Dashboard() {
 
       <FilterBar />
 
-      <div className="scam-hero">
-        <AsyncState
-          isLoading={scam.isLoading}
-          isError={scam.isError}
-          skeleton="block"
-          skeletonProps={{ height: 58 }}
-        >
-          {scam.data && (
-            <>
-              <h2 className="scam-hero-lead">
-                <span className="scam-hero-figure">{scamPct}</span> of new
-                Craigslist SF listings are scams — we filter them out before
-                they reach you.
-              </h2>
-              <p className="scam-hero-caveat">
-                {escapeOneInN != null
-                  ? `Honest disclosure: about 1 in ${escapeOneInN} listings we pass still gets flagged later — always verify in person, never wire money.`
-                  : 'Always verify in person, never wire money.'}
-              </p>
-            </>
-          )}
-        </AsyncState>
-      </div>
+      <ScamHero
+        scamPct={scamPct}
+        isLoading={scam.isLoading}
+        escapeOneInN={escapeOneInN}
+      />
 
       <section className="section section-first">
         <div className="section-head">

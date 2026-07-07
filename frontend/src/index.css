@@ -384,6 +384,11 @@ input:focus {
   color: var(--warn);
   margin-right: 2px;
 }
+.scam-hero-figure-skel {
+  display: inline-block;
+  vertical-align: middle;
+  margin-right: 2px;
+}
 .scam-hero-caveat {
   margin: 0;
   font-size: 13px;
