@@ -88,13 +88,16 @@ export function trendOption(res: TrendsResponse): EChartsOption {
   };
 }
 
-// Rent by bedrooms: median rent per bed count with a floating p25–p75 range,
-// echoing the rent-trend chart's median+band aesthetic. The band is a
-// transparent base bar (lifts to p25) + a translucent (p75−p25) bar stacked
-// on top; the median rides as a flat tick across the same bar column.
+// Rent per bedroom: median rent-per-bed with a floating p25–p75 range,
+// echoing the rent-trend chart's median+band aesthetic. Studios (beds=0)
+// aren't divided and show raw whole-unit rent. The band is a transparent
+// base bar (lifts to p25) + a translucent (p75−p25) bar stacked on top;
+// the median rides as a flat tick across the same bar column.
 export function rentByBedsOption(res: RentByBedsResponse): EChartsOption {
   const rows = [...res.rows].sort((a, b) => a.beds - b.beds);
   const color = PALETTE[0];
+  // Studios (beds=0) can't be divided — kept as their own whole-unit category.
+  const perBed = (v: number, beds: number) => (beds > 0 ? v / beds : v);
   return {
     grid: { left: 12, right: 12, top: 16, bottom: 24, containLabel: true },
     tooltip: {
@@ -102,9 +105,9 @@ export function rentByBedsOption(res: RentByBedsResponse): EChartsOption {
       axisPointer: { type: 'shadow' },
       formatter: (p: unknown) => {
         const r = rows[(p as { dataIndex: number }[])[0].dataIndex];
-        return `${bedsLabel(r.beds)}<br/><b>${fmtUsd(r.median)}</b> median<br/>${fmtUsd(
-          r.p25,
-        )}–${fmtUsd(r.p75)} · n=${r.count}`;
+        return `${bedsLabel(r.beds)}<br/><b>${fmtUsd(perBed(r.median, r.beds))}</b>${
+          r.beds > 0 ? ' /BR' : ''
+        } median<br/>${fmtUsd(perBed(r.p25, r.beds))}–${fmtUsd(perBed(r.p75, r.beds))} · n=${r.count}`;
       },
     },
     xAxis: { type: 'category', data: rows.map((r) => bedsLabel(r.beds)) },
@@ -114,7 +117,7 @@ export function rentByBedsOption(res: RentByBedsResponse): EChartsOption {
       {
         type: 'bar',
         stack: 'iqr',
-        data: rows.map((r) => r.p25),
+        data: rows.map((r) => perBed(r.p25, r.beds)),
         itemStyle: { color: 'transparent' },
         silent: true,
         tooltip: { show: false },
@@ -124,7 +127,7 @@ export function rentByBedsOption(res: RentByBedsResponse): EChartsOption {
       {
         type: 'bar',
         stack: 'iqr',
-        data: rows.map((r) => r.p75 - r.p25),
+        data: rows.map((r) => perBed(r.p75, r.beds) - perBed(r.p25, r.beds)),
         itemStyle: { color, opacity: 0.18, borderRadius: 2 },
         barMaxWidth: BAR_MAX_WIDTH,
       },
@@ -132,7 +135,7 @@ export function rentByBedsOption(res: RentByBedsResponse): EChartsOption {
       // only, no connecting line), echoing the trend chart's median markers.
       {
         type: 'line',
-        data: rows.map((r) => r.median),
+        data: rows.map((r) => perBed(r.median, r.beds)),
         symbol: 'rect',
         symbolSize: [BAR_MAX_WIDTH, 3],
         lineStyle: { opacity: 0 },

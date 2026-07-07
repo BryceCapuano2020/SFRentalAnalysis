@@ -260,11 +260,11 @@ export function Dashboard() {
           </Card>
 
           <Card
-            title="Rent by bedrooms"
+            title="Rent per bedroom"
             sub={
               filters.beds !== undefined
-                ? 'median · p25–p75 · all beds'
-                : 'median · p25–p75'
+                ? 'per BR · median · p25–p75 · all beds'
+                : 'per BR · median · p25–p75'
             }
             span={4}
           >
@@ -279,7 +279,7 @@ export function Dashboard() {
                 <Chart
                   option={rentByBedsChartOption}
                   height={300}
-                  ariaLabel="Median rent per bedroom count with p25–p75 range"
+                  ariaLabel="Median rent per bedroom (rent ÷ beds) by bed count, with p25–p75 range"
                 />
               )}
             </AsyncState>
