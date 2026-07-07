@@ -12,7 +12,7 @@ export const PALETTE = [
   '#2e5077', // navy-slate
   '#8a8635', // olive
   '#6b4e71', // plum
-  '#c19a3d', // ochre
+  '#a3801f', // ochre (darkened for 3:1 graphical-object contrast vs white)
 ];
 
 const MONO = "'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace";

@@ -4,6 +4,9 @@
   --surface: #ffffff;
   --border: #e2e4e0;
   --border-strong: #c9cdc7;
+  /* 3.93:1 vs --surface (#fff) — WCAG 1.4.11 non-text (>=3:1) for
+     select/input boundaries; --border-strong stays decorative-only. */
+  --border-input: #7d827a;
 
   /* Ink */
   --ink: #1a211c;
@@ -221,7 +224,7 @@ select,
 input {
   background: var(--surface);
   color: var(--ink);
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-input);
   border-radius: var(--radius);
   padding: 6px 9px;
   font-size: 13px;
@@ -506,8 +509,10 @@ tbody tr:hover {
 .delta-down { color: var(--neg); }
 
 /* Fair-price gauge cell: muted red notably over market (default ink otherwise —
-   below-market is neutral data, not a discount endorsement). */
-.vs-over { color: #c2695f; }
+   below-market is neutral data, not a discount endorsement).
+   4.70:1 vs white — WCAG AA text; kept lighter/warmer than --neg (5.97:1)
+   so a hard negative delta still reads as more severe. */
+.vs-over { color: #bb5445; }
 
 /* Price-drop cell: pine — a motivated-landlord signal. */
 .price-cut { color: var(--pine); }
@@ -920,7 +925,8 @@ tbody tr:hover {
 
 .mock-banner {
   background: rgba(154, 106, 27, 0.1);
-  color: var(--warn);
+  /* 5.60:1 vs the tinted bg — --warn (4.16:1) fails AA at this bold 11px size. */
+  color: #835613;
   border: 1px solid rgba(154, 106, 27, 0.3);
   border-radius: var(--radius);
   padding: 3px 9px;
@@ -993,7 +999,7 @@ tbody tr:hover {
 .input-prefix {
   display: inline-flex;
   align-items: center;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-input);
   border-radius: var(--radius);
   background: var(--surface);
   overflow: hidden;
