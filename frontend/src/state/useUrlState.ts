@@ -10,7 +10,7 @@ import { useSearchParams } from 'react-router-dom';
 export function useUrlState<T>(
   parse: (params: URLSearchParams) => T,
   serialize: (patch: Partial<T>, current: T, params: URLSearchParams) => URLSearchParams,
-): [T, (patch: Partial<T>) => void] {
+): [T, (patch: Partial<T>, opts?: { replace?: boolean }) => void] {
   const [params, setParams] = useSearchParams();
   const state = useMemo(() => parse(params), [params, parse]);
 
@@ -28,10 +28,13 @@ export function useUrlState<T>(
   const setParamsRef = useRef(setParams);
   setParamsRef.current = setParams;
 
-  const update = useCallback((patch: Partial<T>) => {
+  // Filter/sort tweaks default to `replace` so rapid edits don't spam history;
+  // discrete navigations (pagination) pass `{ replace: false }` to push instead,
+  // so Back steps through pages one at a time.
+  const update = useCallback((patch: Partial<T>, opts?: { replace?: boolean }) => {
     setParamsRef.current(
       (prev) => serializeRef.current(patch, parseRef.current(prev), prev),
-      { replace: true },
+      { replace: opts?.replace ?? true },
     );
   }, []);
   return [state, update];

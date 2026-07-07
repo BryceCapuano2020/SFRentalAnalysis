@@ -4,7 +4,7 @@
 // confirmed rental — some listings expire or get pulled. Filter state (hood /
 // beds / page) lives in the URL so reloads and deep links restore the view.
 
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useDelistedListings, useNeighborhoods } from '../api/queries';
 import { AsyncState } from '../components/ui';
@@ -63,8 +63,14 @@ export function Gone() {
     return hoods.some((h) => h.id === hoodRaw) ? hoodRaw : undefined;
   }, [hoodRaw, hoods]);
 
-  // Merge a patch into the URL; any filter change resets to page 1.
-  const update = (patch: Record<string, number | undefined>) => {
+  // Merge a patch into the URL; any filter change resets to page 1. Filter
+  // tweaks default to `replace` (no history spam while adjusting); pagination
+  // passes `{ replace: false }` to push, so Back steps through pages one at a
+  // time instead of exiting the archive.
+  const update = (
+    patch: Record<string, number | undefined>,
+    opts?: { replace?: boolean },
+  ) => {
     setParams(
       (prev) => {
         const next = new URLSearchParams(prev);
@@ -75,7 +81,7 @@ export function Gone() {
         if (!('page' in patch)) next.delete('page');
         return next;
       },
-      { replace: true },
+      { replace: opts?.replace ?? true },
     );
   };
 
@@ -88,6 +94,14 @@ export function Gone() {
 
   const rows = data?.data ?? EMPTY_ROWS;
   const totalPages = data ? Math.max(1, Math.ceil(data.total / PAGE_SIZE)) : 1;
+
+  // Same out-of-range-page dead-end guard as Listings: a stale/hand-edited
+  // `?page=` beyond the real total must clamp back to the last valid page
+  // rather than show a contentless empty state under a nonzero total.
+  useEffect(() => {
+    if (data && page > totalPages) update({ page: totalPages });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, page, totalPages]);
 
   // Summary computed over the loaded page only — labeled "· this page" so the
   // scope is honest (no extra fetch to aggregate the full archive).
@@ -279,7 +293,10 @@ export function Gone() {
               ))}
             </div>
             <div className="pagination">
-              <button disabled={page <= 1} onClick={() => update({ page: page - 1 })}>
+              <button
+                disabled={page <= 1}
+                onClick={() => update({ page: page - 1 }, { replace: false })}
+              >
                 Prev
               </button>
               <span className="count">
@@ -287,7 +304,7 @@ export function Gone() {
               </span>
               <button
                 disabled={page >= totalPages}
-                onClick={() => update({ page: page + 1 })}
+                onClick={() => update({ page: page + 1 }, { replace: false })}
               >
                 Next
               </button>

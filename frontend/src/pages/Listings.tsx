@@ -161,6 +161,15 @@ export function Listings() {
 
   const totalPages = data ? Math.max(1, Math.ceil(data.total / PAGE_SIZE)) : 1;
 
+  // A stale/out-of-range `page` (old bookmark, hand-edited `?page=9999`) would
+  // otherwise dead-end on a contentless empty state with no way back, while the
+  // header still reports the real total — clamp to the last valid page once
+  // it's known. Replace (not push) so this correction doesn't itself become a
+  // Back-button stop.
+  useEffect(() => {
+    if (data && filters.page > totalPages) update({ page: totalPages });
+  }, [data, filters.page, totalPages, update]);
+
   return (
     <div>
       <h1 className="page-title">Listings</h1>
@@ -438,7 +447,7 @@ export function Listings() {
               <div className="pagination">
                 <button
                   disabled={filters.page <= 1}
-                  onClick={() => update({ page: filters.page - 1 })}
+                  onClick={() => update({ page: filters.page - 1 }, { replace: false })}
                 >
                   Prev
                 </button>
@@ -447,7 +456,7 @@ export function Listings() {
                 </span>
                 <button
                   disabled={filters.page >= totalPages}
-                  onClick={() => update({ page: filters.page + 1 })}
+                  onClick={() => update({ page: filters.page + 1 }, { replace: false })}
                 >
                   Next
                 </button>
