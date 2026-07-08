@@ -88,7 +88,7 @@ export function trendOption(res: TrendsResponse): EChartsOption {
     },
     // boundaryGap centers a lone point instead of pinning it to the left edge.
     xAxis: { type: 'category', data: days, boundaryGap: single },
-    yAxis: { type: 'value', axisLabel: { formatter: (v: number) => fmtUsd(v) } },
+    yAxis: { type: 'value', axisLabel: { formatter: (v: number) => fmtUsdK(v) } },
     series,
   };
 }
@@ -367,10 +367,13 @@ export function budgetHoodOption(
     xAxis: {
       type: 'value',
       max: 1,
-      // hideOverlap drops colliding % ticks at narrow widths (no "40%60%80%").
+      // Fixed interval (0/50/100%) so the 0% baseline always renders — ECharts'
+      // auto-thinning was dropping it unpredictably at narrow widths. The
+      // ~60px plot width at 320px (grid gutters are fixed for label space)
+      // can't fit a finer 25%-step set without collision, so 3 ticks it is.
+      interval: 0.5,
       axisLabel: {
         formatter: (v: number) => `${Math.round(v * 100)}%`,
-        hideOverlap: true,
       },
     },
     yAxis: {
