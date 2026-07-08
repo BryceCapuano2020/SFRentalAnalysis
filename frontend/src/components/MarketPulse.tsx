@@ -36,7 +36,7 @@ export function MarketPulse() {
       <div className="grid">
         <Card
           title="What's normal for your size"
-          sub="price percentiles · p10–p90 band, p25·median·p75 marks"
+          sub="price percentiles · p10–p90 band, p25·median·p75 marks · SF-wide"
           span={8}
         >
           <AsyncState
@@ -50,7 +50,7 @@ export function MarketPulse() {
           </AsyncState>
         </Card>
 
-        <Card title="Supply flow" sub="new vs delisted · last 14 days" span={4}>
+        <Card title="Supply flow" sub="new vs delisted · last 14 days · SF-wide" span={4}>
           <AsyncState
             isLoading={market.isLoading}
             isError={market.isError}
@@ -89,7 +89,7 @@ export function MarketPulse() {
       <div className="grid">
         <Card
           title="Amenity premiums"
-          sub="median price · with vs without, beds-standardized"
+          sub="median price · with vs without, beds-standardized · SF-wide"
           span={12}
         >
           <AsyncState
