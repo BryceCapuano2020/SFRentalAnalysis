@@ -5,7 +5,7 @@
 
 export function Methodology() {
   return (
-    <div>
+    <div className="prose">
       <div className="eyebrow">Methodology</div>
       <h1 className="page-title">What this data is — and isn&apos;t</h1>
       <p className="page-desc">

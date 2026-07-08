@@ -1062,6 +1062,13 @@ tbody tr:hover {
   margin-bottom: 16px;
 }
 
+/* Prose pages (Methodology/Terms/Privacy) — cap paragraph width to a
+   readable line length. Scoped to .prose so dashboard/data pages (whose
+   .section can contain ScamHero/NegotiationClimate <p> copy) are untouched. */
+.prose p {
+  max-width: 680px;
+}
+
 /* Rent ladder: shared p10–p90 domain so bands compare directly across sizes. */
 .ladder {
   display: flex;
@@ -1469,6 +1476,15 @@ tbody tr:hover {
   /* p10/p90 labels triple-collide on the narrow rows — keep only the median. */
   .lt-end {
     display: none;
+  }
+  /* Budget quick-pick: label + 4 preset buttons no longer fit one row at
+     320-375px (buttons need ~295px, row has ~223-278px). Stack label above
+     the segmented control so the buttons get the full content width instead
+     of being cropped by .segmented's overflow:hidden. */
+  .field-presets {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
   }
 }
 

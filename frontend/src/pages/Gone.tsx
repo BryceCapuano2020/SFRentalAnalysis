@@ -269,6 +269,18 @@ export function Gone() {
                   </Link>
                   <div className="lc-price mono">{fmtUsd(l.final_price)}</div>
                   <div className="lc-meta">
+                    {showDelta && l.total_cut_pct != null && (
+                      <>
+                        <span
+                          className={
+                            l.total_cut_pct < 0 ? 'delta-cut' : ''
+                          }
+                        >
+                          {fmtSignedPct(l.total_cut_pct)}
+                        </span>
+                        {' · '}
+                      </>
+                    )}
                     {l.days_on_market == null ? (
                       '—'
                     ) : isSameCycle(l.days_on_market) ? (

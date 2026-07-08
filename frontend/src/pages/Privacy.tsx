@@ -3,7 +3,7 @@
 
 export function Privacy() {
   return (
-    <div>
+    <div className="prose">
       <div className="eyebrow">Privacy</div>
       <h1 className="page-title">Privacy</h1>
       <p className="page-desc">

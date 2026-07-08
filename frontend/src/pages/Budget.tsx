@@ -114,7 +114,7 @@ export function Budget() {
             />
           </div>
         </div>
-        <div className="field">
+        <div className="field field-presets">
           <label>Quick pick</label>
           <div className="segmented" role="group" aria-label="Budget presets">
             {BUDGET_PRESETS.map((p) => (

@@ -2,7 +2,7 @@
 
 export function Terms() {
   return (
-    <div>
+    <div className="prose">
       <div className="eyebrow">Terms</div>
       <h1 className="page-title">Terms of use</h1>
       <p className="page-desc">
