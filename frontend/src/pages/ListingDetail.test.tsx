@@ -59,6 +59,45 @@ const detail: Detail = {
   post_mortem: null,
 };
 
+// Post-mortem path: the delisted render branch (Header's "Delisted" badge +
+// "← Gone" back-link + PostMortemBanner) must actually be exercised, not just
+// coded — mirrors the active-case fixture above with lifecycle/post_mortem set.
+describe('ListingDetail delisted / post-mortem', () => {
+  it('renders the delisted status, Gone back-link, and post-mortem banner', () => {
+    const delistedDetail: Detail = {
+      ...detail,
+      listing: { ...listing, delisted_at: '2026-06-30T09:00:00Z', final_price: 4000, total_cut_pct: -0.05 },
+      lifecycle: {
+        ...detail.lifecycle,
+        last_seen: '2026-06-30T09:00:00Z',
+        delisted_at: '2026-06-30T09:00:00Z',
+        status: 'delisted',
+      },
+      post_mortem: {
+        final_price: 4000,
+        initial_price: 4200,
+        total_cut_pct: -0.05,
+        days_tracked: 14,
+      },
+    };
+    useListingDetail.mockReturnValue({ data: delistedDetail, isLoading: false, isError: false });
+    render(
+      <MemoryRouter initialEntries={['/listing/777']}>
+        <Routes>
+          <Route path="/listing/:id" element={<ListingDetail />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(screen.getByText('Delisted')).toBeTruthy();
+    const backLink = screen.getByRole('link', { name: '← Gone' });
+    expect(backLink.getAttribute('href')).toBe('/gone');
+    const banner = screen.getByText('Post-mortem').closest('div');
+    expect(banner?.textContent).toContain('14d');
+    expect(banner?.textContent).toContain('$4,000');
+    expect(banner?.textContent).toContain('−5%');
+  });
+});
+
 describe('ListingDetail title attribution', () => {
   it('frames the quoted title as sourced from the original Craigslist post', () => {
     useListingDetail.mockReturnValue({ data: detail, isLoading: false, isError: false });

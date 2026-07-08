@@ -755,6 +755,9 @@ function buildListings(): DetailListing[] {
 function buildDetail(id: number): ListingDetail | null {
   const l = buildListings().find((r) => r.cl_post_id === id);
   if (!l) return null;
+  // Same id must render delisted here iff it's in the Gone archive — buildDelisted
+  // is the single source of truth for delisted status (no independent coin flip).
+  const delisted = buildDelisted().find((r) => r.cl_post_id === id) ?? null;
 
   const first = l.group_first_seen;
   const dom = l.days_on_market ?? daysSinceIso(first);
@@ -781,16 +784,29 @@ function buildDetail(id: number): ListingDetail | null {
   };
 
   // Repost group: synthesize members spanning the group's life when reposted.
-  const repost_group = l.repost_count >= 2 ? buildGroup(l) : null;
+  const repost_group =
+    l.repost_count >= 2 ? buildGroup(l, delisted?.delisted_at ?? null) : null;
 
   const lifecycle: ListingDetail['lifecycle'] = {
     posted_at: l.posted_at,
     first_seen: l.first_seen,
-    last_seen: l.first_seen,
-    delisted_at: null,
+    last_seen: delisted?.delisted_at ?? l.first_seen,
+    delisted_at: delisted?.delisted_at ?? null,
     days_on_market: dom,
-    status: 'active',
+    status: delisted ? 'delisted' : 'active',
   };
+
+  const post_mortem: ListingDetail['post_mortem'] = delisted
+    ? {
+        final_price: delisted.final_price,
+        initial_price:
+          delisted.total_cut_pct != null && delisted.final_price != null
+            ? Math.round(delisted.final_price / (1 + delisted.total_cut_pct))
+            : delisted.final_price,
+        total_cut_pct: delisted.total_cut_pct,
+        days_tracked: dom,
+      }
+    : null;
 
   // Timeline: a single flat point unless the row carries a cut, in which case
   // synthesize initial→final so the multi-point chart branch is exercisable.
@@ -808,11 +824,16 @@ function buildDetail(id: number): ListingDetail | null {
     comps,
     repost_group,
     lifecycle,
-    post_mortem: null,
+    post_mortem,
   };
 }
 
-function buildGroup(l: DetailListing): ListingDetail['repost_group'] {
+// selfDelistedAt: the viewed listing's own delisted_at (null = still active) —
+// keeps the chain's "this listing" row consistent with the page's own status.
+function buildGroup(
+  l: DetailListing,
+  selfDelistedAt: string | null,
+): ListingDetail['repost_group'] {
   const size = l.repost_count;
   const startDays = daysSinceIso(l.group_first_seen);
   const members = Array.from({ length: size }, (_, i) => {
@@ -823,7 +844,9 @@ function buildGroup(l: DetailListing): ListingDetail['repost_group'] {
       title: isSelf ? l.title : `${l.title} (relist ${i + 1})`,
       price: l.price,
       first_seen: isoDay(seenDaysAgo) + 'T12:00:00Z',
-      delisted_at: isSelf ? null : isoDay(Math.max(0, seenDaysAgo - 3)) + 'T12:00:00Z',
+      delisted_at: isSelf
+        ? selfDelistedAt
+        : isoDay(Math.max(0, seenDaysAgo - 3)) + 'T12:00:00Z',
       is_self: isSelf,
     };
   });
