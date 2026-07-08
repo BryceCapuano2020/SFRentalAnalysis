@@ -74,6 +74,7 @@ export function NegotiationClimate() {
             isEmpty={!d?.time_to_delist.by_hood.length}
             emptyMessage={`${SINCE_LAUNCH} — time-to-delist fills in as listings leave the market. Check back soon.`}
             skeleton="chart"
+            skeletonProps={{ height: 340 }}
           >
             {d && <DelistByHood rows={d.time_to_delist.by_hood} />}
           </AsyncState>

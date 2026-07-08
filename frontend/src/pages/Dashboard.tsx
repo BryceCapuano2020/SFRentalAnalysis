@@ -245,9 +245,10 @@ export function Dashboard() {
             <AsyncState
               isLoading={stats.isLoading}
               isError={stats.isError}
+              isEmpty={!stats.data?.length}
               skeleton="table"
-              // ~all SF neighborhoods carrying active listings today (of 41 total).
-              skeletonProps={{ rows: 32 }}
+              // Neighborhoods carrying active listings today (of 41 total).
+              skeletonProps={{ rows: 16 }}
             >
               {stats.data && (
                 <NeighborhoodTable

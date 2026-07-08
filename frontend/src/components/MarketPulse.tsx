@@ -44,6 +44,7 @@ export function MarketPulse() {
             isError={market.isError}
             isEmpty={!d?.by_beds.length}
             skeleton="chart"
+            skeletonProps={{ height: 360 }}
           >
             {d && <RentLadder buckets={d.by_beds} />}
           </AsyncState>
@@ -69,13 +70,21 @@ export function MarketPulse() {
         </Card>
       </div>
 
-      {d && (
-        <>
-          <DealsFlags amenities={d.amenities} reposted={d.reposted_share} />
+      <AsyncState
+        isLoading={market.isLoading}
+        isError={market.isError}
+        isEmpty={!d}
+        skeleton="block"
+        skeletonProps={{ height: 158 }}
+      >
+        {d && (
+          <>
+            <DealsFlags amenities={d.amenities} reposted={d.reposted_share} />
 
-          <Coverage coverage={d.coverage} />
-        </>
-      )}
+            <Coverage coverage={d.coverage} />
+          </>
+        )}
+      </AsyncState>
 
       <div className="grid">
         <Card
