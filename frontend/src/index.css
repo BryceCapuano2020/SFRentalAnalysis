@@ -191,10 +191,24 @@ a:hover {
 }
 
 .content {
+  flex: 1;
+  min-height: 0;
   padding: 24px 24px 48px;
   max-width: 1500px;
   width: 100%;
   margin: 0 auto;
+}
+
+/* Route-chunk loading state: reserve a full viewport so the footer stays
+   below the fold while the chunk loads instead of sitting near the top,
+   then jumping down (visible → gone) once the real page mounts — that
+   visible-to-off-screen jump is what the layout-shift score picks up. */
+.page-fallback {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--dim);
 }
 
 /* Filter bar — toolbar row, not a boxed card. */

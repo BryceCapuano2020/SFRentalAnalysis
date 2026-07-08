@@ -21,10 +21,10 @@ const Privacy = lazy(() => import('./pages/Privacy').then((m) => ({ default: m.P
 
 // Minimal, dependency-free placeholder shown while a page chunk loads.
 // Layout (chrome) renders eagerly; only the routed content suspends.
+// One-viewport min-height keeps the footer below the fold during the load,
+// so it isn't visible-then-gone when the real page mounts (CLS).
 function PageFallback() {
-  return (
-    <div style={{ padding: '48px 0', textAlign: 'center', color: 'var(--dim)' }}>Loading…</div>
-  );
+  return <div className="page-fallback">Loading…</div>;
 }
 
 function page(element: JSX.Element) {
