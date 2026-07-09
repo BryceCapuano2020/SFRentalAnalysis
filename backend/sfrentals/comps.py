@@ -86,3 +86,54 @@ def citywide_beds_median_cte(min_sample_param: str) -> str:
           WHERE beds IS NOT NULL
           GROUP BY beds
           HAVING count(*) >= %({min_sample_param})s"""
+
+
+def _trimmed_bucket_sql(group_cols: str, min_sample_param: str) -> str:
+    """Shared body for the gate-only trimmed-median CTEs below: same bucket,
+    same sample-size gating, same n/min_price/max_price as the plain
+    hood/citywide CTEs, but ``median`` is WINSORIZED — percentile_cont(0.5)
+    restricted to comps within [p10, p90] of their OWN bucket (``b``) — so
+    one or two scam-low or luxury-high outliers in a thin bucket can't drag
+    the gate's threshold with them. ``b`` computes the [p10, p90] bounds plus
+    the FULL-bucket n/min/max (so trimming never touches sample-size gating);
+    joining it back to the deduped rows lets the outer FILTER take the median
+    over just the trimmed subset. On a bucket right at min_sample, trimming is
+    near a no-op (p10/p90 sit close to the extremes) — no special-casing
+    needed, same as the plain CTEs."""
+    cols = group_cols.split(", ")
+    join_on = " AND ".join(f"d.{c} = b.{c}" for c in cols)
+    null_check = " AND ".join(f"{c} IS NOT NULL" for c in cols)
+    select_cols = ", ".join(f"d.{c}" for c in cols)
+    return f"""SELECT {select_cols},
+                 percentile_cont(0.5) WITHIN GROUP (ORDER BY d.price)
+                   FILTER (WHERE d.price BETWEEN b.p10 AND b.p90) AS median,
+                 max(b.n) AS n, max(b.min_price) AS min_price, max(b.max_price) AS max_price
+          FROM ({deduped_comps_sql()}) d
+          JOIN (
+            SELECT {group_cols},
+                   percentile_cont(0.10) WITHIN GROUP (ORDER BY price) AS p10,
+                   percentile_cont(0.90) WITHIN GROUP (ORDER BY price) AS p90,
+                   count(*) AS n, min(price) AS min_price, max(price) AS max_price
+            FROM ({deduped_comps_sql()}) bd
+            WHERE {null_check}
+            GROUP BY {group_cols}
+            HAVING count(*) >= %({min_sample_param})s
+          ) b ON {join_on}
+          GROUP BY {select_cols}"""
+
+
+def hood_beds_median_cte_trimmed(min_sample_param: str) -> str:
+    """Gate-only counterpart to ``hood_beds_median_cte``: same (neighborhood_id,
+    beds) bucket and gating, trimmed [p10, p90] median (see
+    ``_trimmed_bucket_sql``). Kept as a SEPARATE function rather than a flag on
+    ``hood_beds_median_cte`` — that CTE also backs the display layer's
+    vs_market read (api/queries.py), which must keep showing the plain median
+    as user-facing market rent; only the gate's own threshold gets trimmed."""
+    return _trimmed_bucket_sql("neighborhood_id, beds", min_sample_param)
+
+
+def citywide_beds_median_cte_trimmed(min_sample_param: str) -> str:
+    """Gate-only counterpart to ``citywide_beds_median_cte`` — see
+    ``hood_beds_median_cte_trimmed`` for why it's a separate function rather
+    than a flag on the shared, display-consumed one."""
+    return _trimmed_bucket_sql("beds", min_sample_param)

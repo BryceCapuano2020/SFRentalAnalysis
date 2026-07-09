@@ -14,16 +14,33 @@ from .lifecycle import hide_listings
 
 def _bucket_median(conn: psycopg.Connection, beds: int, min_sample: int,
                    neighborhood_id: int | None = None) -> int | None:
-    """Median active priced rent for a beds bucket (optionally scoped to a
-    neighborhood), or None below min_sample. Built over
+    """WINSORIZED median active priced rent for a beds bucket (optionally
+    scoped to a neighborhood), or None below min_sample. Built over
     ``comps.deduped_comps_sql`` (repost groups collapsed first) so min_sample
     counts distinct physical units, not raw rows — shared active/priced/dedup
-    basis for both comp tiers so the hood and citywide medians agree."""
-    scope = "" if neighborhood_id is None else "neighborhood_id = %s AND "
-    params = [beds] if neighborhood_id is None else [neighborhood_id, beds]
+    basis for both comp tiers so the hood and citywide medians agree. Median
+    is taken over comps within [p10, p90] of the bucket (``bounds``) rather
+    than the plain median: a scam-gate median must resist a thin bucket being
+    poisoned low by scam outliers or dragged high by luxury ones, same
+    rationale as ``comps.hood_beds_median_cte_trimmed``. min_sample gating
+    (``bounds.n``) stays the FULL bucket count, unaffected by trimming."""
+    scope = "" if neighborhood_id is None else "neighborhood_id = %(nid)s AND "
+    params = {"beds": beds} if neighborhood_id is None else {"nid": neighborhood_id, "beds": beds}
+    dedup = comps.deduped_comps_sql(f"{scope}beds = %(beds)s")
     row = conn.execute(
-        f"SELECT {comps.MEDIAN_PRICE_SQL}, count(*) "
-        f"FROM ({comps.deduped_comps_sql(f'{scope}beds = %s')}) deduped",
+        f"""
+        WITH bucket AS ({dedup}),
+        bounds AS (
+          SELECT percentile_cont(0.10) WITHIN GROUP (ORDER BY price) AS p10,
+                 percentile_cont(0.90) WITHIN GROUP (ORDER BY price) AS p90,
+                 count(*) AS n
+          FROM bucket
+        )
+        SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY bucket.price)
+                 FILTER (WHERE bucket.price BETWEEN bounds.p10 AND bounds.p90),
+               max(bounds.n)
+        FROM bucket, bounds
+        """,
         params,
     ).fetchone()
     if not row or row[0] is None or row[1] < min_sample:
@@ -59,14 +76,15 @@ def regate_below_market(conn: psycopg.Connection) -> list[int]:
     re-judged once trustworthy comps exist. Run each cycle to catch those.
 
     Hidden (not delisted) so retro scams never masquerade as organic delistings.
-    Median is computed per-bucket over all active priced comps, self included:
-    with >= COMP_MIN_SAMPLE comps a single scam-priced outlier barely moves the
-    median, so it is still caught by the reject factor (matches ``comp_median``
-    / the ``comps`` CTE in api/queries.py — all three share the ``comps`` module's
-    active/priced predicate and median expression, or its grouped CTE)."""
+    Median is computed per-bucket over all active priced comps, self included,
+    WINSORIZED to [p10, p90] of the bucket (``comps.hood_beds_median_cte_trimmed``)
+    so a thin bucket a scam listing just landed in can't drag its own gate
+    threshold down with it — the reject factor still applies on top (matches
+    ``comp_median``, and ``sweep._band_candidates`` uses the same trimmed CTE
+    for its below-market band so the two stay consistent)."""
     rows = conn.execute(
         f"""
-        WITH comps AS ({comps.hood_beds_median_cte('comp_min')})
+        WITH comps AS ({comps.hood_beds_median_cte_trimmed('comp_min')})
         SELECT l.cl_post_id
         FROM listings l JOIN comps c
           ON l.neighborhood_id = c.neighborhood_id AND l.beds = c.beds

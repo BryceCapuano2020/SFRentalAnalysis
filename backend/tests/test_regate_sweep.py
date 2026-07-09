@@ -104,6 +104,28 @@ def test_extreme_tier_goes_to_autohide_not_llm(db):
     assert persist.regate_below_market(db) == [99]
 
 
+def test_regate_below_market_trimmed_median_resists_low_outlier_poisoning(db):
+    # A repost ring seeds the bucket with 6 scam-priced posts spread $700-750
+    # (a MAJORITY of the raw bucket) alongside 6 genuinely-priced units that
+    # happen to share one exact price ($3000 -- a landlord listing several
+    # identical units). The PLAIN median collapses to $750 (the scam
+    # cluster's own top edge), so the ring's next post at $745 looks like
+    # ~99% of "median" and evades the reject factor entirely. The WINSORIZED
+    # [p10, p90] median instead treats the ring's spread-out low prices as
+    # the outliers (excluded by p10), keeps the tied $3000 cluster (all
+    # within [p10, p90]), and lands at $3000. Reject factor (25%) is $750, so
+    # the trimmed median catches $745 (which the collapsed plain median of
+    # $750 would have missed entirely -- 745 is ~99% of THAT median) AND the
+    # whole $700-750 scam cluster it rode in on, in one pass.
+    for i, price in enumerate([700, 710, 720, 730, 740, 750]):
+        _persist(db, mk(pid=i + 1, price=price, beds=1))
+    for i in range(6):
+        _persist(db, mk(pid=50 + i, price=3000, beds=1))
+    _persist(db, mk(pid=99, price=745, beds=1))
+    _ungroup(db)
+    assert sorted(persist.regate_below_market(db)) == [1, 2, 3, 4, 5, 6, 99]
+
+
 def test_citywide_band_selected_when_hood_thin(db):
     # Thin hood_a 2BR bucket (< COMP_MIN_SAMPLE) but a mature citywide 2BR bucket
     # → the citywide band catches a < 50%-of-citywide ask (the incident case).
@@ -132,7 +154,12 @@ def test_seven_day_ttl_skips_recent_review(db):
 def test_cap_and_oldest_first_ordering(db, monkeypatch):
     monkeypatch.setattr(sweep, "settings",
                         dataclasses.replace(sweep.settings, regate_batch_cap=2))
-    for i, price in enumerate([3000, 3200, 2900, 3100]):
+    # A wide, tightly-clustered comp set (not just 4) so the trimmed [p10, p90]
+    # gate median stays anchored near ~3000 even with 3 low-price candidates
+    # sitting in the same bucket -- otherwise their own 1000s would be a large
+    # enough share of a tiny bucket to survive trimming and drag the median
+    # down with them, pulling 91/92/93 out of the below-market band entirely.
+    for i, price in enumerate(range(2900, 3200, 10)):
         _persist(db, mk(pid=i + 1, price=price, beds=1))
     for pid in (91, 92, 93):
         _persist(db, mk(pid=pid, price=1000, beds=1))

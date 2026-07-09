@@ -163,8 +163,9 @@ def _band_candidates(conn: psycopg.Connection) -> list[tuple]:
 
       * below-market band — CURRENT price sits in an ambiguous band, computed
         set-wise against the SAME mature-bucket medians ``regate_below_market``
-        uses (the two must stay consistent — both built from
-        ``comps.hood_beds_median_cte``):
+        uses (the two must stay consistent — both built from the WINSORIZED
+        ``comps.hood_beds_median_cte_trimmed`` / ``citywide_beds_median_cte_trimmed``,
+        not the plain display CTEs):
           - hood band: the neighborhood x beds bucket is mature and price is in
             (REJECT, AMBIGUOUS) x hood median (below REJECT is already the
             extreme-tier auto-hide's job; above AMBIGUOUS is plainly fine).
@@ -183,8 +184,8 @@ def _band_candidates(conn: psycopg.Connection) -> list[tuple]:
         second look, and its verdict is attributable to this source."""
     return conn.execute(
         f"""
-        WITH hood AS ({comps.hood_beds_median_cte('comp_min')}),
-        city AS ({comps.citywide_beds_median_cte('city_min')}),
+        WITH hood AS ({comps.hood_beds_median_cte_trimmed('comp_min')}),
+        city AS ({comps.citywide_beds_median_cte_trimmed('city_min')}),
         body_dup AS (
           SELECT a.cl_post_id AS pid
           FROM listings a
