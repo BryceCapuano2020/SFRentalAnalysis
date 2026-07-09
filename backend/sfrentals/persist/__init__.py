@@ -14,7 +14,8 @@ from .lifecycle import (QUARANTINE_PREFIX, delist, delists_needing_reason,
                         sweep_absent, touch_seen, unhide_listings, upsert_listing)
 from .matviews import refresh_matviews
 from .regate import (comp_median, regate_below_floor, regate_below_market,
-                     regate_below_market_citywide, regate_over_cap)
+                     regate_below_market_citywide, regate_narrative,
+                     regate_over_cap)
 from .runs import (finish_run, previous_null_rates, record_matview_refresh,
                    reconcile_orphaned_runs, recent_statuses, start_run)
 from .scam_corpus import (REPOST_LOOKBACK, backfill_repost_groups,
@@ -38,7 +39,7 @@ __all__ = [
     "repost_group_size", "repost_group_shape", "build_scam_context",
     # regate
     "comp_median", "regate_below_market", "regate_below_market_citywide",
-    "regate_over_cap", "regate_below_floor",
+    "regate_over_cap", "regate_below_floor", "regate_narrative",
     # runs
     "reconcile_orphaned_runs", "start_run", "finish_run",
     "previous_null_rates", "record_matview_refresh", "recent_statuses",

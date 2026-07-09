@@ -868,3 +868,45 @@ def test_regate_below_floor_sql_matches_price_floor(db, beds):
         {"floor_per_bed": rules.GATE_PRICE_FLOOR_PER_BED, "beds": beds},
     ).fetchone()[0]
     assert sql_value == rules.price_floor(beds)
+
+
+# --- regate_narrative: retro-hide already-accepted scam-narrative listings --
+# (comp- and price-independent, DESIGN §5 gap fix -- catches a scam priced AT
+# market that landed before this rule shipped, or was in-place-edited since.
+# Only the REJECT tier is auto-hidden; the softer LLM-review tier and clean
+# listings must stay visible.)
+
+def test_regate_narrative_hides_reject_tier_live_listing(db):
+    _persist(db, mk(pid=1, body="The keys will be sent via FedEx once payment "
+                                "clears; no need to meet in person."))
+    assert persist.regate_narrative(db) == [1]
+    hidden_at, delisted_at = db.execute(
+        "SELECT hidden_at, delisted_at FROM listings WHERE cl_post_id=1"
+    ).fetchone()
+    assert hidden_at is not None and delisted_at is None  # soft-hidden, not delisted
+    assert db.execute(
+        "SELECT hidden_reason FROM listings WHERE cl_post_id=1"
+    ).fetchone()[0] == "scam_narrative"
+    assert db.execute(
+        "SELECT stage, reason_code FROM rejected_listings WHERE cl_post_id=1"
+    ).fetchone() == ("retro", "scam_narrative")
+
+
+def test_regate_narrative_leaves_ambiguous_tell_and_clean_listing_visible(db):
+    _persist(db, mk(pid=1, body="I am an honest and trustworthy landlord "
+                                "looking for a responsible tenant."))
+    _persist(db, mk(pid=2, body="Clean quiet unit, hardwood floors, laundry on site."))
+    assert persist.regate_narrative(db) == []
+    still_visible = db.execute(
+        "SELECT cl_post_id FROM listings WHERE hidden_at IS NULL ORDER BY cl_post_id"
+    ).fetchall()
+    assert still_visible == [(1,), (2,)]
+
+
+def test_run_sweep_counts_narrative_hidden(db):
+    _persist(db, mk(pid=1, body="Please wire the deposit before you view the unit."))
+    res = sweep.run_sweep(db, FakeBackend({}))
+    assert res.narrative_hidden == 1
+    assert db.execute(
+        "SELECT hidden_reason FROM listings WHERE cl_post_id=1"
+    ).fetchone()[0] == "scam_narrative"

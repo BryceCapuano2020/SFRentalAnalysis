@@ -10,8 +10,11 @@ cheapest-first so the expensive LLM never re-reviews a row a cheaper pass hid:
    median; deterministic, free), persist.regate_below_market_citywide (<45% of
    a mature CITYWIDE median, the soft-floor band above the per-bed hard floor;
    deterministic, free), persist.regate_over_cap (over the per-bedroom luxury
-   price ceiling; deterministic, free), and persist.regate_below_floor (under
-   the per-bedroom hard price floor; deterministic, free).
+   price ceiling; deterministic, free), persist.regate_below_floor (under
+   the per-bedroom hard price floor; deterministic, free), and
+   persist.regate_narrative (classic scam narrative/contact tells, comp- and
+   price-independent; deterministic, free — the one pass here that can catch
+   a scam priced AT market).
 2. Scam-ring condemnation  — near-dup siblings of CL-flagged (ground-truth) scams
    (simhash band match; free). A candidate sharing the flagged seed's
    repost_group is shape-tested rather than flat-skipped: a farm-shaped group
@@ -84,6 +87,7 @@ class SweepResult:
     citywide_hidden: int = 0   # extreme-tier deterministic hides (citywide soft-floor band)
     cap_hidden: int = 0        # per-bedroom luxury-cap deterministic hides
     floor_hidden: int = 0      # per-bedroom hard-floor deterministic hides
+    narrative_hidden: int = 0  # scam-narrative/contact-tell deterministic hides
     ring_hidden: int = 0       # CL-flagged near-dup siblings condemned
     llm_reviewed: int = 0      # band candidates sent to the LLM this cycle
     llm_hidden: int = 0        # of those, verdicted scam and hidden
@@ -440,10 +444,12 @@ def run_sweep(conn: psycopg.Connection, backend) -> SweepResult:
     citywide = persist.regate_below_market_citywide(conn)
     cap = persist.regate_over_cap(conn)
     floor = persist.regate_below_floor(conn)
+    narrative = persist.regate_narrative(conn)
     ring = condemn_scam_rings(conn)
     reviewed, llm_hidden, llm_failopen = llm_band_review(conn, backend)
     exonerated = exonerate_hidden(conn)
     return SweepResult(auto_hidden=len(auto), citywide_hidden=len(citywide),
                        cap_hidden=len(cap), floor_hidden=len(floor),
+                       narrative_hidden=len(narrative),
                        ring_hidden=len(ring), llm_reviewed=reviewed, llm_hidden=llm_hidden,
                        llm_failopen=llm_failopen, exonerated=len(exonerated))

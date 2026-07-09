@@ -192,6 +192,16 @@ most are decided by rules.
   - explicit wire-transfer / Zelle-before-viewing / "email me, I'm out of town"
     scam phrase patterns
   - contact-info-in-body funnels to off-platform + no photos
+  - classic scam NARRATIVES, comp- and price-independent (catches a scam
+    priced AT market, which every price-based signal above structurally
+    cannot): keys mailed/shipped/couriered to the renter, renting sight-
+    unseen paired with a payment ask, deposit/first-month wired before any
+    viewing, or a deployed/absentee-landlord story used as the reason
+    payment must be remote (`scam_narrative`, `rules.narrative_scam_signal`).
+    Softer single tells — trust/religious vocab as a selling point, generic
+    "relocated" narrative paired with a contact-only funnel, or an
+    application redirect to an external site/form — defer to the LLM
+    (`scam_narrative_review`) rather than auto-reject.
 - Auto-PASS obvious cleans: price within comp band, photos present, no scam
   keywords, plausible attrs.
 - Everything else → **ambiguous**.
@@ -223,8 +233,10 @@ is disabled and only language/photo signals apply).
 **Second-look sweep** (`sweep.py`, cheapest-first per cycle): (1) extreme-tier
 auto-hide against matured comps (`regate_below_market`), the CITYWIDE
 soft-floor band (`regate_below_market_citywide`, <45% of a mature citywide
-per-bed median), the per-bedroom luxury cap (`regate_over_cap`), and the
-per-bedroom hard floor (`regate_below_floor`); (2) scam-ring condemnation — a near-dup
+per-bed median), the per-bedroom luxury cap (`regate_over_cap`), the
+per-bedroom hard floor (`regate_below_floor`), and the reject-tier scam
+narrative/contact scan (`regate_narrative` — comp- and price-independent, so
+it's the one pass here that catches a scam priced AT market); (2) scam-ring condemnation — a near-dup
 sibling (body simhash Hamming ≤3) of a Craigslist-flagged (ground-truth)
 listing is soft-hidden as `scam_ring_cl`, UNLESS it shares the flagged post's
 `repost_group_id`, in which case the GROUP's shape decides rather than a flat

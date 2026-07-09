@@ -52,7 +52,11 @@ _FREETEXT_ATTR_KEYS = frozenset({
 })
 
 
-def _attrs_text(attrs: dict) -> str:
+def attrs_text(attrs: dict) -> str:
+    """Public: same title+body+attrs wide-text assembly evaluate() uses,
+    exposed for call sites outside this module (persist.regate.regate_narrative)
+    that need to re-run a text-only rule against stored listing columns
+    without reconstructing a full ParsedListing."""
     return "\n".join(v for k, v in attrs.items()
                       if k in _FREETEXT_ATTR_KEYS and isinstance(v, str))
 
@@ -74,7 +78,7 @@ def free_text_excerpt(attrs: dict, max_len: int = ATTRS_EXCERPT_MAX_LEN) -> str:
     fields) for the stage-2 LLM prompt -- the same allowlisted keys the wide-text
     scan above reads, since those fields carry the forged-authority/fee tells a
     title+body-only prompt never saw."""
-    return redact_contact(_attrs_text(attrs))[:max_len]
+    return redact_contact(attrs_text(attrs))[:max_len]
 
 
 # --- Template-noise score (ambiguous "attrs_noise") ---
@@ -118,6 +122,110 @@ _OFFPLATFORM_EVASIVE = re.compile(
 
 # --- Advance-fee keyword (ambiguous "advance_fee_review") ---
 _ADVANCE_FEE = re.compile(r"\b(holding|reservation|processing)\s+(fee|deposit)\b", re.I)
+
+# --- Narrative/contact scam-tell scan (comp-independent, DESIGN §5) ---
+# Classic rental-scam NARRATIVES are high-precision and price-independent --
+# they catch a scam priced AT market, which every price-based rule above
+# structurally cannot. _ABSENT_LANDLORD already hard-rejects the strongest
+# absentee case (out of town/state/country, currently abroad/overseas,
+# god-fearing, missionary, relocated FOR WORK, keys mailed/shipped/sent via
+# mail); the patterns below are the softer/adjacent tells it misses, not a
+# duplicate of it.
+#
+# REJECT tier: near-certain scam-shaped phrasings. Tuned tight -- narrative
+# alone (e.g. bare "relocating") never rejects; the reject patterns require
+# either a courier-specific claim _ABSENT_LANDLORD's mail-only wording misses,
+# or narrative CO-OCCURRING with a payment/remote-access verb within the same
+# sentence ([^.]{0,N} bounds the window so it can't bridge two unrelated
+# sentences).
+_NARRATIVE_KEYS_COURIER = re.compile(
+    r"\bkeys?\s+(?:will\s+be\s+|can\s+be\s+|are\s+being\s+)?"
+    r"(?:mailed|shipped|sent|couriered)\s+(?:to\s+you\s+)?"
+    r"(?:via|by|through)\s+(?:fedex|ups|usps|dhl|courier)\b",
+    re.I,
+)
+_NARRATIVE_SIGHT_UNSEEN = (
+    r"(?:rent(?:ed|ing)?\s+(?:it\s+|the\s+(?:unit|apartment|place)\s+)?sight[- ]unseen|"
+    r"without\s+(?:ever\s+)?(?:seeing|viewing|touring)\s+(?:it|the\s+(?:unit|apartment|place|room))|"
+    r"no\s+need\s+to\s+(?:view|see|tour)\s+(?:it|the\s+(?:unit|apartment|place)))"
+)
+_NARRATIVE_PAYMENT = (
+    r"(?:deposit|first\s+month'?s?\s+rent|send\s+(?:the\s+)?(?:payment|money|funds)|"
+    r"wire\s+(?:the\s+)?(?:deposit|money|funds)|"
+    r"pay(?:ment)?\s+(?:in\s+advance|before\s+(?:you\s+)?(?:see|view|tour))|"
+    r"hold\s+(?:the\s+)?(?:unit|apartment)\s+with\s+(?:a\s+)?(?:deposit|payment))"
+)
+_NARRATIVE_SIGHT_UNSEEN_PAY = re.compile(
+    rf"(?:{_NARRATIVE_SIGHT_UNSEEN}[^.]{{0,120}}{_NARRATIVE_PAYMENT}|"
+    rf"{_NARRATIVE_PAYMENT}[^.]{{0,120}}{_NARRATIVE_SIGHT_UNSEEN})",
+    re.I,
+)
+_NARRATIVE_DEPOSIT_BEFORE_VIEWING = re.compile(
+    r"\b(?:wire|send|pay|venmo|zelle)\s+(?:the\s+|your\s+)?"
+    r"(?:deposit|first\s+month'?s?\s+rent)\s+before\s+(?:you\s+)?"
+    r"(?:see|view|touring|tour|viewing|visiting|the\s+viewing)\b",
+    re.I,
+)
+_NARRATIVE_DEPLOYED = re.compile(
+    r"\b(?:deployed|on\s+deployment|active[-\s]duty|stationed\s+overseas)\b[^.]{0,100}\b"
+    r"(?:can'?t\s+meet|unable\s+to\s+meet|meet\s+in\s+person|"
+    r"wire\s+(?:the\s+)?(?:deposit|money|rent)|send\s+(?:the\s+)?(?:deposit|money|rent)|"
+    r"pay\s+(?:the\s+)?(?:deposit|rent)\s+remotely)\b",
+    re.I,
+)
+_NARRATIVE_REJECT_PATTERNS = (
+    _NARRATIVE_KEYS_COURIER, _NARRATIVE_SIGHT_UNSEEN_PAY,
+    _NARRATIVE_DEPOSIT_BEFORE_VIEWING, _NARRATIVE_DEPLOYED,
+)
+
+# AMBIGUOUS tier: softer single tells, common enough in legit copy (a PM's
+# "trustworthy tenants wanted" screening line, a genuinely relocating owner,
+# a normal application link) that a false reject would be unrecoverable
+# (§6) -- defer to the LLM rather than auto-reject.
+_NARRATIVE_TRUST_SELLING_POINT = re.compile(
+    r"\bi\s*'?\s*am\s+(?:an?\s+)?(?:honest|trustworthy|god[-\s]?fearing|god[-\s]?loving)\b|"
+    r"\b(?:honest|trustworthy)\s+(?:landlord|owner|tenants?)\b|"
+    r"\bgod[-\s]?fearing\b|\bgod[-\s]?loving\b",
+    re.I,
+)
+# Bare "relocating" must NOT flag on its own (a legit "rent-controlled, tenant
+# relocating" listing is common) -- only relocation narrative CO-OCCURRING
+# with a contact-only funnel line reads as the scam-shaped "I'm gone, just
+# contact me" pitch.
+_NARRATIVE_RELOCATED_CONTACT_ONLY = re.compile(
+    r"\brelocat(?:ed|ing)\b[^.]{0,120}\b(?:contact\s+me|text\s+me|email\s+me|reach\s+(?:out\s+to\s+)?me)\b|"
+    r"\b(?:contact\s+me|text\s+me|email\s+me)\b[^.]{0,120}\brelocat(?:ed|ing)\b",
+    re.I,
+)
+_NARRATIVE_APPLICATION_REDIRECT = re.compile(
+    r"\bapply\w*\b[^.]{0,60}\b(?:https?://\S+|www\.\S+|\S+\.(?:com|net|org|co)\b|"
+    r"external\s+(?:site|form|link)|third[-\s]?party\s+(?:site|form))",
+    re.I,
+)
+_NARRATIVE_AMBIGUOUS_PATTERNS = (
+    _NARRATIVE_TRUST_SELLING_POINT, _NARRATIVE_RELOCATED_CONTACT_ONLY,
+    _NARRATIVE_APPLICATION_REDIRECT,
+)
+
+NARRATIVE_SCAM_REASON = "scam_narrative"
+NARRATIVE_SCAM_REVIEW_REASON = "scam_narrative_review"
+
+
+def narrative_scam_signal(text: str) -> tuple[str, str] | None:
+    """Classify comp-independent scam NARRATIVE/contact tells over ``text``
+    (title+body, or wide_text with attrs folded in -- caller's choice). Two
+    tiers, reject checked first: near-certain scam-shaped phrasings return
+    ('reject', NARRATIVE_SCAM_REASON); softer single tells return
+    ('ambiguous', NARRATIVE_SCAM_REVIEW_REASON). Returns None when neither
+    matches. Pure text predicate -- no price/photos/comp dependency, so it
+    catches a scam priced AT market that every price-based rule structurally
+    cannot, and it's reusable as-is by both evaluate() (ingest) and
+    persist.regate.regate_narrative (retro sweep)."""
+    if any(p.search(text) for p in _NARRATIVE_REJECT_PATTERNS):
+        return ("reject", NARRATIVE_SCAM_REASON)
+    if any(p.search(text) for p in _NARRATIVE_AMBIGUOUS_PATTERNS):
+        return ("ambiguous", NARRATIVE_SCAM_REVIEW_REASON)
+    return None
 
 # --- Beds/baths text-vs-field mismatch (ambiguous "beds_baths_text_mismatch") ---
 # A template body reused across differently-configured units: the canonical scam
@@ -290,7 +398,7 @@ def evaluate(listing: ParsedListing, comp: Comp | None = None) -> RuleResult:
     text = f"{listing.title or ''}\n{listing.body or ''}"
     # Widened scan surface: title+body+allowlisted free-text attrs (broker/fee
     # fields CL stores structurally, invisible to a title+body-only regex).
-    wide_text = f"{text}\n{_attrs_text(listing.attrs)}"
+    wide_text = f"{text}\n{attrs_text(listing.attrs)}"
     has_photos = listing.image_count > 0
 
     # --- Auto-REJECT: high-precision signals ---
@@ -340,6 +448,15 @@ def evaluate(listing: ParsedListing, comp: Comp | None = None) -> RuleResult:
     # legit PM copy too, so this only ever defers to the LLM.
     if _ADVANCE_FEE.search(wide_text):
         return RuleResult("ambiguous", "advance_fee_review")
+    # Narrative/contact scam-tell scan: classic scam narratives (keys-by-
+    # courier, sight-unseen+payment, deposit-before-viewing, deployed/remote-
+    # payment absentee stories) reject; softer single tells (trust-vocab
+    # selling point, relocation+contact-only, application redirect) defer to
+    # the LLM. Comp-independent -- catches a scam priced AT market.
+    signal = narrative_scam_signal(wide_text)
+    if signal is not None:
+        decision, reason = signal
+        return RuleResult(decision, reason)
     # Comps-based below-market signal. Provenance decides how hard we push: a
     # neighborhood x beds comp is trustworthy enough to reject at a tighter
     # band; a citywide fallback is weaker, so both its reject and ambiguous

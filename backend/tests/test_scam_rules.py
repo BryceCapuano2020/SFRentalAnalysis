@@ -346,6 +346,46 @@ def test_advance_fee_keyword_does_not_flag_normal_deposit_language():
     assert r.reason_code != "advance_fee_review"
 
 
+# --- Narrative/contact scam-tell scan (comp-independent, DESIGN §5) ---
+
+@pytest.mark.parametrize("body", [
+    "The keys will be sent via FedEx once payment clears; no need to meet in person.",
+    "You can rent it sight unseen -- just send the deposit today to hold it.",
+    "Please wire the deposit before you view the unit.",
+    "I am currently deployed overseas and unable to meet in person, please wire "
+    "the deposit to secure it.",
+])
+def test_narrative_scam_tell_reject_tier(body):
+    r = rules.evaluate(mk(body=body))
+    assert r.decision == "reject" and r.reason_code == "scam_narrative"
+
+
+@pytest.mark.parametrize("body", [
+    "I am an honest and trustworthy landlord looking for a responsible tenant.",
+    "Owner relocated for a new opportunity, contact me directly for details.",
+    "Please apply at www.rentalapp-external.com to be considered.",
+])
+def test_narrative_scam_tell_ambiguous_tier(body):
+    r = rules.evaluate(mk(body=body))
+    assert r.decision == "ambiguous" and r.reason_code == "scam_narrative_review"
+
+
+def test_narrative_scam_tell_normal_listing_stays_clean():
+    # mk()'s default clean body must not trip the narrative scan at all.
+    assert rules.narrative_scam_signal(mk().body) is None
+    assert rules.evaluate(mk()).decision == "pass"
+
+
+def test_narrative_scam_tell_relocating_guardrail_not_rejected():
+    # Bare "tenant relocating" -- no contact-only funnel, no courier/payment
+    # co-occurrence -- must never hard-reject (a false reject is unrecoverable,
+    # DESIGN §6), even though "relocating" alone is a legit, common phrase.
+    body = ("This is a rent-controlled unit, tenant relocating for a new job "
+            "opportunity. Available now, great natural light.")
+    assert rules.narrative_scam_signal(body) is None
+    assert rules.evaluate(mk(body=body)).decision != "reject"
+
+
 # --- Comps-based below-market rule (bed-adjusted active comp median) ---
 
 def hood(median: int) -> rules.Comp:

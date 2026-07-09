@@ -11,7 +11,9 @@ from ..scam.rules import (ABOVE_PRICE_CAP_REASON,
                           BELOW_MARKET_REJECT_FACTOR, BELOW_MARKET_SCAM_REASON,
                           BELOW_PRICE_FLOOR_REASON, COMP_CITYWIDE_MIN_SAMPLE,
                           COMP_MIN_SAMPLE, Comp, GATE_PRICE_FLOOR_PER_BED,
-                          LUXURY_CAP_MAX, LUXURY_CAP_PER_BED)
+                          LUXURY_CAP_MAX, LUXURY_CAP_PER_BED,
+                          NARRATIVE_SCAM_REASON, attrs_text,
+                          narrative_scam_signal)
 from .lifecycle import hide_listings
 
 
@@ -169,3 +171,32 @@ def regate_below_floor(conn: psycopg.Connection) -> list[int]:
         {"floor_per_bed": GATE_PRICE_FLOOR_PER_BED},
     ).fetchall()
     return hide_listings(conn, [r[0] for r in rows], BELOW_PRICE_FLOOR_REASON)
+
+
+def regate_narrative(conn: psycopg.Connection) -> list[int]:
+    """Sweep ACTIVE, visible listings for classic scam narratives
+    (scam.rules.narrative_scam_signal) the ingest gate already screens for --
+    comp- and price-independent, so this catches a scam priced AT market that
+    every other regate pass structurally cannot. Retro catch-up for listings
+    that landed before this rule shipped, or were in-place-edited since.
+
+    Only the REJECT tier is auto-hidden here. The softer LLM-review tier
+    (scam_narrative_review) isn't a price-drift signal like the below-market/
+    cap/floor passes -- there's nothing that "matures" about it over time, so
+    it's caught at ingest like any other ambiguous rule and left alone here
+    rather than auto-hidden.
+
+    Runs in Python (not SQL) over the same title+body+attrs text the ingest
+    gate scans -- ``rules.attrs_text`` assembles the identical wide-text
+    surface ``evaluate()`` uses, so the two can't drift apart."""
+    rows = conn.execute(
+        "SELECT cl_post_id, title, body, attrs FROM listings "
+        "WHERE delisted_at IS NULL AND hidden_at IS NULL"
+    ).fetchall()
+    hit_ids = []
+    for pid, title, body, attrs in rows:
+        text = f"{title or ''}\n{body or ''}\n{attrs_text(attrs or {})}"
+        signal = narrative_scam_signal(text)
+        if signal is not None and signal[0] == "reject":
+            hit_ids.append(pid)
+    return hide_listings(conn, hit_ids, NARRATIVE_SCAM_REASON)
