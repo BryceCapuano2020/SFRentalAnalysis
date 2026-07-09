@@ -578,11 +578,13 @@ def gate_accuracy(conn: psycopg.Connection, days: int = 30) -> dict:
     dilute the rate with an untested reason class. Their recheck outcomes
     still feed the hidden-recheck pass itself (persist.hidden_needing_recheck
     has no reason filter) -- this is that data's future hard-reject FP audit,
-    just not folded into M2. ``below_market_scam`` is deliberately NOT
-    quarantine-prefixed whether it fires at ingest or in the sweep (pipeline.py
-    / regate.regate_below_market share the same unprefixed reason string), so
-    it IS counted here regardless of which pass caught it -- the two are the
-    same rule and should read as one false-positive-rate signal.
+    just not folded into M2. ``below_market_scam`` and its citywide soft-floor
+    twin ``below_market_citywide_scam`` are deliberately NOT quarantine-
+    prefixed whether they fire at ingest or in the sweep (pipeline.py /
+    regate.regate_below_market / regate.regate_below_market_citywide share the
+    same unprefixed reason strings), so both ARE counted here regardless of
+    which pass caught them -- each is one rule that should read as one
+    false-positive-rate signal.
     """
     since = datetime.now(timezone.utc) - timedelta(days=days)
     m1_num, m1_den = conn.execute(

@@ -232,12 +232,19 @@ BELOW_MARKET_REJECT_FACTOR = 0.25     # price <= 25% of HOOD median → auto-rej
 # rule-stage rejects get (persist.quarantine_listings) — a false-positive below-
 # market reject must be as recoverable as one caught a cycle later.
 BELOW_MARKET_SCAM_REASON = "below_market_scam"
-# Citywide-fallback comps get ONE tier and NEVER auto-reject: a legitimately
-# cheap hood (Bayview) sits far under the citywide median with zero fraud, so a
-# reject would mass-delete real listings. 50% is the split: the $1,585 Mission
-# 2BR scam was ~38% of the ~$4.1k citywide 2BR median (caught → LLM), while
-# rent-controlled / genuine deals at 60-70% of citywide stay untouched.
-BELOW_MARKET_CITYWIDE_FACTOR = 0.50   # price < 50% of CITYWIDE median → ambiguous
+# Citywide-fallback comps now get TWO tiers, same shape as the hood tier but
+# wider (a citywide median is a weaker per-listing signal, so both bands sit
+# further out): the trimmed citywide median is trustworthy enough to
+# hard-reject the CLEAR extreme (the $1k/bed hard floor sits at only ~35% of a
+# real SF 1BR, and scams cluster in the gap between it and market), while the
+# middle band still only ever defers to a price-conservative LLM. A
+# legitimately cheap hood (Bayview) sitting at 60-70% of the citywide median
+# must stay untouched -- that's why AMBIGUOUS is 0.65, not tighter. The
+# $1,585 Mission 2BR scam was ~38% of the ~$4.1k citywide 2BR median: below
+# REJECT (0.45), so it's now auto-rejected instead of merely deferred.
+BELOW_MARKET_CITYWIDE_REJECT_FACTOR = 0.45  # price < 45% of CITYWIDE median → auto-reject
+BELOW_MARKET_CITYWIDE_SCAM_REASON = "below_market_citywide_scam"
+BELOW_MARKET_CITYWIDE_FACTOR = 0.65   # price < 65% of CITYWIDE median → ambiguous
 
 # --- Price-per-sqft floor ---
 # Comp-independent price sanity so a listing with no trustworthy comp is still
@@ -260,7 +267,9 @@ FARM_PRICE_SPREAD = 300  # $ spread among dup matches beyond which it's not a me
 class Comp:
     """A comp median with its provenance. ``is_citywide`` marks a citywide
     beds-bucket fallback (used when the neighborhood bucket was too thin) — a
-    much weaker per-listing signal, so the rules must never auto-reject on it."""
+    weaker per-listing signal than a hood comp, so its reject/ambiguous bands
+    sit further out (BELOW_MARKET_CITYWIDE_REJECT_FACTOR/_FACTOR vs the hood
+    tier's tighter factors) rather than never rejecting at all."""
     median: int
     is_citywide: bool
 
@@ -332,11 +341,14 @@ def evaluate(listing: ParsedListing, comp: Comp | None = None) -> RuleResult:
     if _ADVANCE_FEE.search(wide_text):
         return RuleResult("ambiguous", "advance_fee_review")
     # Comps-based below-market signal. Provenance decides how hard we push: a
-    # neighborhood x beds comp is trustworthy enough to auto-reject a deep
-    # discount; a citywide fallback only ever defers to the LLM (see factors).
-    # Runs BEFORE auto-PASS so a photos+plausible-price scam can't skip the LLM.
+    # neighborhood x beds comp is trustworthy enough to reject at a tighter
+    # band; a citywide fallback is weaker, so both its reject and ambiguous
+    # bands sit further out (see factor comments above). Runs BEFORE
+    # auto-PASS so a photos+plausible-price scam can't skip the LLM.
     if comp is not None and listing.price is not None:
         if comp.is_citywide:
+            if listing.price < BELOW_MARKET_CITYWIDE_REJECT_FACTOR * comp.median:
+                return RuleResult("reject", BELOW_MARKET_CITYWIDE_SCAM_REASON)
             if listing.price < BELOW_MARKET_CITYWIDE_FACTOR * comp.median:
                 return RuleResult("ambiguous", "below_market_citywide")
         else:

@@ -126,14 +126,72 @@ def test_regate_below_market_trimmed_median_resists_low_outlier_poisoning(db):
     assert sorted(persist.regate_below_market(db)) == [1, 2, 3, 4, 5, 6, 99]
 
 
+# --- citywide soft-floor reject tier (regate_below_market_citywide) --------
+
+def test_regate_below_market_citywide_hides_deep_discount_in_thin_hood(db):
+    # Mature citywide 2BR bucket (8 comps, hood_b), thin hood_a bucket for the
+    # candidate -- below 45% of the trimmed citywide median is scam bait
+    # regardless of hood, so this pass catches it even though the hood-tier
+    # regate_below_market never runs against a citywide comp.
+    for i, price in enumerate([3800, 3900, 4000, 4100, 4200, 4300, 4400, 4500]):
+        _persist(db, mk(pid=100 + i, price=price, beds=2, lat=HOOD_B[0], lng=HOOD_B[1]))
+    _persist(db, mk(pid=99, price=1500, beds=2, lat=HOOD_A[0], lng=HOOD_A[1]))  # ~36% of 4150
+    _ungroup(db)
+    assert persist.regate_below_market_citywide(db) == [99]
+    assert db.execute(
+        "SELECT hidden_reason FROM listings WHERE cl_post_id=99"
+    ).fetchone()[0] == "below_market_citywide_scam"
+
+
+def test_regate_below_market_citywide_boundary_at_exactly_reject_factor(db):
+    # 10 identical comps -- the 2 far-below boundary listings fall entirely
+    # outside [p10, p90] and get trimmed out, leaving a trivial, unambiguous
+    # $4,000 median (no interpolation) so the 45% boundary ($1,800) lands on
+    # a whole dollar for an exact-equality test.
+    for i in range(10):
+        _persist(db, mk(pid=100 + i, price=4000, beds=2, lat=HOOD_B[0], lng=HOOD_B[1]))
+    _persist(db, mk(pid=90, price=1800, beds=2, lat=HOOD_A[0], lng=HOOD_A[1]))  # == 45% * 4000
+    _persist(db, mk(pid=91, price=1799, beds=2, lat=HOOD_A[0], lng=HOOD_A[1]))  # just under
+    _ungroup(db)
+    assert persist.regate_below_market_citywide(db) == [91]  # strict '<' -- exactly 45% survives
+
+
+def test_exoneration_below_market_citywide_scam_stays_when_still_extreme(db):
+    for i, price in enumerate([3800, 3900, 4000, 4100, 4200, 4300, 4400, 4500]):
+        _persist(db, mk(pid=100 + i, price=price, beds=2, lat=HOOD_B[0], lng=HOOD_B[1]))
+    _persist(db, mk(pid=99, price=1500, beds=2, lat=HOOD_A[0], lng=HOOD_A[1]))
+    _ungroup(db)
+    persist.hide_listings(db, [99], "below_market_citywide_scam")
+    assert sweep.exonerate_hidden(db) == []
+    assert _hidden_at(db, 99) is not None
+
+
+def test_exoneration_below_market_citywide_scam_unhidden_when_price_recovers(db):
+    for i, price in enumerate([3800, 3900, 4000, 4100, 4200, 4300, 4400, 4500]):
+        _persist(db, mk(pid=100 + i, price=price, beds=2, lat=HOOD_B[0], lng=HOOD_B[1]))
+    _persist(db, mk(pid=99, price=1500, beds=2, lat=HOOD_A[0], lng=HOOD_A[1]))
+    _ungroup(db)
+    persist.hide_listings(db, [99], "below_market_citywide_scam")
+    # Price recovers to ~60% of the ~4150 citywide median -- the price fact
+    # the hide was based on is gone.
+    db.execute("UPDATE listings SET price = 2500 WHERE cl_post_id = 99")
+    assert sweep.exonerate_hidden(db) == [99]
+    assert _hidden_at(db, 99) is None
+    assert db.execute(
+        "SELECT exonerated_at FROM listings WHERE cl_post_id=99"
+    ).fetchone()[0] is not None
+
+
 def test_citywide_band_selected_when_hood_thin(db):
-    # Thin hood_a 2BR bucket (< COMP_MIN_SAMPLE) but a mature citywide 2BR bucket
-    # → the citywide band catches a < 50%-of-citywide ask (the incident case).
+    # Thin hood_a 2BR bucket (< COMP_MIN_SAMPLE) but a mature citywide 2BR
+    # bucket → the citywide band catches an ask in [45%, 65%) of citywide (a
+    # price too deep for regate_below_market_citywide's own reject band --
+    # that pass has already claimed anything below 45%).
     for i, price in enumerate([4000, 4100]):  # 2 comps → hood_a stays thin
         _persist(db, mk(pid=i + 1, price=price, beds=2, lat=HOOD_A[0], lng=HOOD_A[1]))
     for i, price in enumerate([3800, 3900, 4000, 4100, 4200, 4300, 4400, 4500]):
         _persist(db, mk(pid=100 + i, price=price, beds=2, lat=HOOD_B[0], lng=HOOD_B[1]))
-    _persist(db, mk(pid=99, price=1585, beds=2, lat=HOOD_A[0], lng=HOOD_A[1]))
+    _persist(db, mk(pid=99, price=2200, beds=2, lat=HOOD_A[0], lng=HOOD_A[1]))  # ~53% of citywide
     _ungroup(db)
     assert 99 in _ids(db)
     assert _bands(db)[99] == "below_market_citywide"

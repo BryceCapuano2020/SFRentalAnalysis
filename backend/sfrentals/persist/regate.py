@@ -5,8 +5,11 @@ from __future__ import annotations
 import psycopg
 
 from .. import comps
-from ..scam.rules import (ABOVE_PRICE_CAP_REASON, BELOW_MARKET_REJECT_FACTOR,
-                          BELOW_MARKET_SCAM_REASON, BELOW_PRICE_FLOOR_REASON,
+from ..scam.rules import (ABOVE_PRICE_CAP_REASON,
+                          BELOW_MARKET_CITYWIDE_REJECT_FACTOR,
+                          BELOW_MARKET_CITYWIDE_SCAM_REASON,
+                          BELOW_MARKET_REJECT_FACTOR, BELOW_MARKET_SCAM_REASON,
+                          BELOW_PRICE_FLOOR_REASON, COMP_CITYWIDE_MIN_SAMPLE,
                           COMP_MIN_SAMPLE, Comp, GATE_PRICE_FLOOR_PER_BED,
                           LUXURY_CAP_MAX, LUXURY_CAP_PER_BED)
 from .lifecycle import hide_listings
@@ -94,6 +97,32 @@ def regate_below_market(conn: psycopg.Connection) -> list[int]:
         {"comp_min": COMP_MIN_SAMPLE, "reject_factor": BELOW_MARKET_REJECT_FACTOR},
     ).fetchall()
     return hide_listings(conn, [r[0] for r in rows], BELOW_MARKET_SCAM_REASON)
+
+
+def regate_below_market_citywide(conn: psycopg.Connection) -> list[int]:
+    """Sweep ACTIVE, visible listings against the CITYWIDE per-bed median
+    (soft-floor band above the $1k/bed hard floor, DESIGN §5 gap fix) and
+    soft-hide any priced deep enough below it to be scam bait rather than a
+    genuinely cheap unit. Mirrors ``regate_below_market``'s hood-tier twin,
+    but against the wider citywide fallback bucket
+    (``comps.citywide_beds_median_cte_trimmed``) and the wider citywide reject
+    factor -- a listing this far under the CITY median is scam bait
+    regardless of whether its own hood bucket happens to be thin or mature,
+    so this pass is NOT scoped to thin-hood listings; it runs unconditionally
+    and relies on the ``hidden_at IS NULL`` guard (and pass ordering ahead of
+    this one) to avoid double-hiding a row the hood-tier pass already caught."""
+    rows = conn.execute(
+        f"""
+        WITH comps AS ({comps.citywide_beds_median_cte_trimmed('city_min')})
+        SELECT l.cl_post_id
+        FROM listings l JOIN comps c ON l.beds = c.beds
+        WHERE l.delisted_at IS NULL AND l.hidden_at IS NULL AND l.price IS NOT NULL
+          AND l.price < %(reject_factor)s * c.median
+        """,
+        {"city_min": COMP_CITYWIDE_MIN_SAMPLE,
+         "reject_factor": BELOW_MARKET_CITYWIDE_REJECT_FACTOR},
+    ).fetchall()
+    return hide_listings(conn, [r[0] for r in rows], BELOW_MARKET_CITYWIDE_SCAM_REASON)
 
 
 def regate_over_cap(conn: psycopg.Connection) -> list[int]:

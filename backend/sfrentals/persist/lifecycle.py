@@ -217,11 +217,12 @@ def quarantine_listings(conn: psycopg.Connection, reasons: dict[int, str]) -> li
     ``maintenance.purge_expired_quarantine``. Idempotent; returns ids newly
     quarantined.
 
-    ``below_market_scam`` never reaches here -- pipeline.py routes it through
-    ``hide_listings`` instead (unprefixed, same reason as its sweep-time twin
-    ``regate.regate_below_market``), so it stays exoneration-eligible and
-    counted in gate_accuracy's M2 rather than falling into this reject-and-
-    forget path."""
+    ``below_market_scam`` and ``below_market_citywide_scam`` never reach here
+    -- pipeline.py routes each through ``hide_listings`` instead (unprefixed,
+    same reason as their sweep-time twins ``regate.regate_below_market`` /
+    ``regate.regate_below_market_citywide``), so they stay exoneration-
+    eligible and counted in gate_accuracy's M2 rather than falling into this
+    reject-and-forget path."""
     if not reasons:
         return []
     rows = conn.execute(
@@ -375,9 +376,10 @@ def exoneration_candidates(conn: psycopg.Connection) -> list[tuple]:
     clears it, so that row can never re-enter this query), and quarantine rows
     (``hidden_reason LIKE 'quarantine:%'`` -- DESIGN §6 ingest-reject audit
     copies, not a sweep hide to appeal; they self-resolve via TTL purge, not
-    exoneration). ``below_market_scam`` is deliberately NOT quarantine-prefixed
-    (see ``quarantine_listings``), so it's never excluded by this filter --
-    ingest-time and sweep-time below-market hides are equally eligible here.
+    exoneration). ``below_market_scam`` and ``below_market_citywide_scam`` are
+    deliberately NOT quarantine-prefixed (see ``quarantine_listings``), so
+    neither is ever excluded by this filter -- ingest-time and sweep-time
+    below-market hides (hood or citywide tier) are equally eligible here.
     Oldest-hidden first; the reason-specific criteria and the
     per-cycle cap are the caller's job. Returns (cl_post_id, hidden_reason,
     hidden_at, hidden_recheck_outcome, hidden_rechecked_at, neighborhood_id,

@@ -381,34 +381,52 @@ def test_studio_not_flagged_against_studio_comps():
     assert r.decision != "reject"
 
 
-# --- Citywide fallback comps: ONE tier, never auto-reject (calibration guard) ---
+# --- Citywide fallback comps: soft-floor reject band above the hard floor ---
+# (DESIGN §5 gap fix) — the trimmed citywide median is now trustworthy enough
+# to hard-reject the clear extreme (< 45%), while the middle band (45-65%)
+# still only ever defers to the LLM. All prices below are bumped above the
+# $2,000/bed hard floor (beds=2) so each test isolates the citywide check.
 
-def test_citywide_fallback_never_rejects_only_ambiguous():
+@pytest.mark.parametrize("price,decision,code", [
+    (2600, "reject", "below_market_citywide_scam"),      # 43% of 6000 → auto-reject
+    (2699, "reject", "below_market_citywide_scam"),      # 44.98% → auto-reject
+    (2700, "ambiguous", "below_market_citywide"),          # exactly 45% (boundary, not <) → LLM
+    (3800, "ambiguous", "below_market_citywide"),          # 63% → LLM decides
+    (3899, "ambiguous", "below_market_citywide"),          # 64.98% → LLM decides
+    (3900, "pass", "clean"),                                # exactly 65% → above band, clean
+])
+def test_below_market_citywide_comps_thresholds(price, decision, code):
+    r = rules.evaluate(mk(price=price, beds=2), comp=citywide(6000))
+    assert r.decision == decision and r.reason_code == code
+
+
+def test_citywide_fallback_closes_soft_floor_gap_for_deep_discount():
     # Reconstructs CL 7944858624 ("Furnished 2BR Mission" at ~38% of the
-    # citywide 2BR median), price bumped above the $2,000/bed floor so this
-    # isolates the citywide guardrail rather than tripping the floor reject.
-    # Hood bucket was too thin, so the comp is a citywide fallback →
-    # ambiguous (routed to the LLM), NEVER auto-rejected.
+    # citywide 2BR median) -- the motivating gap this feature closes. Before
+    # this change a citywide-fallback comp only ever deferred this to a
+    # price-conservative LLM; now a citywide median this far below is trusted
+    # enough to auto-reject outright.
     r = rules.evaluate(
         mk(price=2500, beds=2, title="Furnished 2BR in the Mission"),
         comp=citywide(6600))
-    assert r.decision == "ambiguous" and r.reason_code == "below_market_citywide"
+    assert r.decision == "reject" and r.reason_code == "below_market_citywide_scam"
 
 
 def test_citywide_fallback_bayview_guardrail_not_rejected():
     # A legitimately cheap hood at 60-70% of the citywide median must survive:
-    # never rejected, and above the 50% floor, not even ambiguous.
+    # never rejected, and above the wider 65% ambiguous factor, not even
+    # ambiguous.
     r = rules.evaluate(mk(price=2700, beds=2), comp=citywide(4100))  # ~66%
     assert r.decision != "reject"
     assert r.reason_code != "below_market_citywide"
 
 
-def test_citywide_fallback_deep_discount_is_ambiguous_not_reject():
-    # ~24%-of-citywide price (auto-reject territory for a HOOD comp) is only
-    # ambiguous on a citywide comp — cheap-hood mass-reject guardrail. Price
-    # bumped above the $2,000/bed floor so this isolates the citywide check.
+def test_citywide_fallback_very_deep_discount_now_auto_rejects():
+    # ~24%-of-citywide price -- deep enough that even the wider citywide
+    # median is trusted to auto-reject it (was ambiguous-only before this
+    # feature).
     r = rules.evaluate(mk(price=2500, beds=2), comp=citywide(10500))
-    assert r.decision == "ambiguous" and r.reason_code == "below_market_citywide"
+    assert r.decision == "reject" and r.reason_code == "below_market_citywide_scam"
 
 
 # --- Price-per-sqft floor ---

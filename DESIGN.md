@@ -176,6 +176,13 @@ most are decided by rules.
   unrecoverable, §6):
   - price ≥ ~50% below neighborhood×beds median comp AND (wire/off-platform
     language OR zero photos)
+  - price < 45% of a mature CITYWIDE per-bed median (the fallback comp used
+    when the listing's own neighborhood×beds bucket is too thin to trust) —
+    a soft-floor band above the $1k/bed hard floor below, closing the gap
+    where a thin-neighborhood scam used to slip past a permissive ambiguous
+    factor to a price-conservative LLM. 45–65% of the citywide median still
+    only defers to the LLM (`below_market_citywide`); ≥65% is untouched, so a
+    legitimately cheap hood (Bayview) at 60–70% of citywide survives.
   - price under the per-bedroom hard floor ($1k/bed) — a deterministic,
     comp-independent backstop for when a thin/poisoned comp bucket disarms
     the below-market rule above. Accepted tradeoff: a rare, deeply-subsidized
@@ -214,9 +221,10 @@ median matview (self-referential but bootstrapped: until enough data, price rule
 is disabled and only language/photo signals apply).
 
 **Second-look sweep** (`sweep.py`, cheapest-first per cycle): (1) extreme-tier
-auto-hide against matured comps (`regate_below_market`), the per-bedroom
-luxury cap (`regate_over_cap`), and the per-bedroom hard floor
-(`regate_below_floor`); (2) scam-ring condemnation — a near-dup
+auto-hide against matured comps (`regate_below_market`), the CITYWIDE
+soft-floor band (`regate_below_market_citywide`, <45% of a mature citywide
+per-bed median), the per-bedroom luxury cap (`regate_over_cap`), and the
+per-bedroom hard floor (`regate_below_floor`); (2) scam-ring condemnation — a near-dup
 sibling (body simhash Hamming ≤3) of a Craigslist-flagged (ground-truth)
 listing is soft-hidden as `scam_ring_cl`, UNLESS it shares the flagged post's
 `repost_group_id`, in which case the GROUP's shape decides rather than a flat
@@ -337,13 +345,19 @@ gone, never on absence of evidence:
 - **`cl_flagged` / `scam_ring_cl` / `scam_ring_group`, or any row ever
   recheck-confirmed `flagged`** — CL's own ground truth (or a content tie to
   it). Never exonerated, full stop.
-- **`below_market_scam`** (the extreme-tier auto-hide) — the hide's basis IS
-  the price fact, so it's re-checked directly: recompute the current mature,
-  deduped comp median (`persist.comp_median`, the same helper `regate_below_
-  market` and ingest use). Exonerate once the ask is no longer
+- **`below_market_scam`** (the extreme-tier hood-tier auto-hide) — the hide's
+  basis IS the price fact, so it's re-checked directly: recompute the current
+  mature, deduped comp median (`persist.comp_median`, the same helper
+  `regate_below_market` and ingest use). Exonerate once the ask is no longer
   `<= BELOW_MARKET_REJECT_FACTOR` × a trustworthy hood median — including if
   the bucket has since gone thin or fallen back to citywide, since neither of
-  those ever auto-hides in the first place.
+  those ever hood-tier auto-hides in the first place.
+- **`below_market_citywide_scam`** (the extreme-tier CITYWIDE soft-floor
+  auto-hide, `persist.regate_below_market_citywide`) — same treatment against
+  the wider citywide median: recompute `persist.comp_median` with the
+  neighborhood forced to unknown (the citywide-only basis this hide used), and
+  exonerate once the ask is no longer `< BELOW_MARKET_CITYWIDE_REJECT_FACTOR`
+  × the current citywide median, or that bucket itself has gone thin.
 - **`above_price_cap`** (the per-bedroom luxury-ceiling auto-hide,
   `persist.regate_over_cap`) — same treatment: the hide's basis is the
   price/beds fact, so recompute `scam.rules.luxury_price_cap(beds)` and

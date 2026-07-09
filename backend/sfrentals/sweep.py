@@ -7,10 +7,11 @@ already-accepted listings against that fresh evidence, in three passes ordered
 cheapest-first so the expensive LLM never re-reviews a row a cheaper pass hid:
 
 1. Extreme-tier auto-hide  — persist.regate_below_market (<=25% of a mature hood
-   median; deterministic, free), persist.regate_over_cap (over the per-
-   bedroom luxury price ceiling; deterministic, free), and
-   persist.regate_below_floor (under the per-bedroom hard price floor;
-   deterministic, free).
+   median; deterministic, free), persist.regate_below_market_citywide (<45% of
+   a mature CITYWIDE median, the soft-floor band above the per-bed hard floor;
+   deterministic, free), persist.regate_over_cap (over the per-bedroom luxury
+   price ceiling; deterministic, free), and persist.regate_below_floor (under
+   the per-bedroom hard price floor; deterministic, free).
 2. Scam-ring condemnation  — near-dup siblings of CL-flagged (ground-truth) scams
    (simhash band match; free). A candidate sharing the flagged seed's
    repost_group is shape-tested rather than flat-skipped: a farm-shaped group
@@ -45,6 +46,8 @@ from .models import ParsedListing
 from .scam import fingerprint, gate, rules
 from .scam.rules import (BELOW_MARKET_AMBIGUOUS_FACTOR,
                          BELOW_MARKET_CITYWIDE_FACTOR,
+                         BELOW_MARKET_CITYWIDE_REJECT_FACTOR,
+                         BELOW_MARKET_CITYWIDE_SCAM_REASON,
                          BELOW_MARKET_REJECT_FACTOR, BELOW_MARKET_SCAM_REASON,
                          COMP_CITYWIDE_MIN_SAMPLE, COMP_MIN_SAMPLE,
                          FARM_PRICE_SPREAD)
@@ -77,7 +80,8 @@ _CANDIDATE_COLS = (
 
 @dataclass
 class SweepResult:
-    auto_hidden: int = 0       # extreme-tier deterministic hides
+    auto_hidden: int = 0       # extreme-tier deterministic hides (hood tier)
+    citywide_hidden: int = 0   # extreme-tier deterministic hides (citywide soft-floor band)
     cap_hidden: int = 0        # per-bedroom luxury-cap deterministic hides
     floor_hidden: int = 0      # per-bedroom hard-floor deterministic hides
     ring_hidden: int = 0       # CL-flagged near-dup siblings condemned
@@ -169,8 +173,11 @@ def _band_candidates(conn: psycopg.Connection) -> list[tuple]:
           - hood band: the neighborhood x beds bucket is mature and price is in
             (REJECT, AMBIGUOUS) x hood median (below REJECT is already the
             extreme-tier auto-hide's job; above AMBIGUOUS is plainly fine).
-          - citywide band: no mature hood bucket, and price < CITYWIDE x a
-            mature citywide beds median (the thin-hood fallback ingest uses).
+          - citywide band: no mature hood bucket, and price is in
+            [CITYWIDE_REJECT, CITYWIDE) x a mature citywide beds median (the
+            thin-hood fallback ingest uses; below CITYWIDE_REJECT is already
+            regate_below_market_citywide's job, mirroring the hood band's own
+            lower bound).
       * dup-driven, ANY price — the listing's OWN stored fingerprint is
         farm-shaped-duplicated (same evidence rules.is_farm_shaped /
         persist.body_dup_signal / persist.repost_group_signal look for, but
@@ -219,7 +226,8 @@ def _band_candidates(conn: psycopg.Connection) -> list[tuple]:
                       AND l.price <  %(ambiguous)s * h.median
                     THEN 'below_market_review'
                     WHEN h.neighborhood_id IS NULL AND c.beds IS NOT NULL
-                      AND l.price < %(citywide)s * c.median
+                      AND l.price >= %(citywide_reject)s * c.median
+                      AND l.price <  %(citywide)s * c.median
                     THEN 'below_market_citywide'
                     ELSE 'dup_corroborated_review' END,
                CASE WHEN h.neighborhood_id IS NOT NULL THEN h.median ELSE c.median END
@@ -234,7 +242,8 @@ def _band_candidates(conn: psycopg.Connection) -> list[tuple]:
                    AND l.price >  %(reject)s * h.median
                    AND l.price <  %(ambiguous)s * h.median)
              OR (h.neighborhood_id IS NULL AND c.beds IS NOT NULL
-                   AND l.price < %(citywide)s * c.median)
+                   AND l.price >= %(citywide_reject)s * c.median
+                   AND l.price <  %(citywide)s * c.median)
              OR d.pid IS NOT NULL
           )
         ORDER BY l.first_seen ASC
@@ -244,6 +253,7 @@ def _band_candidates(conn: psycopg.Connection) -> list[tuple]:
             "comp_min": COMP_MIN_SAMPLE, "city_min": COMP_CITYWIDE_MIN_SAMPLE,
             "reject": BELOW_MARKET_REJECT_FACTOR,
             "ambiguous": BELOW_MARKET_AMBIGUOUS_FACTOR,
+            "citywide_reject": BELOW_MARKET_CITYWIDE_REJECT_FACTOR,
             "citywide": BELOW_MARKET_CITYWIDE_FACTOR,
             "ttl": timedelta(days=settings.regate_review_ttl_days),
             "cap": settings.regate_batch_cap,
@@ -343,13 +353,20 @@ def exonerate_hidden(conn: psycopg.Connection) -> list[int]:
     a real listing is as bad as missing a scam, but a scammer's post also stays
     live until flagged, so this only ever acts on POSITIVE proof the hide's own
     basis is gone -- never on absence of evidence:
-      - 'below_market_scam' (the extreme-tier auto-hide): the hide's basis IS
-        the price fact, so recompute it against the current mature, deduped
-        comp median (persist.comp_median -- same helper regate_below_market
-        and ingest use, so the threshold can't drift). Gone the moment the ask
-        is no longer <= BELOW_MARKET_REJECT_FACTOR x a trustworthy hood
-        median; a bucket gone thin or citywide-fallback counts as gone too
-        (neither ever auto-hides in the first place).
+      - 'below_market_scam' (the extreme-tier hood-tier auto-hide): the hide's
+        basis IS the price fact, so recompute it against the current mature,
+        deduped comp median (persist.comp_median -- same helper regate_below_
+        market and ingest use, so the threshold can't drift). Gone the moment
+        the ask is no longer <= BELOW_MARKET_REJECT_FACTOR x a trustworthy
+        hood median; a bucket gone thin or citywide-fallback counts as gone
+        too (neither ever hood-tier auto-hides in the first place).
+      - 'below_market_citywide_scam' (the extreme-tier CITYWIDE soft-floor
+        auto-hide, regate_below_market_citywide): same treatment against the
+        wider citywide median -- recompute via persist.comp_median with
+        neighborhood_id forced None (bypasses the hood branch, matching the
+        pass's own citywide-only basis) and clear once the ask is no longer
+        < BELOW_MARKET_CITYWIDE_REJECT_FACTOR x the current citywide median,
+        or the citywide bucket itself has gone thin (never auto-hides then).
       - 'above_price_cap' (the luxury-ceiling auto-hide): same treatment --
         the hide's basis is the price/beds fact, recomputed via the same
         rules.luxury_price_cap regate_over_cap and the ingest gate use.
@@ -383,6 +400,13 @@ def exonerate_hidden(conn: psycopg.Connection) -> list[int]:
                                        COMP_CITYWIDE_MIN_SAMPLE)
             cleared = (comp is None or comp.is_citywide
                       or price > BELOW_MARKET_REJECT_FACTOR * comp.median)
+        elif reason == BELOW_MARKET_CITYWIDE_SCAM_REASON:
+            if price is None or beds is None:
+                continue  # can't recompute without both; leave hidden
+            comp = persist.comp_median(conn, None, beds, COMP_MIN_SAMPLE,
+                                       COMP_CITYWIDE_MIN_SAMPLE)
+            cleared = (comp is None
+                      or price >= BELOW_MARKET_CITYWIDE_REJECT_FACTOR * comp.median)
         elif reason == rules.ABOVE_PRICE_CAP_REASON:
             if price is None:
                 continue  # can't recompute without it; leave hidden
@@ -413,11 +437,13 @@ def run_sweep(conn: psycopg.Connection, backend) -> SweepResult:
     LLM band review — so the LLM never re-reviews a row the free passes hid.
     Auto-exoneration runs last (see module docstring for why order is safe)."""
     auto = persist.regate_below_market(conn)
+    citywide = persist.regate_below_market_citywide(conn)
     cap = persist.regate_over_cap(conn)
     floor = persist.regate_below_floor(conn)
     ring = condemn_scam_rings(conn)
     reviewed, llm_hidden, llm_failopen = llm_band_review(conn, backend)
     exonerated = exonerate_hidden(conn)
-    return SweepResult(auto_hidden=len(auto), cap_hidden=len(cap), floor_hidden=len(floor),
+    return SweepResult(auto_hidden=len(auto), citywide_hidden=len(citywide),
+                       cap_hidden=len(cap), floor_hidden=len(floor),
                        ring_hidden=len(ring), llm_reviewed=reviewed, llm_hidden=llm_hidden,
                        llm_failopen=llm_failopen, exonerated=len(exonerated))

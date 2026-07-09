@@ -166,8 +166,9 @@ class CycleResult:
     delisted: int = 0
     rejected_rule: int = 0
     rejected_llm: int = 0
-    rejected_regate: int = 0  # total sweep hides (auto + cap + floor + ring + llm), for scrape_runs
-    regate_auto: int = 0      # extreme-tier deterministic hides
+    rejected_regate: int = 0  # total sweep hides (auto + citywide + cap + floor + ring + llm), for scrape_runs
+    regate_auto: int = 0      # extreme-tier deterministic hides (hood tier)
+    regate_citywide: int = 0  # extreme-tier deterministic hides (citywide soft-floor band)
     regate_cap: int = 0       # per-bedroom luxury-cap deterministic hides
     regate_floor: int = 0     # per-bedroom hard-floor deterministic hides
     regate_ring: int = 0      # CL-flagged near-dup siblings condemned
@@ -431,6 +432,7 @@ def _persist_cycle(dsn: str | None, run_id: int, res: CycleResult, backend,
         persisted_ids: list[int] = []
         quarantine_reasons: dict[int, str] = {}  # id -> rule reason_code, this cycle's rule-rejects
         below_market_ids: list[int] = []  # ingest-time below_market_scam: hidden like its sweep twin, not quarantined (see below)
+        below_market_citywide_ids: list[int] = []  # ingest-time below_market_citywide_scam: same treatment, mirrored
         for parsed, verdict in zip(g.parsed_list, g.verdicts):
             if verdict.decision == "reject":
                 persist.record_rejected(conn, parsed.cl_post_id, verdict)
@@ -443,15 +445,17 @@ def _persist_cycle(dsn: str | None, run_id: int, res: CycleResult, backend,
                     # (maintenance.purge_expired_quarantine). LLM-stage rejects
                     # are unaffected: never stored, as before.
                     #
-                    # below_market_scam is the one exception: it's the same
-                    # comps rule regate.regate_below_market re-runs every sweep,
-                    # just evaluated a cycle earlier. Quarantining it would make
+                    # below_market_scam (and its citywide soft-floor-band
+                    # twin, below_market_citywide_scam) are the exception:
+                    # each is the same comps rule regate.regate_below_market /
+                    # regate_below_market_citywide re-runs every sweep, just
+                    # evaluated a cycle earlier. Quarantining either would make
                     # an identical judgment invisible to gate_accuracy's M2 and
                     # permanently unrecoverable (TTL purge) when caught at
                     # ingest, but auditable and self-healing when caught a
-                    # cycle later — so route it through the plain, unprefixed
-                    # 'below_market_scam' hide instead, below, matching the
-                    # sweep twin exactly (same reason string sweep.exonerate_
+                    # cycle later — so route both through their own plain,
+                    # unprefixed hide instead, below, matching their sweep
+                    # twins exactly (same reason strings sweep.exonerate_
                     # hidden already special-cases).
                     body_simhash = fingerprint.simhash64(parsed.body or "")
                     hood_id = g.hoods[parsed.cl_post_id]
@@ -462,6 +466,8 @@ def _persist_cycle(dsn: str | None, run_id: int, res: CycleResult, backend,
                     persisted_ids.append(parsed.cl_post_id)  # present this cycle
                     if verdict.reason_code == rules.BELOW_MARKET_SCAM_REASON:
                         below_market_ids.append(parsed.cl_post_id)
+                    elif verdict.reason_code == rules.BELOW_MARKET_CITYWIDE_SCAM_REASON:
+                        below_market_citywide_ids.append(parsed.cl_post_id)
                     else:
                         quarantine_reasons[parsed.cl_post_id] = verdict.reason_code
                 else:
@@ -488,6 +494,8 @@ def _persist_cycle(dsn: str | None, run_id: int, res: CycleResult, backend,
         # to this same cycle's regate/ring/band passes.
         persist.quarantine_listings(conn, quarantine_reasons)
         persist.hide_listings(conn, below_market_ids, rules.BELOW_MARKET_SCAM_REASON)
+        persist.hide_listings(conn, below_market_citywide_ids,
+                              rules.BELOW_MARKET_CITYWIDE_SCAM_REASON)
 
         # Lifecycle: delist removed listings outright (reason in hand); sweep
         # absent actives, then persist the delist-reason recheck gathered
@@ -516,13 +524,14 @@ def _persist_cycle(dsn: str | None, run_id: int, res: CycleResult, backend,
         # re-reviews a row the free passes already hid.
         sr = sweep.run_sweep(conn, backend)
         res.regate_auto = sr.auto_hidden
+        res.regate_citywide = sr.citywide_hidden
         res.regate_cap = sr.cap_hidden
         res.regate_floor = sr.floor_hidden
         res.regate_ring = sr.ring_hidden
         res.regate_llm_reviewed = sr.llm_reviewed
         res.regate_llm_hidden = sr.llm_hidden
-        res.rejected_regate = (sr.auto_hidden + sr.cap_hidden + sr.floor_hidden
-                               + sr.ring_hidden + sr.llm_hidden)
+        res.rejected_regate = (sr.auto_hidden + sr.citywide_hidden + sr.cap_hidden
+                               + sr.floor_hidden + sr.ring_hidden + sr.llm_hidden)
         res.llm_failopen += sr.llm_failopen
         res.exonerated_count = sr.exonerated
 
