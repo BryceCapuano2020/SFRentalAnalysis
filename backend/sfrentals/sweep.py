@@ -15,12 +15,20 @@ cheapest-first so the expensive LLM never re-reviews a row a cheaper pass hid:
    persist.regate_narrative (classic scam narrative/contact tells, comp- and
    price-independent; deterministic, free — the one pass here that can catch
    a scam priced AT market).
-2. Scam-ring condemnation  — near-dup siblings of CL-flagged (ground-truth) scams
-   (simhash band match; free). A candidate sharing the flagged seed's
-   repost_group is shape-tested rather than flat-skipped: a farm-shaped group
-   (concurrent members, >=2 hoods or a >FARM_PRICE_SPREAD ask) is condemned
-   too — repost-group matching links concurrent template-farm duplicates the
-   same way it chains true sequential relists.
+2. Scam-ring condemnation  — near-dup siblings of two seed sources (simhash
+   band match; free). Seed source A: CL-flagged (ground-truth) scams. Seed
+   source B: fast-delisted AND below-market listings — fast delisting ALONE
+   is noisy (most 6-24h delists are legit churn), but fast-delist AND
+   below-market is high-precision (307 of 681 fast-delisted 1BRs were also
+   below-market) — a scam CL (or our own absence-sweep) removes within hours
+   still leaves its fingerprint siblings live on the board, so this seeds
+   prevention of siblings, not just retro-cleanup of the already-gone row.
+   Condemnations from source B carry a distinct 'scam_ring_fastdelist' reason
+   so the corpus stays traceable to which seed type caught it. A candidate
+   sharing a seed's repost_group is shape-tested rather than flat-skipped: a
+   farm-shaped group (concurrent members, >=2 hoods or a >FARM_PRICE_SPREAD
+   ask) is condemned too — repost-group matching links concurrent
+   template-farm duplicates the same way it chains true sequential relists.
 3. LLM band re-review      — the ambiguous below-market band PLUS active
    listings whose stored fingerprint is farm-shaped-duplicated regardless of
    price, one batched call, rate-limited by a 7-day per-listing TTL and a
@@ -64,12 +72,14 @@ log = structlog.get_logger(__name__)
 #   a week to change the answer, so re-asking every 2h cycle only burns tokens.
 # - batch cap: LLM cost governor — at most this many band candidates per
 #   cycle, oldest-first by first_seen so a backlog drains deterministically.
-# - flag lookback: only chase ring siblings off RECENTLY flagged listings —
-#   this runs every cycle, so incremental coverage is enough and the window
-#   bounds the fan-out.
-# - ring condemn cap: a single flagged seed condemns at most this many siblings
+# - flag lookback: only chase ring siblings off RECENTLY flagged (or
+#   fast-delisted) listings — this runs every cycle, so incremental coverage
+#   is enough and the window bounds the fan-out. Shared by both seed sources.
+# - ring condemn cap: a single seed condemns at most this many siblings
 #   per cycle — a fan-out governor mirroring the batch cap above; anything
 #   beyond it is logged and left for the next cycle rather than mass-hidden.
+# - fast delist hours: how young at delist counts as "fast" for the
+#   fast-delist ring seed source (settings.fast_delist_hours, see below).
 
 # The stored listings columns needed to rebuild a text-only ParsedListing +
 # assemble its ScamContext (no image_urls are stored — contexts are text-only,
@@ -88,7 +98,7 @@ class SweepResult:
     cap_hidden: int = 0        # per-bedroom luxury-cap deterministic hides
     floor_hidden: int = 0      # per-bedroom hard-floor deterministic hides
     narrative_hidden: int = 0  # scam-narrative/contact-tell deterministic hides
-    ring_hidden: int = 0       # CL-flagged near-dup siblings condemned
+    ring_hidden: int = 0       # near-dup siblings condemned (cl_flagged- + fast-delist-seeded)
     llm_reviewed: int = 0      # band candidates sent to the LLM this cycle
     llm_hidden: int = 0        # of those, verdicted scam and hidden
     llm_failopen: int = 0      # of those, fail-opened (gate was blind → degraded)
@@ -97,67 +107,123 @@ class SweepResult:
 
 # --- Pass 2: scam-ring condemnation from CL ground truth --------------------
 
-def condemn_scam_rings(conn: psycopg.Connection) -> list[tuple[int, int]]:
-    """Condemn ACTIVE visible near-dup siblings of Craigslist-flagged scams.
-
-    A 'cl_flagged' hide is CL's own moderation confirming fraud (ground truth).
-    A template FARM reposts that same body as many different "units", so a
-    near-dup sibling (simhash Hamming <= threshold) is guilt by association —
-    with two guardrails against over-rotating onto legitimate reposts:
-      (a) sharing the flagged post's repost_group is NOT a flat skip —
+def _condemn_siblings_of(conn: psycopg.Connection, fid: int, fhood, fprice, fgroup, fsh,
+                         group_reason: str, cross_reason: str) -> list[tuple[int, int]]:
+    """Fan out from ONE seed row to its still-live near-dup siblings, applying
+    both guardrails against over-rotating onto legitimate reposts:
+      (a) sharing the seed's repost_group is NOT a flat skip —
           match_repost_group groups CONCURRENT template-farm duplicates the
           same way it chains true SEQUENTIAL relists (persist.match_repost_group
           docstring), so the group's own SHAPE decides: a farm-shaped group
           (rules.is_ring_shaped — concurrent members, >=2 hoods or a
-          >FARM_PRICE_SPREAD ask) is condemned as 'scam_ring_group'; a
+          >FARM_PRICE_SPREAD ask) is condemned as group_reason; a
           relist-shaped group (sequential, one hood, one price) keeps the skip.
-      (b) for candidates OUTSIDE the flagged post's group: it differs in
-          neighborhood OR price — same-everything is repost-chain territory
-          (the same ad re-posted), not ring evidence.
-    Each flagged seed condemns at most settings.ring_condemn_cap siblings per
-    cycle (fan-out cap; excess is logged, not hidden, and picked up next cycle).
-    Bounded to listings flagged within settings.cl_flag_lookback_days (incremental
-    per cycle). Returns (flagged_id, hidden_id) pairs."""
+      (b) for candidates OUTSIDE the seed's group: it differs in neighborhood
+          OR price — same-everything is repost-chain territory (the same ad
+          re-posted), not ring evidence; condemned as cross_reason.
+    Caps fan-out at settings.ring_condemn_cap per seed (excess logged, not
+    hidden, picked up next cycle). group_reason/cross_reason let callers tag
+    the condemnation by seed provenance while sharing every other rule.
+    Returns (seed_id, hidden_id) pairs."""
+    b0, b1, b2, b3 = fingerprint.simhash_bands(fsh)
+    # Band-equality prefilter (pigeonhole; lossless for Hamming <= 3), then
+    # exact Hamming in Python over the small candidate set.
+    siblings = conn.execute(
+        "SELECT cl_post_id, neighborhood_id, price, repost_group_id, body_simhash "
+        "FROM listings WHERE delisted_at IS NULL AND hidden_at IS NULL "
+        "AND body_simhash IS NOT NULL AND cl_post_id <> %s "
+        "AND (sh_band0 = %s OR sh_band1 = %s OR sh_band2 = %s OR sh_band3 = %s)",
+        (fid, b0, b1, b2, b3),
+    ).fetchall()
+    group_shape: dict | None = None  # lazy, one lookup per seed
+    condemned: list[tuple[int, int]] = []
+    fanout = 0
+    for sid, shood, sprice, sgroup, ssh in siblings:
+        if fingerprint.hamming(ssh, fsh) > fingerprint.BODY_HAMMING_THRESHOLD:
+            continue
+        if fgroup is not None and sgroup is not None and fgroup == sgroup:
+            if group_shape is None:
+                group_shape = persist.repost_group_shape(conn, fgroup)
+            if not rules.is_ring_shaped(group_shape):
+                continue  # relist-shaped: same unit relisted, not a ring
+            reason = group_reason
+        else:
+            if shood == fhood and sprice == fprice:
+                continue  # guardrail (b): same-everything → repost chain
+            reason = cross_reason
+        if fanout >= settings.ring_condemn_cap:
+            log.info("scam_ring_fanout_capped", flagged=fid, candidate=sid)
+            continue
+        for hid in persist.hide_listings(conn, [sid], reason):
+            condemned.append((fid, hid))
+            fanout += 1
+            log.info(reason, flagged=fid, hidden=hid)
+    return condemned
+
+
+def condemn_scam_rings(conn: psycopg.Connection) -> list[tuple[int, int]]:
+    """Condemn ACTIVE visible near-dup siblings of two seed sources, unioned:
+
+    Source A — 'cl_flagged' hides: CL's own moderation confirming fraud
+    (ground truth). A template FARM reposts that same body as many different
+    "units", so a near-dup sibling (simhash Hamming <= threshold) is guilt by
+    association. Condemned as 'scam_ring_group' (same-group, farm-shaped) or
+    'scam_ring_cl' (cross-group, differs in hood or price) — see
+    _condemn_siblings_of for both guardrails.
+
+    Source B — fast-delist AND below-market listings: fast delisting ALONE is
+    noisy (most 6-24h delists are legit churn, avg ~$3,000), but fast-delist
+    AND below-market is high-precision (307 of 681 fast-delisted 1BRs were
+    also below-market). A row delisted within settings.fast_delist_hours of
+    COALESCE(posted_at, first_seen), priced under
+    BELOW_MARKET_CITYWIDE_FACTOR x a MATURE citywide beds median (bucket
+    gated at COMP_CITYWIDE_MIN_SAMPLE, same trimmed CTE the other passes use),
+    and carrying a fingerprint, is corroborated enough to seed condemnation of
+    its still-live siblings — a scam CL (or our own absence-sweep) removes
+    within hours still leaves its fingerprint clones live on the board, so
+    this prevents siblings rather than only retro-cleaning the gone row.
+    Excludes rows already covered by source A (hidden_reason = 'cl_flagged')
+    to avoid double-seeding. Condemned as 'scam_ring_fastdelist' regardless of
+    guardrail branch (single reason — keeps the corpus traceable to this seed
+    type without the group/cross split source A needs). The seed row itself,
+    being already delisted, is never touched.
+
+    Both sources share settings.ring_condemn_cap (fan-out per seed per cycle)
+    and settings.cl_flag_lookback_days (recency window: flagged_at / delisted_at
+    within this many days — incremental per cycle). Returns (seed_id,
+    hidden_id) pairs across both sources."""
+    lookback = timedelta(days=settings.cl_flag_lookback_days)
+    condemned: list[tuple[int, int]] = []
+
     flagged = conn.execute(
         "SELECT cl_post_id, neighborhood_id, price, repost_group_id, body_simhash "
         "FROM listings WHERE hidden_reason = 'cl_flagged' "
         "AND hidden_at >= now() - %s AND body_simhash IS NOT NULL",
-        (timedelta(days=settings.cl_flag_lookback_days),),
+        (lookback,),
     ).fetchall()
-    condemned: list[tuple[int, int]] = []
     for fid, fhood, fprice, fgroup, fsh in flagged:
-        b0, b1, b2, b3 = fingerprint.simhash_bands(fsh)
-        # Band-equality prefilter (pigeonhole; lossless for Hamming <= 3), then
-        # exact Hamming in Python over the small candidate set.
-        siblings = conn.execute(
-            "SELECT cl_post_id, neighborhood_id, price, repost_group_id, body_simhash "
-            "FROM listings WHERE delisted_at IS NULL AND hidden_at IS NULL "
-            "AND body_simhash IS NOT NULL AND cl_post_id <> %s "
-            "AND (sh_band0 = %s OR sh_band1 = %s OR sh_band2 = %s OR sh_band3 = %s)",
-            (fid, b0, b1, b2, b3),
-        ).fetchall()
-        group_shape: dict | None = None  # lazy, one lookup per flagged seed
-        fanout = 0
-        for sid, shood, sprice, sgroup, ssh in siblings:
-            if fingerprint.hamming(ssh, fsh) > fingerprint.BODY_HAMMING_THRESHOLD:
-                continue
-            if fgroup is not None and sgroup is not None and fgroup == sgroup:
-                if group_shape is None:
-                    group_shape = persist.repost_group_shape(conn, fgroup)
-                if not rules.is_ring_shaped(group_shape):
-                    continue  # relist-shaped: same unit relisted, not a ring
-                reason = "scam_ring_group"
-            else:
-                if shood == fhood and sprice == fprice:
-                    continue  # guardrail (b): same-everything → repost chain
-                reason = "scam_ring_cl"
-            if fanout >= settings.ring_condemn_cap:
-                log.info("scam_ring_fanout_capped", flagged=fid, candidate=sid)
-                continue
-            for hid in persist.hide_listings(conn, [sid], reason):
-                condemned.append((fid, hid))
-                fanout += 1
-                log.info(reason, flagged=fid, hidden=hid)
+        condemned += _condemn_siblings_of(conn, fid, fhood, fprice, fgroup, fsh,
+                                          "scam_ring_group", "scam_ring_cl")
+
+    fast_delisted = conn.execute(
+        f"""
+        WITH city AS ({comps.citywide_beds_median_cte_trimmed('city_min')})
+        SELECT l.cl_post_id, l.neighborhood_id, l.price, l.repost_group_id, l.body_simhash
+        FROM listings l JOIN city c ON c.beds = l.beds
+        WHERE l.delisted_at IS NOT NULL AND l.delisted_at >= now() - %(lookback)s
+          AND l.delisted_at - COALESCE(l.posted_at, l.first_seen) < %(fast_delist)s
+          AND l.price IS NOT NULL AND l.price < %(factor)s * c.median
+          AND l.body_simhash IS NOT NULL
+          AND l.hidden_reason IS DISTINCT FROM 'cl_flagged'
+        """,
+        {"city_min": COMP_CITYWIDE_MIN_SAMPLE, "lookback": lookback,
+         "fast_delist": timedelta(hours=settings.fast_delist_hours),
+         "factor": BELOW_MARKET_CITYWIDE_FACTOR},
+    ).fetchall()
+    for fid, fhood, fprice, fgroup, fsh in fast_delisted:
+        condemned += _condemn_siblings_of(conn, fid, fhood, fprice, fgroup, fsh,
+                                          "scam_ring_fastdelist", "scam_ring_fastdelist")
+
     return condemned
 
 

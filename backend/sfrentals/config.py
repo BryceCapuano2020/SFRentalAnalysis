@@ -83,6 +83,13 @@ class Settings:
     regate_review_ttl_days: int = 7   # re-review cooldown per listing
     cl_flag_lookback_days: int = 14   # scam-ring condemnation scan window
     ring_condemn_cap: int = 10        # fan-out cap: siblings condemned per flagged seed/cycle
+    # Fast-delist ring seeding (sweep.condemn_scam_rings): a listing delisted
+    # within this many hours of posting, ALSO below-market, is corroborated
+    # enough to seed condemnation of its still-live fingerprint siblings (data:
+    # fast-delist alone is noisy churn, but fast-delist AND below-market was
+    # 307/681 -- see sweep.py docstring). Mirrors cl_flag_lookback_days as an
+    # ops cadence knob, not a pure rule threshold.
+    fast_delist_hours: int = 24
     exoneration_cap: int = 5          # safety rail: hides auto-reversed per cycle
     # Quarantine (DESIGN §6 bounded reversal): rule-stage hard rejects are
     # persisted + soft-hidden ('quarantine:<reason_code>') for audit instead of
@@ -153,6 +160,7 @@ class Settings:
             regate_review_ttl_days=_int_env("REGATE_REVIEW_TTL_DAYS", 7),
             cl_flag_lookback_days=_int_env("CL_FLAG_LOOKBACK_DAYS", 14),
             ring_condemn_cap=_int_env("RING_CONDEMN_CAP", 10),
+            fast_delist_hours=_int_env("FAST_DELIST_HOURS", 24),
             exoneration_cap=_int_env("EXONERATION_CAP", 5),
             quarantine_ttl_days=_int_env("QUARANTINE_TTL_DAYS", 30),
             scam_lowconf_threshold=_float_env("SCAM_LOWCONF_THRESHOLD", 0.5),

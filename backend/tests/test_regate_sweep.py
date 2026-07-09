@@ -462,6 +462,103 @@ def test_ring_ignores_unrelated_body(db):
         "SELECT hidden_at FROM listings WHERE cl_post_id=2").fetchone()[0] is None
 
 
+# --- fast-delist + below-market ring seeding --------------------------------
+
+def _citywide_2br_bucket(db):
+    """8 mature 2BR comps (~$4,150 trimmed median) so BELOW_MARKET_CITYWIDE_
+    FACTOR (65%) has a real citywide median to gate the fast-delist seed
+    source against. Ungroups just these rows (mk()'s identical default body/
+    coords would otherwise real-match them into one repost_group, collapsing
+    the dedup count under COMP_CITYWIDE_MIN_SAMPLE) -- scoped by cl_post_id so
+    it never touches a test's own seed/sibling grouping."""
+    for i, price in enumerate([3800, 3900, 4000, 4100, 4200, 4300, 4400, 4500]):
+        _persist(db, mk(pid=300 + i, price=price, beds=2, lat=HOOD_B[0], lng=HOOD_B[1]))
+    db.execute("UPDATE listings SET repost_group_id = NULL WHERE cl_post_id >= 300")
+
+
+def _fast_delist(db, pid, hours_to_delist):
+    db.execute(
+        "UPDATE listings SET posted_at = now() - make_interval(hours => %s), "
+        "first_seen = now() - make_interval(hours => %s), "
+        "delisted_at = now() - interval '5 minutes' WHERE cl_post_id = %s",
+        (hours_to_delist, hours_to_delist, pid))
+
+
+def test_ring_fastdelist_seed_condemns_live_sibling(db):
+    # Fast (<24h) delist AND below 65% of the mature citywide median -- the
+    # corroborated seed -- condemns a still-live near-dup sibling.
+    _citywide_2br_bucket(db)
+    _persist(db, mk(pid=1, price=2000, beds=2, body=_LONG_BODY))  # ~48% of ~4150
+    _fast_delist(db, 1, hours_to_delist=6)
+    _persist(db, mk(pid=2, price=4000, beds=2, lat=HOOD_B[0], lng=HOOD_B[1],
+                    body=_LONG_BODY))
+    assert sweep.condemn_scam_rings(db) == [(1, 2)]
+    assert db.execute(
+        "SELECT hidden_reason FROM listings WHERE cl_post_id=2"
+    ).fetchone()[0] == "scam_ring_fastdelist"
+
+
+def test_ring_fastdelist_at_market_row_does_not_seed(db):
+    # Fast delist alone, priced AT market -- the below-market corroboration
+    # gate is missing, so this must NOT seed a condemnation.
+    _citywide_2br_bucket(db)
+    _persist(db, mk(pid=1, price=4000, beds=2, body=_LONG_BODY))  # ~96% of ~4150
+    _fast_delist(db, 1, hours_to_delist=6)
+    _persist(db, mk(pid=2, price=4000, beds=2, lat=HOOD_B[0], lng=HOOD_B[1],
+                    body=_LONG_BODY))
+    assert sweep.condemn_scam_rings(db) == []
+    assert db.execute(
+        "SELECT hidden_at FROM listings WHERE cl_post_id=2").fetchone()[0] is None
+
+
+def test_ring_slow_delist_below_market_row_does_not_seed(db):
+    # Below-market, but delisted well outside the fast window -- the
+    # fast-delist gate is missing, so this must NOT seed a condemnation.
+    _citywide_2br_bucket(db)
+    _persist(db, mk(pid=1, price=2000, beds=2, body=_LONG_BODY))
+    _fast_delist(db, 1, hours_to_delist=72)  # 3 days -- not fast
+    _persist(db, mk(pid=2, price=4000, beds=2, lat=HOOD_B[0], lng=HOOD_B[1],
+                    body=_LONG_BODY))
+    assert sweep.condemn_scam_rings(db) == []
+    assert db.execute(
+        "SELECT hidden_at FROM listings WHERE cl_post_id=2").fetchone()[0] is None
+
+
+def test_ring_cl_flagged_seed_unaffected_by_fastdelist_source(db):
+    # No-regression check: the pre-existing cl_flagged seed source still
+    # condemns correctly now that condemn_scam_rings unions in the
+    # fast-delist source.
+    _persist(db, mk(pid=1, price=4000, beds=2, body=_LONG_BODY))
+    _flag(db, 1)
+    _persist(db, mk(pid=2, price=1585, beds=2, lat=HOOD_B[0], lng=HOOD_B[1],
+                    body=_LONG_BODY))
+    assert sweep.condemn_scam_rings(db) == [(1, 2)]
+    assert db.execute(
+        "SELECT hidden_reason FROM listings WHERE cl_post_id=2"
+    ).fetchone()[0] == "scam_ring_cl"
+
+
+def test_ring_fastdelist_skips_sequential_relist_group_sibling(db):
+    # Same guardrail (a) as the cl_flagged source: same repost_group, same
+    # hood, same price, but SEQUENTIAL (pid 1's active window ends well
+    # before pid 2 posts, no overlap, different calendar days) -- relist-
+    # shaped groups keep the skip regardless of seed provenance.
+    _citywide_2br_bucket(db)
+    _persist(db, mk(pid=1, price=2000, beds=2, body=_LONG_BODY))
+    db.execute(
+        "UPDATE listings SET posted_at = now() - interval '10 days', "
+        "first_seen = now() - interval '10 days', "
+        "delisted_at = now() - interval '9 days 18 hours' "  # 6h window, fast
+        "WHERE cl_post_id = 1")
+    _persist(db, mk(pid=2, price=2000, beds=2, body=_LONG_BODY))  # links to group
+    db.execute(
+        "UPDATE listings SET posted_at = now() - interval '2 days', "
+        "first_seen = now() - interval '2 days' WHERE cl_post_id = 2")
+    assert sweep.condemn_scam_rings(db) == []
+    assert db.execute(
+        "SELECT hidden_at FROM listings WHERE cl_post_id=2").fetchone()[0] is None
+
+
 # --- pipeline ordering ------------------------------------------------------
 
 def test_sweep_orders_cheap_passes_before_llm(db):

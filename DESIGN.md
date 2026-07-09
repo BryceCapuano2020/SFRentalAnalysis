@@ -244,8 +244,17 @@ skip: `match_repost_group` links CONCURRENT template-farm duplicates the same
 way it chains true sequential relists, so a farm-shaped group (concurrent
 members, spanning ≥2 hoods or a >`FARM_PRICE_SPREAD` ask — price spread alone
 suffices) is condemned as `scam_ring_group`, while a relist-shaped group
-(sequential, one hood, one price) keeps the skip. Fan-out is capped
-(`ring_condemn_cap`) per flagged seed per cycle. (3) LLM band re-review — the
+(sequential, one hood, one price) keeps the skip. A second seed source feeds
+the same condemnation pass: a listing delisted within `fast_delist_hours` of
+posting AND priced under `BELOW_MARKET_CITYWIDE_FACTOR` × a mature citywide
+median — fast delisting ALONE is a noisy signal (most 6-24h delists are
+legit churn, ~$3,000 avg ask), but fast-delist AND below-market is
+high-precision (307 of 681 fast-delisted 1BRs were also below-market), so
+that corroboration is enough to seed condemnation of the seed's still-live
+fingerprint siblings, preventing clones rather than only retro-cleaning the
+already-gone row. Its condemnations carry a distinct `scam_ring_fastdelist`
+reason (same guardrails, cap, and lookback window as the `cl_flagged` source)
+so the corpus stays traceable to which seed type caught it. (3) LLM band re-review — the
 below-market ambiguous band, PLUS any active listing whose own stored
 fingerprint is farm-shaped-duplicated (tagged `dup_corroborated_review`)
 regardless of price, so a template-farm listing sitting at a plausible price
