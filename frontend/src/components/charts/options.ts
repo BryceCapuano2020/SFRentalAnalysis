@@ -18,62 +18,17 @@ import { bedsLabel, fmtInt, fmtPct, fmtUsd, fmtUsdK } from '../../utils/format';
 // of scrape data, or a hood/bed filter with a single bucket).
 const BAR_MAX_WIDTH = 44;
 
-// 90th percentile of ascending-sortable values (nearest-rank). Used to size
-// the volume-overlay axis off a robust "typical high day" rather than the
-// raw max, so one backfill spike can't flatten every other bar.
-function p90(values: number[]): number {
-  if (values.length === 0) return 0;
-  const sorted = [...values].sort((a, b) => a - b);
-  const idx = Math.min(sorted.length - 1, Math.ceil(0.9 * sorted.length) - 1);
-  return sorted[Math.max(0, idx)];
-}
-
-// Trend: one median line per bed series + a shaded p25–p75 band per series,
-// plus a background "volume-under-price" bar per day (count of new vetted
-// listings, summed across bed series) on a hidden secondary axis.
+// Trend: one median line per bed series + a shaded p25–p75 band per series.
 // Band drawn as transparent base + stacked (p75-p25) area.
 export function trendOption(res: TrendsResponse): EChartsOption {
-  // A 0-point series has nothing to plot (drop it — no phantom line/legend
-  // entry). Kept as its own list so the legend matches what actually renders.
-  const plottable = res.series.filter((s) => s.points.length > 0);
-  // Sorted union of every plotted series' days — trusting only series[0] here
-  // would silently drop days another bed bucket has that it doesn't.
-  const days = Array.from(
-    new Set(plottable.flatMap((s) => s.points.map((p) => p.day))),
-  ).sort();
+  const days = res.series[0]?.points.map((p) => p.day) ?? [];
   // With a single day (first-scrape state) lines have no segment to draw, so
   // surface each median as a visible point instead of an invisible line.
   const single = days.length < 2;
-
-  // New vetted listings per day, summed across all plotted bed series.
-  const newByDay = new Map<string, number>();
-  plottable.forEach((s) => {
-    s.points.forEach((p) => {
-      newByDay.set(p.day, (newByDay.get(p.day) ?? 0) + p.n);
-    });
-  });
-  const newTotals = days.map((d) => newByDay.get(d) ?? 0);
-  const positiveTotals = newTotals.filter((v) => v > 0);
-  // Cap the hidden volume axis at ~3.3x the typical high day, so bars fill
-  // only the bottom ~30% of the plot and never compete with the price lines.
-  const volumeCap = Math.max(Math.ceil(3.3 * p90(positiveTotals)), 1);
-
-  // Pushed first so it renders behind the bands/lines (ECharts draws series
-  // back-to-front); rides yAxisIndex 1 (hidden, 0–volumeCap) so it never
-  // shares — and gets swamped by — the dollar axis.
-  const series: EChartsOption['series'] = [
-    {
-      name: 'New listings',
-      type: 'bar',
-      yAxisIndex: 1,
-      data: newTotals,
-      itemStyle: { color: 'rgba(23,96,74,0.12)', borderRadius: [2, 2, 0, 0] },
-      barMaxWidth: 14,
-      barCategoryGap: '35%',
-      silent: true,
-      legendHoverLink: false,
-    },
-  ];
+  // A 0-point series has nothing to plot (drop it — no phantom line/legend
+  // entry). Kept as its own list so the legend matches what actually renders.
+  const plottable = res.series.filter((s) => s.points.length > 0);
+  const series: EChartsOption['series'] = [];
   plottable.forEach((s, i) => {
     // Under 3 points, a connecting line/band implies a trajectory the data
     // can't support — show discrete median markers instead, per-series (a
@@ -129,37 +84,11 @@ export function trendOption(res: TrendsResponse): EChartsOption {
     grid: { top: 56 },
     tooltip: {
       trigger: 'axis',
-      formatter: (params: unknown) => {
-        const arr = params as {
-          marker: string;
-          seriesName: string;
-          value: number | null | undefined;
-          axisValueLabel: string;
-        }[];
-        if (!arr.length) return '';
-        const day = arr[0].axisValueLabel;
-        const rows = arr
-          .filter(
-            (p) =>
-              p.value != null &&
-              p.seriesName !== 'New listings' &&
-              !p.seriesName.endsWith(' p25') &&
-              !p.seriesName.endsWith(' band'),
-          )
-          .map((p) => `${p.marker}${p.seriesName} <b>${fmtUsd(p.value as number)}</b>`)
-          .join('<br/>');
-        const n = newByDay.get(day) ?? 0;
-        return `${day}${rows ? `<br/>${rows}` : ''}<br/>New (vetted): <b>${fmtInt(n)}</b>`;
-      },
+      valueFormatter: (v) => fmtUsd(v as number),
     },
     // boundaryGap centers a lone point instead of pinning it to the left edge.
     xAxis: { type: 'category', data: days, boundaryGap: single },
-    yAxis: [
-      { type: 'value', axisLabel: { formatter: (v: number) => fmtUsdK(v) } },
-      // Hidden volume axis: bars read as a background texture, not a second
-      // dataset — no ticks, no gridlines, no label.
-      { show: false, min: 0, max: volumeCap, splitLine: { show: false }, axisLabel: { show: false } },
-    ],
+    yAxis: { type: 'value', axisLabel: { formatter: (v: number) => fmtUsdK(v) } },
     series,
   };
 }

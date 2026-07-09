@@ -44,10 +44,10 @@ const trends: TrendsResponse = {
 };
 
 describe('trendOption', () => {
-  it('emits p25 base, band and median series per bed (3), plus the volume overlay bar (4 total)', () => {
+  it('emits p25 base, band and median series per bed (3 total)', () => {
     const opt = trendOption(trends);
     const series = opt.series as unknown[];
-    expect(series.length).toBe(4);
+    expect(series.length).toBe(3);
   });
 
   it('band series height = p75 - p25', () => {
@@ -121,56 +121,6 @@ describe('trendOption', () => {
     const series = opt.series as { name: string }[];
     expect(series.some((s) => s.name.startsWith('Studio'))).toBe(false);
     expect((opt.legend as { data: string[] }).data).toEqual(['1 BR']);
-  });
-
-  it('puts the volume overlay bar on a secondary y-axis', () => {
-    const opt = trendOption(trends);
-    const series = opt.series as { type: string; yAxisIndex?: number }[];
-    const bar = series.find((s) => s.type === 'bar');
-    expect(bar).toBeDefined();
-    expect(bar?.yAxisIndex).toBe(1);
-  });
-
-  it('hides the secondary volume axis with a positive numeric max', () => {
-    const opt = trendOption(trends);
-    const yAxis = opt.yAxis as { show?: boolean; max?: number }[];
-    expect(yAxis.length).toBe(2);
-    expect(yAxis[1].show).toBe(false);
-    expect(typeof yAxis[1].max).toBe('number');
-    expect(yAxis[1].max as number).toBeGreaterThan(0);
-  });
-
-  it('aggregates the overlay bar as the per-day sum of n across series, and unions the day axis', () => {
-    // Two bed series with only partially overlapping days — proves both the
-    // sorted-union x-axis and the cross-series per-day sum of `n`.
-    const twoSeries: TrendsResponse = {
-      series: [
-        {
-          beds: 0,
-          points: [
-            { day: '2026-06-01', p25: 2000, median: 2200, p75: 2400, n: 5 },
-            { day: '2026-06-03', p25: 2050, median: 2250, p75: 2450, n: 4 },
-          ],
-        },
-        {
-          beds: 1,
-          points: [
-            { day: '2026-06-02', p25: 3000, median: 3400, p75: 3800, n: 12 },
-            { day: '2026-06-03', p25: 3060, median: 3470, p75: 3830, n: 11 },
-          ],
-        },
-      ],
-    };
-    const opt = trendOption(twoSeries);
-    expect((opt.xAxis as { data: string[] }).data).toEqual([
-      '2026-06-01',
-      '2026-06-02',
-      '2026-06-03',
-    ]);
-    const series = opt.series as { type: string; yAxisIndex?: number; data: number[] }[];
-    const bar = series.find((s) => s.type === 'bar' && s.yAxisIndex === 1);
-    // 06-01: studio only (5); 06-02: 1BR only (12); 06-03: studio + 1BR (4+11=15).
-    expect(bar?.data).toEqual([5, 12, 15]);
   });
 });
 
