@@ -6,7 +6,8 @@ import psycopg
 
 from .. import comps
 from ..scam.rules import (ABOVE_PRICE_CAP_REASON, BELOW_MARKET_REJECT_FACTOR,
-                          BELOW_MARKET_SCAM_REASON, COMP_MIN_SAMPLE, Comp,
+                          BELOW_MARKET_SCAM_REASON, BELOW_PRICE_FLOOR_REASON,
+                          COMP_MIN_SAMPLE, Comp, GATE_PRICE_FLOOR_PER_BED,
                           LUXURY_CAP_MAX, LUXURY_CAP_PER_BED)
 from .lifecycle import hide_listings
 
@@ -100,3 +101,24 @@ def regate_over_cap(conn: psycopg.Connection) -> list[int]:
         {"cap_max": LUXURY_CAP_MAX, "cap_per_bed": LUXURY_CAP_PER_BED},
     ).fetchall()
     return hide_listings(conn, [r[0] for r in rows], ABOVE_PRICE_CAP_REASON)
+
+
+def regate_below_floor(conn: psycopg.Connection) -> list[int]:
+    """Sweep ACTIVE, visible listings against the per-bedroom hard price floor
+    (scam.rules.price_floor) and soft-hide any now under it. Mirrors
+    regate_over_cap: the floor was added after under-floor scams had already
+    been accepted (a thin/poisoned comp bucket disarmed the below-market rule at
+    their ingest), so this is the one-time-per-listing retro catch-up, plus a
+    guard for future in-place price edits that drop a listing under its floor
+    (touch_seen leaves those unapplied). Expression
+    GREATEST(COALESCE(beds, 1), 1) * GATE_PRICE_FLOOR_PER_BED is parameterized
+    from the same rules constant so the SQL and Python formulas can't drift."""
+    rows = conn.execute(
+        """
+        SELECT cl_post_id FROM listings
+        WHERE delisted_at IS NULL AND hidden_at IS NULL AND price IS NOT NULL
+          AND price < GREATEST(COALESCE(beds, 1), 1) * %(floor_per_bed)s
+        """,
+        {"floor_per_bed": GATE_PRICE_FLOOR_PER_BED},
+    ).fetchall()
+    return hide_listings(conn, [r[0] for r in rows], BELOW_PRICE_FLOOR_REASON)

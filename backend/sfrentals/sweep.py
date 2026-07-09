@@ -7,8 +7,10 @@ already-accepted listings against that fresh evidence, in three passes ordered
 cheapest-first so the expensive LLM never re-reviews a row a cheaper pass hid:
 
 1. Extreme-tier auto-hide  — persist.regate_below_market (<=25% of a mature hood
-   median; deterministic, free) and persist.regate_over_cap (over the per-
-   bedroom luxury price ceiling; deterministic, free).
+   median; deterministic, free), persist.regate_over_cap (over the per-
+   bedroom luxury price ceiling; deterministic, free), and
+   persist.regate_below_floor (under the per-bedroom hard price floor;
+   deterministic, free).
 2. Scam-ring condemnation  — near-dup siblings of CL-flagged (ground-truth) scams
    (simhash band match; free). A candidate sharing the flagged seed's
    repost_group is shape-tested rather than flat-skipped: a farm-shaped group
@@ -77,6 +79,7 @@ _CANDIDATE_COLS = (
 class SweepResult:
     auto_hidden: int = 0       # extreme-tier deterministic hides
     cap_hidden: int = 0        # per-bedroom luxury-cap deterministic hides
+    floor_hidden: int = 0      # per-bedroom hard-floor deterministic hides
     ring_hidden: int = 0       # CL-flagged near-dup siblings condemned
     llm_reviewed: int = 0      # band candidates sent to the LLM this cycle
     llm_hidden: int = 0        # of those, verdicted scam and hidden
@@ -352,6 +355,12 @@ def exonerate_hidden(conn: psycopg.Connection) -> list[int]:
         Staying merely 'live' on CL is never proof here (an ultra-luxury
         listing is never fraudulent, so it'll sit there live forever) --
         only a price that has genuinely dropped back under its cap clears it.
+      - 'below_price_floor' (the hard-floor auto-hide): same treatment --
+        the hide's basis is the price/beds fact, recomputed via the same
+        rules.price_floor regate_below_floor and the ingest gate use.
+        Staying merely 'live' on CL is never proof here (a scam-bait listing
+        just sits there live forever) -- only a price that has genuinely
+        risen back to/above its floor clears it.
       - everything else (LLM/band hides): positive innocence only -- a 'live'
         hidden-recheck outcome held for >= EXONERATION_INNOCENCE_DAYS past
         hidden_at. An 'expired'/'gone_404' outcome, or none yet, is the
@@ -377,6 +386,10 @@ def exonerate_hidden(conn: psycopg.Connection) -> list[int]:
             if price is None:
                 continue  # can't recompute without it; leave hidden
             cleared = price <= rules.luxury_price_cap(beds)
+        elif reason == rules.BELOW_PRICE_FLOOR_REASON:
+            if price is None:
+                continue  # can't recompute without it; leave hidden
+            cleared = price >= rules.price_floor(beds)
         else:
             cleared = (outcome == "live" and rechecked_at is not None
                       and rechecked_at >= hidden_at
@@ -400,9 +413,10 @@ def run_sweep(conn: psycopg.Connection, backend) -> SweepResult:
     Auto-exoneration runs last (see module docstring for why order is safe)."""
     auto = persist.regate_below_market(conn)
     cap = persist.regate_over_cap(conn)
+    floor = persist.regate_below_floor(conn)
     ring = condemn_scam_rings(conn)
     reviewed, llm_hidden, llm_failopen = llm_band_review(conn, backend)
     exonerated = exonerate_hidden(conn)
-    return SweepResult(auto_hidden=len(auto), cap_hidden=len(cap), ring_hidden=len(ring),
-                       llm_reviewed=reviewed, llm_hidden=llm_hidden,
+    return SweepResult(auto_hidden=len(auto), cap_hidden=len(cap), floor_hidden=len(floor),
+                       ring_hidden=len(ring), llm_reviewed=reviewed, llm_hidden=llm_hidden,
                        llm_failopen=llm_failopen, exonerated=len(exonerated))

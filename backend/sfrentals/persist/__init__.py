@@ -13,7 +13,8 @@ from .lifecycle import (QUARANTINE_PREFIX, delist, delists_needing_reason,
                         record_hidden_recheck, record_rejected, set_delist_reason,
                         sweep_absent, touch_seen, unhide_listings, upsert_listing)
 from .matviews import refresh_matviews
-from .regate import comp_median, regate_below_market, regate_over_cap
+from .regate import (comp_median, regate_below_floor, regate_below_market,
+                     regate_over_cap)
 from .runs import (finish_run, previous_null_rates, record_matview_refresh,
                    reconcile_orphaned_runs, recent_statuses, start_run)
 from .scam_corpus import (REPOST_LOOKBACK, backfill_repost_groups,
@@ -36,7 +37,7 @@ __all__ = [
     "body_dup_signal", "image_dup_signal", "repost_group_signal",
     "repost_group_size", "repost_group_shape", "build_scam_context",
     # regate
-    "comp_median", "regate_below_market", "regate_over_cap",
+    "comp_median", "regate_below_market", "regate_over_cap", "regate_below_floor",
     # runs
     "reconcile_orphaned_runs", "start_run", "finish_run",
     "previous_null_rates", "record_matview_refresh", "recent_statuses",

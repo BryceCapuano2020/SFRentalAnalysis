@@ -391,7 +391,9 @@ def test_sweep_orders_cheap_passes_before_llm(db):
     _persist(db, mk(pid=60, price=4000, beds=2, lat=HOOD_A[0], lng=HOOD_A[1],
                     body=_LONG_BODY))
     _flag(db, 60)
-    _persist(db, mk(pid=61, price=1585, beds=2, lat=HOOD_B[0], lng=HOOD_B[1],
+    # Price bumped to $2,585 (was $1,585) so this stays above the per-bed
+    # $2,000 floor -- it must reach ring condemnation, not regate_below_floor.
+    _persist(db, mk(pid=61, price=2585, beds=2, lat=HOOD_B[0], lng=HOOD_B[1],
                     body=_LONG_BODY))  # ring sibling of 60 AND citywide band
     # Genuine survivor that should reach the LLM (thin hood → citywide band).
     _persist(db, mk(pid=70, price=1585, beds=1, lat=HOOD_A[0], lng=HOOD_A[1]))
@@ -521,6 +523,27 @@ def test_exoneration_above_price_cap_unhidden_when_price_drops(db):
     _persist(db, mk(pid=1, price=9000, beds=1))
     persist.hide_listings(db, [1], "above_price_cap")
     db.execute("UPDATE listings SET price = 5000 WHERE cl_post_id = 1")  # under the 1BR cap now
+    assert sweep.exonerate_hidden(db) == [1]
+    assert _hidden_at(db, 1) is None
+
+
+def test_exoneration_below_price_floor_stays_while_still_under(db):
+    # A 'live' recheck outcome held well past EXONERATION_INNOCENCE_DAYS would
+    # clear the generic LLM/band bar -- but a scam-bait listing that never
+    # gets flagged just sits there live forever, so that must NOT be read as
+    # innocence here: only the price fact itself clearing the floor can.
+    _persist(db, mk(pid=1, price=1395, beds=3))  # floor is 3000 for 3BR
+    persist.hide_listings(db, [1], "below_price_floor")
+    _set_hidden_at(db, 1, 60)
+    _set_recheck(db, 1, "live", 39)
+    assert sweep.exonerate_hidden(db) == []
+    assert _hidden_at(db, 1) is not None
+
+
+def test_exoneration_below_price_floor_unhidden_when_price_rises(db):
+    _persist(db, mk(pid=1, price=1395, beds=3))
+    persist.hide_listings(db, [1], "below_price_floor")
+    db.execute("UPDATE listings SET price = 3000 WHERE cl_post_id = 1")  # at the 3BR floor now
     assert sweep.exonerate_hidden(db) == [1]
     assert _hidden_at(db, 1) is None
 
@@ -701,3 +724,62 @@ def test_regate_over_cap_sql_matches_luxury_price_cap(db, beds):
          "beds": beds},
     ).fetchone()[0]
     assert sql_value == rules.luxury_price_cap(beds)
+
+
+# --- regate_below_floor: retro-hide already-accepted under-floor listings ---
+# (this commit added the per-bedroom floor to the ingest gate; these listings
+# predate it and were never re-judged until this sweep.)
+
+def test_regate_below_floor_hides_3br_under_floor(db):
+    _persist(db, mk(pid=1, price=1395, beds=3))  # floor is 3000 for 3BR; the real example
+    assert persist.regate_below_floor(db) == [1]
+    hidden_at, delisted_at = db.execute(
+        "SELECT hidden_at, delisted_at FROM listings WHERE cl_post_id=1"
+    ).fetchone()
+    assert hidden_at is not None and delisted_at is None  # soft-hidden, not delisted
+    assert db.execute(
+        "SELECT stage, reason_code FROM rejected_listings WHERE cl_post_id=1"
+    ).fetchone() == ("retro", "below_price_floor")
+
+
+def test_regate_below_floor_2br_boundary(db):
+    _persist(db, mk(pid=1, price=1999, beds=2))  # under the $2,000 floor
+    _persist(db, mk(pid=2, price=2000, beds=2))  # at the floor
+    assert persist.regate_below_floor(db) == [1]
+
+
+def test_regate_below_floor_studio_and_none_beds_use_1000_floor(db):
+    _persist(db, mk(pid=1, price=999, beds=0))     # studio, under the $1,000 floor
+    _persist(db, mk(pid=2, price=999, beds=None))  # unknown beds, same floor
+    assert sorted(persist.regate_below_floor(db)) == [1, 2]
+
+
+def test_regate_below_floor_leaves_legit_listing_untouched(db):
+    _persist(db, mk(pid=1, price=4000, beds=3))
+    assert persist.regate_below_floor(db) == []
+    assert db.execute(
+        "SELECT hidden_at FROM listings WHERE cl_post_id=1"
+    ).fetchone()[0] is None
+
+
+def test_run_sweep_counts_floor_hidden(db):
+    _persist(db, mk(pid=1, price=1395, beds=3))
+    res = sweep.run_sweep(db, FakeBackend({}))
+    assert res.floor_hidden == 1
+    assert db.execute(
+        "SELECT hidden_reason FROM listings WHERE cl_post_id=1"
+    ).fetchone()[0] == "below_price_floor"
+
+
+# --- regate_below_floor SQL vs. scam.rules.price_floor parity ---------------
+# regate.py hand-derives the same GREATEST shape in SQL rather than calling
+# price_floor directly (no cross-language function call), so the two formulas
+# could silently drift. Pin them equal, beds=None included (the `beds or 1` /
+# COALESCE(beds, 1) null-floor).
+@pytest.mark.parametrize("beds", [None, 0, 1, 2, 3, 50])
+def test_regate_below_floor_sql_matches_price_floor(db, beds):
+    sql_value = db.execute(
+        "SELECT GREATEST(COALESCE(%(beds)s::smallint, 1), 1) * %(floor_per_bed)s",
+        {"floor_per_bed": rules.GATE_PRICE_FLOOR_PER_BED, "beds": beds},
+    ).fetchone()[0]
+    assert sql_value == rules.price_floor(beds)

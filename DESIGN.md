@@ -176,6 +176,12 @@ most are decided by rules.
   unrecoverable, §6):
   - price ≥ ~50% below neighborhood×beds median comp AND (wire/off-platform
     language OR zero photos)
+  - price under the per-bedroom hard floor ($1k/bed) — a deterministic,
+    comp-independent backstop for when a thin/poisoned comp bucket disarms
+    the below-market rule above. Accepted tradeoff: a rare, deeply-subsidized
+    BMR/affordable multi-bed unit could in theory false-reject under this
+    floor; those are rare on Craigslist and the deterministic backstop is
+    worth it.
   - explicit wire-transfer / Zelle-before-viewing / "email me, I'm out of town"
     scam phrase patterns
   - contact-info-in-body funnels to off-platform + no photos
@@ -208,7 +214,9 @@ median matview (self-referential but bootstrapped: until enough data, price rule
 is disabled and only language/photo signals apply).
 
 **Second-look sweep** (`sweep.py`, cheapest-first per cycle): (1) extreme-tier
-auto-hide against matured comps; (2) scam-ring condemnation — a near-dup
+auto-hide against matured comps (`regate_below_market`), the per-bedroom
+luxury cap (`regate_over_cap`), and the per-bedroom hard floor
+(`regate_below_floor`); (2) scam-ring condemnation — a near-dup
 sibling (body simhash Hamming ≤3) of a Craigslist-flagged (ground-truth)
 listing is soft-hidden as `scam_ring_cl`, UNLESS it shares the flagged post's
 `repost_group_id`, in which case the GROUP's shape decides rather than a flat
@@ -344,6 +352,12 @@ gone, never on absence of evidence:
   is never fraudulent, so it would sit there live indefinitely and the
   generic "positive innocence" branch below would wrongly resurrect it on a
   21-day timer.
+- **`below_price_floor`** (the per-bedroom hard-floor auto-hide,
+  `persist.regate_below_floor`) — same treatment: the hide's basis is the
+  price/beds fact, so recompute `scam.rules.price_floor(beds)` and exonerate
+  only if the current price has genuinely risen back to/above it. Staying
+  merely `live` on CL proves nothing here either — a scam-bait listing just
+  sits there live forever — only the price fact itself clearing the floor can.
 - **everything else** (LLM/band hides) — positive innocence only: a `live`
   hidden-recheck outcome held `>= EXONERATION_INNOCENCE_DAYS` (21d) past
   `hidden_at`. An `expired`/`gone_404` outcome, or none yet, is the *absence*
