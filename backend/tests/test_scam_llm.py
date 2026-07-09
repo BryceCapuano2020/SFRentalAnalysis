@@ -25,24 +25,45 @@ def test_system_prompt_keeps_hard_signals_and_price_guard():
     s = llm._SYSTEM.lower()
     assert "hard" in s and "off-platform" in s
     assert "wire" in s and ("zelle" in s or "gift-card" in s)
-    # Price alone is still explicitly never sufficient.
+    # Price alone is still explicitly never sufficient to convict on its own.
     assert "price" in s and "never" in s
 
 
-def test_system_prompt_requires_corroboration_and_keeps_failsafe():
-    """Calibration guardrail: the corroboration requirement AND the uncertain →
-    clean fail-safe must both be present so we never over-rotate on price."""
+def test_system_prompt_lets_deep_discount_act_decisively_with_one_tell():
+    """Trimmed comps + the deterministic extreme-reject upstream mean the LLM
+    only sees the ambiguous middle now — a deep NEIGHBORHOOD discount is STRONG
+    evidence that convicts with just ONE weak corroborating tell, not a pile of
+    them."""
     s = llm._SYSTEM
     low = s.lower()
-    # Corroboration requirement (price PLUS a tell, not price alone).
     assert "corroborat" in low
     assert "deep discount" in low and "plus" in low
-    # Fail-safe: genuinely uncertain → clean.
+    assert "strong evidence" in low
+    assert "neighborhood" in low and "one weak corroborating tell" in low
+
+
+def test_system_prompt_keeps_failsafe_and_uncertain_defaults_clean():
+    """Fail-open bias (DESIGN §6): a stage-2 false 'scam' is unrecoverable, so
+    genuine uncertainty must still default to 'clean' even with decisive price
+    language elsewhere in the prompt."""
+    s = llm._SYSTEM
+    low = s.lower()
     assert "uncertain" in low and "clean" in low
     # Reversible-hide framing loosens (but doesn't remove) the old handcuff.
     assert "reversibl" in low
     # Still forbids speculating past the provided comp.
     assert "speculate" in low and "comp" in low
+    # A complete, specific, plausible listing survives a deep discount.
+    assert "guardrail" in low and "complete" in low
+
+
+def test_system_prompt_citywide_comp_stays_weaker_than_neighborhood():
+    """A citywide comp is thinner-sample and must stay a weaker signal than a
+    neighborhood comp — it may now count as light corroboration, but never as
+    strong evidence on its own."""
+    s = llm._SYSTEM.lower()
+    assert "citywide" in s and "weaker signal" in s
+    assert "light corroboration" in s
 
 
 def test_system_prompt_has_worked_calibration_example():
