@@ -174,7 +174,7 @@ export function Dashboard() {
             title="Rent trend"
             sub={
               <>
-                median with p25–p75 band
+                median with p25–p75 band · bars: new listings/day
                 <InfoTip label="Why does the trend move?">
                   Early-window movement can reflect our growing coverage, not
                   the market — read short-window slopes cautiously.
@@ -195,7 +195,7 @@ export function Dashboard() {
                 <Chart
                   option={trendChartOption}
                   height={300}
-                  ariaLabel="Median rent trend over time, with p25 to p75 band"
+                  ariaLabel="Median rent trend over time, with p25 to p75 band and daily new-listing count bars"
                 />
               )}
             </AsyncState>
