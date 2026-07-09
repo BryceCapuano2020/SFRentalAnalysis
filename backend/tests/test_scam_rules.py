@@ -70,6 +70,26 @@ def test_price_gate_boundaries_are_plausible(price):
     assert rules.evaluate(mk(price=price)).reason_code != "implausible_price"
 
 
+# --- Per-bedroom hard price floor (reason_code below_price_floor) ---
+
+@pytest.mark.parametrize("beds,floor", [(None, 1000), (0, 1000), (1, 1000),
+                                          (2, 2000), (3, 3000)])
+def test_price_floor_per_bed_formula(beds, floor):
+    assert rules.price_floor(beds) == floor
+
+
+@pytest.mark.parametrize("beds,price,rejected", [
+    (3, 2999, True),   # 3BR under its $3,000 floor → scam bait
+    (3, 3000, False),  # 3BR at the floor → clears it
+    (2, 1100, True),   # real example: 2BR nowhere near $1,000/bed
+])
+def test_below_price_floor_boundary(beds, price, rejected):
+    # Prices clear GATE_PRICE_MIN so this exercises the per-bed floor, not
+    # implausible_price.
+    r = rules.evaluate(mk(beds=beds, price=price, image_count=5))
+    assert (r.decision == "reject" and r.reason_code == "below_price_floor") == rejected
+
+
 # --- Per-bedroom luxury price ceiling (reason_code above_price_cap) ---
 
 @pytest.mark.parametrize("beds,cap", [(0, 8000), (1, 8000), (2, 16000),
@@ -364,12 +384,14 @@ def test_studio_not_flagged_against_studio_comps():
 # --- Citywide fallback comps: ONE tier, never auto-reject (calibration guard) ---
 
 def test_citywide_fallback_never_rejects_only_ambiguous():
-    # Reconstructs CL 7944858624: $1,585 "Furnished 2BR Mission" vs a ~$4.1k
-    # citywide 2BR median (~38%). Hood bucket was too thin, so the comp is a
-    # citywide fallback → ambiguous (routed to the LLM), NEVER auto-rejected.
+    # Reconstructs CL 7944858624 ("Furnished 2BR Mission" at ~38% of the
+    # citywide 2BR median), price bumped above the $2,000/bed floor so this
+    # isolates the citywide guardrail rather than tripping the floor reject.
+    # Hood bucket was too thin, so the comp is a citywide fallback →
+    # ambiguous (routed to the LLM), NEVER auto-rejected.
     r = rules.evaluate(
-        mk(price=1585, beds=2, title="Furnished 2BR in the Mission"),
-        comp=citywide(4100))
+        mk(price=2500, beds=2, title="Furnished 2BR in the Mission"),
+        comp=citywide(6600))
     assert r.decision == "ambiguous" and r.reason_code == "below_market_citywide"
 
 
@@ -382,9 +404,10 @@ def test_citywide_fallback_bayview_guardrail_not_rejected():
 
 
 def test_citywide_fallback_deep_discount_is_ambiguous_not_reject():
-    # Even a 24%-of-citywide price (auto-reject territory for a HOOD comp) is
-    # only ambiguous on a citywide comp — cheap-hood mass-reject guardrail.
-    r = rules.evaluate(mk(price=1000, beds=2), comp=citywide(4100))
+    # ~24%-of-citywide price (auto-reject territory for a HOOD comp) is only
+    # ambiguous on a citywide comp — cheap-hood mass-reject guardrail. Price
+    # bumped above the $2,000/bed floor so this isolates the citywide check.
+    r = rules.evaluate(mk(price=2500, beds=2), comp=citywide(10500))
     assert r.decision == "ambiguous" and r.reason_code == "below_market_citywide"
 
 
@@ -392,7 +415,9 @@ def test_citywide_fallback_deep_discount_is_ambiguous_not_reject():
 
 def test_price_per_sqft_floor_fires_as_ambiguous():
     # $1,585 / 900 sqft ≈ $1.76/sqft < $2 floor → ambiguous, never reject.
-    r = rules.evaluate(mk(price=1585, sqft=900, beds=2))
+    # Default (1BR) beds keeps this clear of the $1,000/bed hard floor, so it
+    # isolates the price-per-sqft check.
+    r = rules.evaluate(mk(price=1585, sqft=900))
     assert r.decision == "ambiguous" and r.reason_code == "implausible_price_per_sqft"
 
 

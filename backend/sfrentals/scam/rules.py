@@ -195,6 +195,24 @@ def luxury_price_cap(beds: int | None) -> int:
     reject every studio outright."""
     return min(LUXURY_CAP_MAX, max(beds or 1, 1) * LUXURY_CAP_PER_BED)
 
+
+# --- Per-bedroom hard price floor ---
+# Absolute, comp-independent scam-bait floor: a real multi-bedroom SF unit is
+# never a few hundred dollars per bedroom. Mirror of luxury_price_cap (the
+# per-bed ceiling) — the deterministic backstop the comp-relative below-market
+# rule lacks when a thin/poisoned comp bucket disarms it (and every other price
+# signal only ever defers to a price-conservative LLM). Auto-reject.
+GATE_PRICE_FLOOR_PER_BED = 1000
+BELOW_PRICE_FLOOR_REASON = "below_price_floor"
+
+
+def price_floor(beds: int | None) -> int:
+    """floor(beds) = GREATEST(beds, 1) * GATE_PRICE_FLOOR_PER_BED. `beds or 1`
+    floors both None (unknown) and 0 (studio) at one bedroom's worth, mirroring
+    luxury_price_cap — a studio/1BR keeps the existing GATE_PRICE_MIN floor,
+    while 2BR+ get the stricter per-bed floor."""
+    return max(beds or 1, 1) * GATE_PRICE_FLOOR_PER_BED
+
 # --- Comps-based below-market rule (DESIGN §5) ---
 # Bed-adjusted so a normal studio isn't judged against a hood median skewed by
 # larger units. Deep discounts are scam bait; a false reject is unrecoverable
@@ -271,6 +289,12 @@ def evaluate(listing: ParsedListing, comp: Comp | None = None) -> RuleResult:
     if listing.price is not None and not (
             GATE_PRICE_MIN <= listing.price <= GATE_PRICE_MAX):
         return RuleResult("reject", "implausible_price")
+    # Per-bedroom hard floor: below it a multi-bed unit is scam bait — the
+    # deterministic absolute-price backstop the comp-relative below-market rule
+    # lacks. Reason distinct from implausible_price (a per-bed judgment, not the
+    # flat plausibility band).
+    if listing.price is not None and listing.price < price_floor(listing.beds):
+        return RuleResult("reject", BELOW_PRICE_FLOOR_REASON)
     # Per-bedroom luxury ceiling: not a scam, just out of scope for an
     # apartment-market dataset -- a distinct reason code from implausible_price
     # since this is an exclusion, not a plausibility failure.

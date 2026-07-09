@@ -10,8 +10,9 @@ import structlog
 
 from ..config import settings
 from ..models import ParsedListing, Verdict
-from ..scam.rules import (ABOVE_PRICE_CAP_REASON, GATE_PRICE_MAX, GATE_PRICE_MIN,
-                          luxury_price_cap)
+from ..scam.rules import (ABOVE_PRICE_CAP_REASON, BELOW_PRICE_FLOOR_REASON,
+                          GATE_PRICE_MAX, GATE_PRICE_MIN, luxury_price_cap,
+                          price_floor)
 
 log = structlog.get_logger(__name__)
 
@@ -39,12 +40,13 @@ def touch_seen(conn: psycopg.Connection, items: list[tuple[int, int | None]]) ->
 
     ``items`` is (cl_post_id, index_price) pairs. All are timestamp-touched.
     Where the index price is present, plausible (within the implausible-price
-    gate and the per-bedroom luxury cap), and differs from the stored price,
-    ``listings.price`` is updated and a ``price_history`` row appended — this is
-    what feeds the price-cut lag. Equal or absent prices touch timestamps only
-    (no history spam). An out-of-band or over-cap price is logged and left
-    unapplied (full re-gate is out of scope; regate.regate_over_cap still
-    catches an already-accepted listing whose beds later change under it)."""
+    gate and the per-bedroom luxury cap/floor), and differs from the stored
+    price, ``listings.price`` is updated and a ``price_history`` row appended —
+    this is what feeds the price-cut lag. Equal or absent prices touch
+    timestamps only (no history spam). An out-of-band, over-cap, or under-floor
+    price is logged and left unapplied (full re-gate is out of scope;
+    regate.regate_over_cap still catches an already-accepted listing whose beds
+    later change under it; a symmetric regate_below_floor is a follow-up)."""
     if not items:
         return
     conn.execute(
@@ -63,21 +65,29 @@ def touch_seen(conn: psycopg.Connection, items: list[tuple[int, int | None]]) ->
                     band=(GATE_PRICE_MIN, GATE_PRICE_MAX))
     if not priced:
         return
-    # Luxury-cap check needs each listing's stored beds (the index page has no
-    # beds field) -- one lookup, then filter with the same luxury_price_cap
-    # helper the ingest gate and regate_over_cap use, so the threshold can
-    # never drift between the three call sites.
+    # Cap/floor checks need each listing's stored beds (the index page has no
+    # beds field) -- one lookup, then filter with the same luxury_price_cap/
+    # price_floor helpers the ingest gate and regate_over_cap use, so the
+    # thresholds can never drift between call sites.
     beds_by_id = dict(conn.execute(
         "SELECT cl_post_id, beds FROM listings WHERE cl_post_id = ANY(%s)",
         ([pid for pid, _ in priced],),
     ).fetchall())
-    capped, over_cap = [], []
+    capped, over_cap, under_floor = [], [], []
     for pid, price in priced:
-        (over_cap if price > luxury_price_cap(beds_by_id.get(pid))
-         else capped).append((pid, price))
+        beds = beds_by_id.get(pid)
+        if price > luxury_price_cap(beds):
+            over_cap.append((pid, price))
+        elif price < price_floor(beds):
+            under_floor.append((pid, price))
+        else:
+            capped.append((pid, price))
     if over_cap:
         log.warning("index_price_above_cap", posts=over_cap,
                     reason=ABOVE_PRICE_CAP_REASON)
+    if under_floor:
+        log.warning("index_price_below_floor", posts=under_floor,
+                    reason=BELOW_PRICE_FLOOR_REASON)
     if not capped:
         return
     # Set-wise: update only the rows whose stored price actually changed, then
