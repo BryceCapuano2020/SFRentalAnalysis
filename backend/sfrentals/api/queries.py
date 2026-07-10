@@ -330,17 +330,17 @@ def velocity(conn: psycopg.Connection, hood: int | None, beds: int | None,
         )
         SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY dom) AS median_dom,
                count(*) AS n,
-               count(*) FILTER (WHERE dom <= 7),
+               count(*) FILTER (WHERE dom <= 3),
+               count(*) FILTER (WHERE dom > 3  AND dom <= 7),
                count(*) FILTER (WHERE dom > 7  AND dom <= 14),
                count(*) FILTER (WHERE dom > 14 AND dom <= 30),
                count(*) FILTER (WHERE dom > 30 AND dom <= 60),
-               count(*) FILTER (WHERE dom > 60 AND dom <= 90),
-               count(*) FILTER (WHERE dom > 90)
+               count(*) FILTER (WHERE dom > 60)
         FROM d
         """,
         {"hood": hood, "beds": beds, "since": since},
     ).fetchone()
-    labels = ["0-7d", "8-14d", "15-30d", "31-60d", "61-90d", "90d+"]
+    labels = ["0-3d", "4-7d", "8-14d", "15-30d", "31-60d", "60d+"]
     median = round(row[0]) if row[0] is not None else None
     distribution = [{"label": lb, "count": c} for lb, c in zip(labels, row[2:])]
     return {"median_dom": median, "n": row[1], "distribution": distribution}

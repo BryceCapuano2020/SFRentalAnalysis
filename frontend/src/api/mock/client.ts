@@ -144,8 +144,8 @@ export const mockClient: ApiClient = {
 
   async velocity(f: StatsFilter): Promise<VelocityResponse> {
     const rand = rng((f.hood ?? 0) * 7 + (f.beds ?? 9) * 13 + 5);
-    const labels = ['0-7d', '8-14d', '15-30d', '31-60d', '61-90d', '90d+'];
-    const weights = [0.28, 0.24, 0.22, 0.14, 0.08, 0.04];
+    const labels = ['0-3d', '4-7d', '8-14d', '15-30d', '31-60d', '60d+'];
+    const weights = [0.16, 0.18, 0.24, 0.22, 0.14, 0.06];
     const total = 220 + Math.round(rand() * 140);
     const distribution = labels.map((label, i) => ({
       label,

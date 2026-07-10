@@ -280,15 +280,15 @@ def test_neighborhood_stats_suppressed_below_min_sample(db):
 
 def test_velocity_median_and_buckets(db):
     h = hoods(db)[0]
-    for i, dom in enumerate((5, 10, 20, 40, 80)):
+    for i, dom in enumerate((2, 5, 10, 20, 40, 80)):
         ins(db, 100 + i, h, seen=130, delisted=130 - dom)
     db.commit()
     r = client.get("/api/stats/velocity").json()
-    assert r["n"] == 5
-    assert r["median_dom"] == 20              # middle of {5,10,20,40,80}
+    assert r["n"] == 6
+    assert r["median_dom"] == 15               # middle of {2,5,10,20,40,80}
     counts = {b["label"]: b["count"] for b in r["distribution"]}
-    assert counts == {"0-7d": 1, "8-14d": 1, "15-30d": 1,
-                      "31-60d": 1, "61-90d": 1, "90d+": 0}
+    assert counts == {"0-3d": 1, "4-7d": 1, "8-14d": 1, "15-30d": 1,
+                      "31-60d": 1, "60d+": 1}
 
 
 def test_velocity_dom_group_uses_earliest_start(db):

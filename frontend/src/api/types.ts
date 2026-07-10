@@ -64,7 +64,7 @@ export interface NeighborhoodStat {
 export type NeighborhoodStatsResponse = NeighborhoodStat[];
 
 export interface VelocityBucket {
-  label: string; // e.g. "0-7d"
+  label: string; // e.g. "0-3d"
   count: number;
 }
 
