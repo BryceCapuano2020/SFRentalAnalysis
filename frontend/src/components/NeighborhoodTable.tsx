@@ -5,6 +5,7 @@ import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import type { NeighborhoodStat } from '../api/types';
 import { fmtDelta, fmtInt, fmtUsd, fmtUsd2 } from '../utils/format';
+import { InfoTip } from './InfoTip';
 
 // Drill-through target: pre-filter Listings by neighborhood (+ beds, if given).
 export const hoodHref = (neighborhoodId: number, beds?: number): string =>
@@ -17,18 +18,19 @@ type Key = keyof Pick<
   'name' | 'median_rent' | 'median_ppsf' | 'inventory' | 'wow_change'
 >;
 
-const COLS: { key: Key; label: string; num: boolean; title?: string }[] = [
+const COLS: { key: Key; label: string; num: boolean; title?: string; tip?: React.ReactNode }[] = [
   { key: 'name', label: 'Neighborhood', num: false },
   { key: 'median_rent', label: 'Median rent', num: true },
   { key: 'median_ppsf', label: '$/sqft', num: true },
   { key: 'inventory', label: 'Inventory', num: true },
   {
-    key: 'wow_change', label: 'WoW', num: true,
+    key: 'wow_change', label: 'Weekly change', num: true,
     // Deliberately NOT "change in the median rent at left": that's the
     // standing active-inventory median, while WoW tracks a narrower,
     // different population (this week's vs last week's newly-listed asking
     // prices) — see api/types.ts NeighborhoodStat.wow_change.
     title: 'Week-over-week change in the median asking price of newly-listed units',
+    tip: 'Change from last week in the typical asking price of newly-listed units here. It tracks new listings only, so it can move differently from the Median rent column, which reflects all active listings.',
   },
 ];
 
@@ -132,6 +134,9 @@ export function NeighborhoodTable({
                     <span className="arrow">{dir === 'asc' ? '▲' : '▼'}</span>
                   )}
                 </button>
+                {c.tip && (
+                  <InfoTip label={`What is ${c.label}?`}>{c.tip}</InfoTip>
+                )}
               </th>
             ))}
           </tr>
@@ -165,11 +170,8 @@ export function NeighborhoodTable({
                 <td className="num" {...thinCell(thin)}>
                   {fmtUsd2(r.median_ppsf)}
                 </td>
-                <td className="num">
+                <td className="num" {...thinCell(thin)}>
                   {fmtInt(r.inventory)}
-                  {thin && (
-                    <span style={{ color: 'var(--faint)' }}> · n={r.inventory}</span>
-                  )}
                 </td>
                 {showWow && (
                   <td
