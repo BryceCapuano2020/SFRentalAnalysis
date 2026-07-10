@@ -800,7 +800,7 @@ def _ph(db, pid=1):
 
 
 def _listings(db, **kw):
-    base = dict(hood=None, beds=None, min_price=None, max_price=None,
+    base = dict(hood=None, beds_min=None, beds_max=None, min_price=None, max_price=None,
                 min_sqft=None, has_concession=None, has_price_cut=None,
                 first_seen_hours=None, min_dom=None, reposted=None,
                 pets=None, laundry_in_unit=None, parking=None, housing_type=None,
@@ -865,7 +865,7 @@ def test_conflicting_llm_reject_excluded_from_list_detail_geo(db):
     assert 1 not in {r["cl_post_id"] for r in _listings(db, status="all")}
     assert queries.listing_detail(db, 1) is None
     assert 1 not in {r["cl_post_id"] for r in queries.listings_geo(
-        db, beds=None, min_price=None, max_price=None)}
+        db, beds_min=None, beds_max=None, min_price=None, max_price=None)}
 
 
 # --- soft-hide: reversible retro-hide for scam-suspect listings -------------
