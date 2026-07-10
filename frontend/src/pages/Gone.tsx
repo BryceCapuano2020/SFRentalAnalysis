@@ -8,7 +8,12 @@ import { useEffect, useMemo } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useDelistedListings, useNeighborhoods } from '../api/queries';
 import { AsyncState } from '../components/ui';
-import { BED_OPTIONS } from '../state/filters';
+import { BedroomRangeFilter } from '../components/BedroomRangeFilter';
+import {
+  parseBedsRange,
+  serializeBedsRange,
+  type BedsRange,
+} from '../state/filters';
 import {
   bedsLabel,
   fmtDate,
@@ -50,7 +55,7 @@ export function Gone() {
   const [params, setParams] = useSearchParams();
 
   const hoodRaw = numParam(params.get('hood'));
-  const beds = numParam(params.get('beds'));
+  const { bedsMin, bedsMax } = parseBedsRange(params);
   const page = Math.max(1, numParam(params.get('page')) ?? 1);
 
   // Same deep-link guard as Listings: a `hood` id absent from the loaded
@@ -85,9 +90,22 @@ export function Gone() {
     );
   };
 
+  // Beds range → bmin/bmax URL keys, resetting to page 1 like any filter change.
+  const updateBeds = (r: BedsRange) =>
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        serializeBedsRange(r, next);
+        next.delete('page');
+        return next;
+      },
+      { replace: true },
+    );
+
   const { data, isLoading, isError } = useDelistedListings({
     hood,
-    beds,
+    beds_min: bedsMin,
+    beds_max: bedsMax,
     status: 'delisted',
     page,
   });
@@ -156,23 +174,11 @@ export function Gone() {
             ))}
           </select>
         </div>
-        <div className="field">
-          <label htmlFor="g-beds">Bedrooms</label>
-          <select
-            id="g-beds"
-            value={beds ?? ''}
-            onChange={(e) =>
-              update({ beds: e.target.value ? Number(e.target.value) : undefined })
-            }
-          >
-            <option value="">All</option>
-            {BED_OPTIONS.map((b) => (
-              <option key={b} value={b}>
-                {bedsLabel(b)}
-              </option>
-            ))}
-          </select>
-        </div>
+        <BedroomRangeFilter
+          idPrefix="g-beds"
+          value={{ bedsMin, bedsMax }}
+          onChange={updateBeds}
+        />
       </div>
 
       {summary && (

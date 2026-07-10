@@ -34,19 +34,23 @@ import {
 import { useFilters } from '../state/filters';
 import { DOM_CAVEAT, DOM_CAVEAT_SHORT, SINCE_LAUNCH } from '../utils/copy';
 import { fmtInt, fmtPct, fmtUsd } from '../utils/format';
-import { bedsLabel } from '../utils/format';
+import { bedsRangeLabel } from '../utils/format';
 
 // All-sizes medians blend studios..3BR+, so an unscoped filter reads high;
 // label the scope up front so the KPI can't be mistaken for a typical unit.
-export function medianScopeLabel(beds: number | undefined): string {
-  return beds !== undefined ? bedsLabel(beds) : 'all sizes';
+export function medianScopeLabel(
+  min: number | undefined,
+  max: number | undefined,
+): string {
+  return bedsRangeLabel(min, max);
 }
 
 export function Dashboard() {
   const { filters } = useFilters();
   const statFilter = {
     hood: filters.hood,
-    beds: filters.beds,
+    beds_min: filters.bedsMin,
+    beds_max: filters.bedsMax,
     window: filters.window,
   };
 
@@ -57,12 +61,17 @@ export function Dashboard() {
   const rentByBeds = useRentByBeds({ hood: filters.hood, window: filters.window });
   // Chart = all-beds inventory (hood only); KPIs = hood + beds scope.
   const inventoryChart = useInventory({ hood: filters.hood });
-  const inventoryKpi = useInventory({ hood: filters.hood, beds: filters.beds });
+  const inventoryKpi = useInventory({
+    hood: filters.hood,
+    beds_min: filters.bedsMin,
+    beds_max: filters.bedsMax,
+  });
   const scam = useScamRate(filters.window);
   const gateAccuracy = useGateAccuracy();
   const reposts = useReposts(filters.window);
 
-  const bedsFiltered = filters.beds !== undefined;
+  const bedsFiltered =
+    filters.bedsMin !== undefined || filters.bedsMax !== undefined;
   const scamPct = scam.data ? fmtPct(scam.data.overall_rate) : null;
   // Honest counterweight to the headline: of what we DO pass, how much still
   // slips through and gets caught later (backend gate_accuracy's M1 rate).
@@ -146,7 +155,7 @@ export function Dashboard() {
               <Stat
                 label="Median rent"
                 value={fmtUsd(medianRent)}
-                sub={`${medianScopeLabel(filters.beds)} · Craigslist sub-market`}
+                sub={`${medianScopeLabel(filters.bedsMin, filters.bedsMax)} · Craigslist sub-market`}
               />
               <Stat
                 label="Active inventory"
@@ -254,7 +263,8 @@ export function Dashboard() {
                 <NeighborhoodTable
                   rows={stats.data}
                   selectedHood={filters.hood}
-                  beds={filters.beds}
+                  bedsMin={filters.bedsMin}
+                  bedsMax={filters.bedsMax}
                 />
               )}
             </AsyncState>
@@ -263,7 +273,7 @@ export function Dashboard() {
           <Card
             title="Rent per bedroom"
             sub={
-              filters.beds !== undefined
+              bedsFiltered
                 ? 'per BR · median · p25–p75 · all beds'
                 : 'per BR · median · p25–p75'
             }

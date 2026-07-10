@@ -108,7 +108,8 @@ export interface BudgetNeighborhood {
 
 export interface BudgetResponse {
   max_price: number;
-  beds: number | null;
+  beds_min: number | null; // echoed bedroom-range filter (min..max, inclusive)
+  beds_max: number | null;
   total_active: number;
   affordable: number;
   affordable_pct: number; // affordable / total_active, 0..1
@@ -276,8 +277,7 @@ export interface GeoListing {
   beds: number | null;
 }
 
-export interface GeoFilter {
-  beds?: number;
+export interface GeoFilter extends BedsRangeFilter {
   min_price?: number;
   max_price?: number;
 }
@@ -296,9 +296,16 @@ export type HoodCollection = FeatureCollection<Geometry, HoodProps>;
 // Query param shapes
 export type Window = '30d' | '90d' | '180d' | '365d';
 
-export interface StatsFilter {
+// Bedroom range (min..max, inclusive) over the 0..5 buckets where 5 = "5+"
+// (open top). Either bound omitted = unbounded on that side; both omitted = all
+// sizes. Shared across every filtered endpoint.
+export interface BedsRangeFilter {
+  beds_min?: number;
+  beds_max?: number;
+}
+
+export interface StatsFilter extends BedsRangeFilter {
   hood?: number; // neighborhood id; omit = all
-  beds?: number; // omit = all
   window?: Window;
 }
 
@@ -318,9 +325,8 @@ export type ListingSort =
   | 'price_cut'
   | '-price_cut';
 
-export interface ListingsFilter {
+export interface ListingsFilter extends BedsRangeFilter {
   hood?: number;
-  beds?: number;
   min_price?: number;
   max_price?: number;
   min_sqft?: number;
@@ -350,9 +356,8 @@ export type HousingType =
   | 'flat'
   | 'other';
 
-export interface BudgetFilter {
+export interface BudgetFilter extends BedsRangeFilter {
   max_price: number;
-  beds?: number;
 }
 
 export interface ApiClient {
@@ -360,7 +365,7 @@ export interface ApiClient {
   neighborhoodStats(): Promise<NeighborhoodStatsResponse>;
   velocity(f: StatsFilter): Promise<VelocityResponse>;
   rentByBeds(f: StatsFilter): Promise<RentByBedsResponse>;
-  inventory(f: Pick<StatsFilter, 'hood' | 'beds'>): Promise<InventoryResponse>;
+  inventory(f: Pick<StatsFilter, 'hood' | 'beds_min' | 'beds_max'>): Promise<InventoryResponse>;
   market(): Promise<MarketResponse>;
   budget(f: BudgetFilter): Promise<BudgetResponse>;
   reposts(f: Pick<StatsFilter, 'window'>): Promise<RepostsResponse>;
@@ -461,9 +466,8 @@ export interface DelistedListing extends Listing {
 }
 
 // Gone-feed query: same core filters as Listings, pinned to archive mode.
-export interface GoneFilter {
+export interface GoneFilter extends BedsRangeFilter {
   hood?: number;
-  beds?: number;
   min_price?: number;
   max_price?: number;
   status: 'delisted';
@@ -475,7 +479,7 @@ export interface GoneFilter {
 // Metrics are honestly sparse early — buckets carry an `n` and light up
 // automatically as the tracker accrues history.
 
-export type NegotiationFilter = Pick<StatsFilter, 'hood' | 'beds'>;
+export type NegotiationFilter = Pick<StatsFilter, 'hood' | 'beds_min' | 'beds_max'>;
 
 export interface NegotiationBedsBucket {
   beds: number; // 0 = studio

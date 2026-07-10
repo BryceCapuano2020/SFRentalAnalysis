@@ -14,7 +14,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import type { FeatureCollection } from 'geojson';
 import { useListingsGeo, useNeighborhoodsGeo } from '../api/queries';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
-import { BED_OPTIONS } from '../state/filters';
+import { BedroomRangeFilter } from '../components/BedroomRangeFilter';
 import { useUrlState } from '../state/useUrlState';
 import { bedsLabel, fmtUsd } from '../utils/format';
 import { listingsToGeoJSON, rentScale } from '../utils/geo';
@@ -62,17 +62,20 @@ interface ClusterHover {
   y: number;
 }
 
-// Raw map URL params — beds/min_price/max_price kept as strings 1:1 with the
-// query keys; `filter` below derives the typed GeoFilter used for fetching.
+// Raw map URL params — bmin/bmax (bedroom range) + min_price/max_price kept as
+// strings 1:1 with the query keys; `filter` below derives the typed GeoFilter
+// used for fetching.
 interface MapUrlFilters {
-  beds: string;
+  bmin: string;
+  bmax: string;
   min_price: string;
   max_price: string;
 }
 
 function parseMapUrlFilters(p: URLSearchParams): MapUrlFilters {
   return {
-    beds: p.get('beds') ?? '',
+    bmin: p.get('bmin') ?? '',
+    bmax: p.get('bmax') ?? '',
     min_price: p.get('min_price') ?? '',
     max_price: p.get('max_price') ?? '',
   };
@@ -94,18 +97,25 @@ function serializeMapUrlFilters(
 export function MapView() {
   const navigate = useNavigate();
   const [urlFilters, setUrlFilter] = useUrlState(parseMapUrlFilters, serializeMapUrlFilters);
-  const bedsRaw = urlFilters.beds;
+  const bminRaw = urlFilters.bmin;
+  const bmaxRaw = urlFilters.bmax;
   const minPrice = urlFilters.min_price;
   const maxPrice = urlFilters.max_price;
   const filter: GeoFilter = useMemo(
     () => ({
-      beds: bedsRaw && /^\d+$/.test(bedsRaw) ? Number(bedsRaw) : undefined,
+      beds_min: /^\d+$/.test(bminRaw) ? Number(bminRaw) : undefined,
+      beds_max: /^\d+$/.test(bmaxRaw) ? Number(bmaxRaw) : undefined,
       min_price: minPrice ? Number(minPrice) : undefined,
       max_price: maxPrice ? Number(maxPrice) : undefined,
     }),
-    [bedsRaw, minPrice, maxPrice],
+    [bminRaw, bmaxRaw, minPrice, maxPrice],
   );
   const setParam = (k: keyof MapUrlFilters, v: string) => setUrlFilter({ [k]: v });
+  const setBeds = (r: { bedsMin?: number; bedsMax?: number }) =>
+    setUrlFilter({
+      bmin: r.bedsMin != null ? String(r.bedsMin) : '',
+      bmax: r.bedsMax != null ? String(r.bedsMax) : '',
+    });
 
   // Price inputs: draft state keeps the input responsive per keystroke; only
   // the debounced value pushes to the URL (and re-queries). Resync the draft
@@ -396,21 +406,11 @@ export function MapView() {
       </p>
 
       <div className="filterbar">
-        <div className="field">
-          <label htmlFor="m-beds">Bedrooms</label>
-          <select
-            id="m-beds"
-            value={filter.beds ?? ''}
-            onChange={(e) => setParam('beds', e.target.value)}
-          >
-            <option value="">All</option>
-            {BED_OPTIONS.map((b) => (
-              <option key={b} value={b}>
-                {bedsLabel(b)}
-              </option>
-            ))}
-          </select>
-        </div>
+        <BedroomRangeFilter
+          idPrefix="m-beds"
+          value={{ bedsMin: filter.beds_min, bedsMax: filter.beds_max }}
+          onChange={setBeds}
+        />
         <div className="field">
           <label htmlFor="m-min">Min price</label>
           <input
@@ -530,7 +530,8 @@ export function MapView() {
 // function so the param mapping is unit-testable without a live map.
 export function hoodDrillthroughParams(hoodId: number, filter: GeoFilter): string {
   const qs = new URLSearchParams({ hood: String(hoodId) });
-  if (filter.beds !== undefined) qs.set('beds', String(filter.beds));
+  if (filter.beds_min !== undefined) qs.set('bmin', String(filter.beds_min));
+  if (filter.beds_max !== undefined) qs.set('bmax', String(filter.beds_max));
   if (filter.min_price !== undefined) qs.set('min', String(filter.min_price));
   if (filter.max_price !== undefined) qs.set('max', String(filter.max_price));
   return qs.toString();

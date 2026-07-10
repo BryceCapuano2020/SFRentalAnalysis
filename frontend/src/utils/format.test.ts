@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   bedsLabel,
+  bedsRangeLabel,
   fmtDelta,
   fmtPriceCut,
   fmtUsd,
@@ -67,6 +68,16 @@ describe('formatters', () => {
     expect(bedsLabel(0)).toBe('Studio');
     expect(bedsLabel(2)).toBe('2 BR');
     expect(bedsLabel(5)).toBe('5+ BR');
+  });
+
+  it('bedsRangeLabel describes all-sizes, single, range, and open-ended bounds', () => {
+    expect(bedsRangeLabel(undefined, undefined)).toBe('all sizes');
+    expect(bedsRangeLabel(2, 2)).toBe('2 BR');
+    expect(bedsRangeLabel(0, 1)).toBe('Studio–1 BR');
+    expect(bedsRangeLabel(1, 3)).toBe('1–3 BR');
+    expect(bedsRangeLabel(2, 5)).toBe('2+ BR'); // max 5 = open "5+" top
+    expect(bedsRangeLabel(2, undefined)).toBe('2+ BR');
+    expect(bedsRangeLabel(undefined, 2)).toBe('up to 2 BR');
   });
 
   it('relativeTime buckets minutes/hours/days with floor semantics', () => {

@@ -4,6 +4,12 @@
 // useListingFilters wires them to the URL with replace-style updates.
 
 import type { HousingType, ListingSort, ListingsFilter } from '../api/types';
+import {
+  bedsToApi,
+  parseBedsRange,
+  serializeBedsRange,
+  type BedsRange,
+} from './filters';
 import { useUrlState } from './useUrlState';
 
 export type SortKey =
@@ -43,9 +49,8 @@ const DEFAULT_SORT: SortKey = 'posted';
 // Active listings on-market >= this many days read as stale (= negotiable).
 export const STALE_DOM = 30;
 
-export interface ListingFilters {
+export interface ListingFilters extends BedsRange {
   hood?: number;
-  beds?: number; // 0 = studio
   minPrice: string;
   maxPrice: string;
   concession: boolean;
@@ -89,7 +94,7 @@ export function parseListingFilters(p: URLSearchParams): ListingFilters {
   const htRaw = p.get('htype') as HousingType | null;
   return {
     hood: num(p.get('hood')),
-    beds: num(p.get('beds')),
+    ...parseBedsRange(p),
     minPrice: priceRaw('min'),
     maxPrice: priceRaw('max'),
     concession: flag('concession'),
@@ -117,7 +122,7 @@ export function serializeListingFilters(f: ListingFilters): URLSearchParams {
     if (v) p.set(k, '1');
   };
   set('hood', f.hood);
-  set('beds', f.beds);
+  serializeBedsRange(f, p);
   set('min', f.minPrice);
   set('max', f.maxPrice);
   flag('concession', f.concession);
@@ -139,7 +144,7 @@ export function serializeListingFilters(f: ListingFilters): URLSearchParams {
 export function toApiFilter(f: ListingFilters): ListingsFilter {
   return {
     hood: f.hood,
-    beds: f.beds,
+    ...bedsToApi(f),
     min_price: f.minPrice ? Number(f.minPrice) : undefined,
     max_price: f.maxPrice ? Number(f.maxPrice) : undefined,
     has_concession: f.concession || undefined,

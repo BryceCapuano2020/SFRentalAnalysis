@@ -66,9 +66,14 @@ const hoods: HoodCollection = {
 };
 
 describe('hoodDrillthroughParams', () => {
-  it('carries beds and price using the Listings page keys (min/max)', () => {
-    const qs = hoodDrillthroughParams(1, { beds: 2, min_price: 1500, max_price: 4000 });
-    expect(qs).toBe('hood=1&beds=2&min=1500&max=4000');
+  it('carries the beds range and price using the Listings page keys (bmin/bmax/min/max)', () => {
+    const qs = hoodDrillthroughParams(1, {
+      beds_min: 1,
+      beds_max: 2,
+      min_price: 1500,
+      max_price: 4000,
+    });
+    expect(qs).toBe('hood=1&bmin=1&bmax=2&min=1500&max=4000');
   });
 
   it('omits price params when unset', () => {

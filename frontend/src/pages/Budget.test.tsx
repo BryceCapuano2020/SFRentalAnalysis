@@ -29,7 +29,8 @@ vi.mock('echarts-for-react/lib/core', () => ({ default: ReactEChartsMock }));
 
 const data: BudgetResponse = {
   max_price: 3000,
-  beds: null,
+  beds_min: null,
+  beds_max: null,
   total_active: 100,
   affordable: 40,
   affordable_pct: 0.4,
@@ -60,7 +61,7 @@ describe('Budget neighborhood-bar drill-through', () => {
     expect(navigateMock).toHaveBeenCalledWith('/listings?hood=7&max=3000');
   });
 
-  it('carries the beds filter when one is active', () => {
+  it('carries the beds range when one is active (incl. legacy beds= back-compat)', () => {
     render(
       <MemoryRouter initialEntries={['/budget?max_price=3000&beds=2']}>
         <Budget />
@@ -68,7 +69,9 @@ describe('Budget neighborhood-bar drill-through', () => {
     );
     const call = ReactEChartsMock.mock.calls.find((c) => c[0].onEvents);
     call![0].onEvents!.click({ name: 'Mission' });
-    expect(navigateMock).toHaveBeenCalledWith('/listings?hood=7&max=3000&beds=2');
+    expect(navigateMock).toHaveBeenCalledWith(
+      '/listings?hood=7&max=3000&bmin=2&bmax=2',
+    );
   });
 
   it('ignores clicks on a bar it cannot resolve to a known neighborhood', () => {
@@ -98,13 +101,13 @@ describe('Budget → Listings CTA', () => {
     expect(cta.getAttribute('href')).toBe('/listings?max=3000');
   });
 
-  it('carries the beds filter when one is active', () => {
+  it('carries the beds range when one is active', () => {
     render(
-      <MemoryRouter initialEntries={['/budget?max_price=3000&beds=2']}>
+      <MemoryRouter initialEntries={['/budget?max_price=3000&bmin=1&bmax=3']}>
         <Budget />
       </MemoryRouter>,
     );
     const cta = screen.getByRole('link', { name: /see all listings under/i });
-    expect(cta.getAttribute('href')).toBe('/listings?max=3000&beds=2');
+    expect(cta.getAttribute('href')).toBe('/listings?max=3000&bmin=1&bmax=3');
   });
 });

@@ -58,15 +58,19 @@ export const BED_MULT: Record<number, number> = {
 // aggregations exercise the backend's LEAST(beds,5) → "5+" collapse.
 export const BEDS = [0, 1, 2, 3, 4, 5, 6];
 
-// Mirrors the backend's `LEAST(beds, 5) = :beds` filter predicate: a `beds`
-// filter of 5 ("5+") matches every listing with beds >= 5; 0-4 match exactly.
+// Mirrors the backend's beds_filter_sql RANGE predicate over the LEAST(beds,5)
+// bucket: a listing matches when its bucket is within [min..max] (inclusive).
+// Either bound undefined = unbounded on that side; both undefined = all. A max
+// of 5 is the open "5+" top (beds >= 5 all bucket to 5).
 export function matchesBeds(
   listingBeds: number | null | undefined,
-  filter: number | undefined,
+  min: number | undefined,
+  max: number | undefined,
 ): boolean {
-  if (filter === undefined) return true;
+  if (min === undefined && max === undefined) return true;
   if (listingBeds == null) return false;
-  return Math.min(listingBeds, 5) === filter;
+  const b = Math.min(listingBeds, 5);
+  return (min === undefined || b >= min) && (max === undefined || b <= max);
 }
 
 export function windowDays(w?: string): number {

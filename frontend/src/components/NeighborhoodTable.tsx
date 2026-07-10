@@ -4,14 +4,18 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import type { NeighborhoodStat } from '../api/types';
+import type { BedsRange } from '../state/filters';
 import { fmtDelta, fmtInt, fmtUsd, fmtUsd2 } from '../utils/format';
 import { InfoTip } from './InfoTip';
 
-// Drill-through target: pre-filter Listings by neighborhood (+ beds, if given).
-export const hoodHref = (neighborhoodId: number, beds?: number): string =>
-  beds === undefined
-    ? `/listings?hood=${neighborhoodId}`
-    : `/listings?hood=${neighborhoodId}&beds=${beds}`;
+// Drill-through target: pre-filter Listings by neighborhood (+ beds range, if
+// set). Uses the Listings page's own bmin/bmax URL keys.
+export const hoodHref = (neighborhoodId: number, beds?: BedsRange): string => {
+  const q = new URLSearchParams({ hood: String(neighborhoodId) });
+  if (beds?.bedsMin !== undefined) q.set('bmin', String(beds.bedsMin));
+  if (beds?.bedsMax !== undefined) q.set('bmax', String(beds.bedsMax));
+  return `/listings?${q.toString()}`;
+};
 
 type Key = keyof Pick<
   NeighborhoodStat,
@@ -83,12 +87,15 @@ const wowCell = (r: NeighborhoodStat) => {
 export function NeighborhoodTable({
   rows,
   selectedHood,
-  beds,
+  bedsMin,
+  bedsMax,
 }: {
   rows: NeighborhoodStat[];
   selectedHood?: number;
-  beds?: number;
+  bedsMin?: number;
+  bedsMax?: number;
 }) {
+  const beds: BedsRange = { bedsMin, bedsMax };
   const navigate = useNavigate();
   const [key, setKey] = useState<Key>('median_rent');
   const [dir, setDir] = useState<'asc' | 'desc'>('desc');

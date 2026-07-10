@@ -8,8 +8,8 @@ describe('mockNegotiation', () => {
     expect(d.time_to_delist.by_hood.length).toBeGreaterThan(0);
   });
 
-  it('propagates the beds filter to every time-to-delist bucket', async () => {
-    const d = await mockNegotiation({ beds: 1 });
+  it('propagates the beds range to every time-to-delist bucket', async () => {
+    const d = await mockNegotiation({ beds_min: 1, beds_max: 1 });
     expect(d.time_to_delist.by_beds.every((b) => b.beds === 1)).toBe(true);
     expect(d.time_to_delist.by_beds.length).toBe(1);
   });

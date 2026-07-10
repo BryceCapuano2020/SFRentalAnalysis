@@ -80,11 +80,13 @@ export const mockClient: ApiClient = {
     const days = windowDays(f.window);
     const hoodIds = f.hood ? [f.hood] : NEIGHBORHOODS.map((n) => n.id);
     // Backend buckets beds via LEAST(beds,5) ("5+"); collapse + dedup so an
-    // unfiltered request doesn't emit separate raw-6 and bucketed-5 series.
-    const bedList =
-      f.beds !== undefined
-        ? [f.beds]
-        : [...new Set(BEDS.map((b) => Math.min(b, 5)))];
+    // unfiltered request doesn't emit separate raw-6 and bucketed-5 series,
+    // then keep only the buckets inside the requested [min..max] range.
+    const min = f.beds_min ?? 0;
+    const max = f.beds_max ?? 5;
+    const bedList = [...new Set(BEDS.map((b) => Math.min(b, 5)))].filter(
+      (b) => b >= min && b <= max,
+    );
     // aggregate across hoods when "all" selected → one series per bed.
     const series = bedList.map((beds) => {
       const base = trendSeries(hoodIds[0], beds, days);
@@ -143,7 +145,7 @@ export const mockClient: ApiClient = {
   },
 
   async velocity(f: StatsFilter): Promise<VelocityResponse> {
-    const rand = rng((f.hood ?? 0) * 7 + (f.beds ?? 9) * 13 + 5);
+    const rand = rng((f.hood ?? 0) * 7 + (f.beds_min ?? 9) * 13 + (f.beds_max ?? 9) * 17 + 5);
     const labels = ['0-3d', '4-7d', '8-14d', '15-30d', '31-60d', '60d+'];
     const weights = [0.16, 0.18, 0.24, 0.22, 0.14, 0.06];
     const total = 220 + Math.round(rand() * 140);
@@ -174,7 +176,7 @@ export const mockClient: ApiClient = {
   },
 
   async inventory(
-    f: Pick<StatsFilter, 'hood' | 'beds'>,
+    f: Pick<StatsFilter, 'hood' | 'beds_min' | 'beds_max'>,
   ): Promise<InventoryResponse> {
     const rand = rng((f.hood ?? 0) * 19 + 2);
     const counts = Object.keys(BED_MULT)
@@ -187,14 +189,18 @@ export const mockClient: ApiClient = {
           count: Math.round((per * scale * (0.7 + rand() * 0.6)) / 8),
         };
       })
-      .filter((c) => f.beds === undefined || c.beds === f.beds);
+      .filter(
+        (c) =>
+          (f.beds_min === undefined || c.beds >= f.beds_min) &&
+          (f.beds_max === undefined || c.beds <= f.beds_max),
+      );
     // true median of active listing prices under the hood/beds filter.
     const active = buildListings().filter(
       (l) =>
         l.price != null &&
         (l.days_on_market ?? 0) <= 90 &&
         (f.hood === undefined || hoodId(l.neighborhood) === f.hood) &&
-        matchesBeds(l.beds, f.beds),
+        matchesBeds(l.beds, f.beds_min, f.beds_max),
     );
     return delay({ counts, median_rent: median(active.map((l) => l.price)) });
   },
@@ -209,7 +215,7 @@ export const mockClient: ApiClient = {
       (l) =>
         (l.days_on_market ?? 0) <= 90 &&
         l.price != null &&
-        matchesBeds(l.beds, f.beds),
+        matchesBeds(l.beds, f.beds_min, f.beds_max),
     );
     const under = (l: Listing) => (l.price ?? Infinity) <= f.max_price;
     const affordableRows = universe.filter(under);
@@ -256,7 +262,8 @@ export const mockClient: ApiClient = {
     const affordable = affordableRows.length;
     return delay({
       max_price: f.max_price,
-      beds: f.beds ?? null,
+      beds_min: f.beds_min ?? null,
+      beds_max: f.beds_max ?? null,
       total_active: total,
       affordable,
       affordable_pct: total ? +(affordable / total).toFixed(4) : 0,
@@ -344,7 +351,7 @@ export const mockClient: ApiClient = {
     const all = buildListings();
     let rows: Listing[] = all.filter((l) => {
       if (f.hood && hoodId(l.neighborhood) !== f.hood) return false;
-      if (!matchesBeds(l.beds, f.beds)) return false;
+      if (!matchesBeds(l.beds, f.beds_min, f.beds_max)) return false;
       if (f.min_price && (l.price ?? 0) < f.min_price) return false;
       if (f.max_price && (l.price ?? Infinity) > f.max_price) return false;
       if (f.min_sqft && (l.sqft ?? 0) < f.min_sqft) return false;
@@ -376,7 +383,7 @@ export const mockClient: ApiClient = {
 
   async listingsGeo(f: GeoFilter): Promise<GeoListing[]> {
     const rows = buildGeoListings().filter((l) => {
-      if (!matchesBeds(l.beds, f.beds)) return false;
+      if (!matchesBeds(l.beds, f.beds_min, f.beds_max)) return false;
       if (f.min_price && (l.price ?? 0) < f.min_price) return false;
       if (f.max_price && (l.price ?? Infinity) > f.max_price) return false;
       return true;
@@ -899,7 +906,7 @@ mockClient.listings = async (f) => {
     status === 'all' ? [...buildDelisted(), ...buildListings()] : buildDelisted();
   const rows = universe.filter((l) => {
     if (f.hood && hoodId(l.neighborhood) !== f.hood) return false;
-    if (!matchesBeds(l.beds, f.beds)) return false;
+    if (!matchesBeds(l.beds, f.beds_min, f.beds_max)) return false;
     if (f.min_price && (l.price ?? 0) < f.min_price) return false;
     if (f.max_price && (l.price ?? Infinity) > f.max_price) return false;
     return true;
@@ -921,7 +928,7 @@ export function mockNegotiation(
     (l) =>
       (l.days_on_market ?? 0) <= 90 &&
       (f.hood === undefined || hoodId(l.neighborhood) === f.hood) &&
-      matchesBeds(l.beds, f.beds),
+      matchesBeds(l.beds, f.beds_min, f.beds_max),
   );
 
   // Time-to-delist proxy: days_on_market medians by beds and by hood.

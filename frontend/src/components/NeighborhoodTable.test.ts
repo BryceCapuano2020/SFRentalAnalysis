@@ -50,12 +50,14 @@ describe('hoodHref', () => {
     expect(hoodHref(3)).toBe('/listings?hood=3');
   });
 
-  it('carries the beds filter through to the drill-through target', () => {
-    expect(hoodHref(3, 2)).toBe('/listings?hood=3&beds=2');
+  it('carries the beds range through to the drill-through target', () => {
+    expect(hoodHref(3, { bedsMin: 1, bedsMax: 2 })).toBe(
+      '/listings?hood=3&bmin=1&bmax=2',
+    );
   });
 
-  it('carries a studio (beds=0) filter, not treating it as unset', () => {
-    expect(hoodHref(3, 0)).toBe('/listings?hood=3&beds=0');
+  it('carries a studio (bedsMin=0) floor, not treating it as unset', () => {
+    expect(hoodHref(3, { bedsMin: 0 })).toBe('/listings?hood=3&bmin=0');
   });
 });
 

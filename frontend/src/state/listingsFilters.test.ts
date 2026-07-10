@@ -29,7 +29,8 @@ describe('listing filter URL round-trip', () => {
     const f: ListingFilters = {
       ...BASE,
       hood: 4,
-      beds: 0, // studio must survive
+      bedsMin: 0, // studio floor must survive
+      bedsMax: 3,
       minPrice: '2000',
       maxPrice: '4500',
       concession: true,
@@ -53,10 +54,11 @@ describe('listing filter URL round-trip', () => {
 
   it('ignores malformed hood/beds/price/housing-type/sort values', () => {
     const f = parseListingFilters(
-      new URLSearchParams('hood=x&beds=y&min=abc&htype=castle&sort=bogus'),
+      new URLSearchParams('hood=x&bmin=y&min=abc&htype=castle&sort=bogus'),
     );
     expect(f.hood).toBeUndefined();
-    expect(f.beds).toBeUndefined();
+    expect(f.bedsMin).toBeUndefined();
+    expect(f.bedsMax).toBeUndefined();
     expect(f.minPrice).toBe('');
     expect(f.housingType).toBeUndefined();
     expect(f.sortKey).toBe('posted');

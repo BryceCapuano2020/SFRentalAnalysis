@@ -2,8 +2,8 @@
 // State lives in the URL via useFilters.
 
 import { useNeighborhoods } from '../api/queries';
-import { BED_OPTIONS, WINDOWS, useFilters } from '../state/filters';
-import { bedsLabel } from '../utils/format';
+import { WINDOWS, useFilters } from '../state/filters';
+import { BedroomRangeFilter } from './BedroomRangeFilter';
 
 const DEFAULT_WINDOW = '90d';
 
@@ -13,7 +13,8 @@ export function FilterBar() {
 
   const isDirty =
     filters.hood != null ||
-    filters.beds != null ||
+    filters.bedsMin != null ||
+    filters.bedsMax != null ||
     filters.window !== DEFAULT_WINDOW;
 
   return (
@@ -36,23 +37,11 @@ export function FilterBar() {
         </select>
       </div>
 
-      <div className="field">
-        <label htmlFor="f-beds">Bedrooms</label>
-        <select
-          id="f-beds"
-          value={filters.beds ?? ''}
-          onChange={(e) =>
-            update({ beds: e.target.value ? Number(e.target.value) : undefined })
-          }
-        >
-          <option value="">All</option>
-          {BED_OPTIONS.map((b) => (
-            <option key={b} value={b}>
-              {bedsLabel(b)}
-            </option>
-          ))}
-        </select>
-      </div>
+      <BedroomRangeFilter
+        idPrefix="f-beds"
+        value={{ bedsMin: filters.bedsMin, bedsMax: filters.bedsMax }}
+        onChange={update}
+      />
 
       <div className="field">
         <label>Time window</label>
@@ -75,7 +64,12 @@ export function FilterBar() {
           type="button"
           className="filter-reset"
           onClick={() =>
-            update({ hood: undefined, beds: undefined, window: DEFAULT_WINDOW })
+            update({
+              hood: undefined,
+              bedsMin: undefined,
+              bedsMax: undefined,
+              window: DEFAULT_WINDOW,
+            })
           }
         >
           Reset

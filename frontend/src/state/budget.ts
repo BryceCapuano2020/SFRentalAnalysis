@@ -2,12 +2,11 @@
 // ceiling + optional beds filter. Pure parse/serialize helpers are unit-tested;
 // the hook wires them to the query string like the dashboard filters.
 
-import { BED_OPTIONS } from './filters';
+import { parseBedsRange, serializeBedsRange, type BedsRange } from './filters';
 import { useUrlState } from './useUrlState';
 
-export interface BudgetState {
+export interface BudgetState extends BedsRange {
   maxPrice: number;
-  beds?: number; // 0 = studio; omit = all
 }
 
 export const DEFAULT_BUDGET = 3500;
@@ -15,19 +14,13 @@ export const BUDGET_PRESETS = [2000, 3000, 4000, 5000];
 
 export function parseBudget(p: URLSearchParams): BudgetState {
   const priceRaw = p.get('max_price');
-  const bedsRaw = p.get('beds');
   const maxPrice =
     priceRaw && /^\d+$/.test(priceRaw) && Number(priceRaw) > 0
       ? Number(priceRaw)
       : DEFAULT_BUDGET;
-  // Out-of-range beds (e.g. ?beds=99) would leave the select blank while the
-  // "5+ BR" copy still claims it's active — ignore anything outside the
-  // select's own options instead of passing it through.
-  const beds =
-    bedsRaw && /^\d+$/.test(bedsRaw) && BED_OPTIONS.includes(Number(bedsRaw))
-      ? Number(bedsRaw)
-      : undefined;
-  return { maxPrice, beds };
+  // Out-of-range bounds (e.g. ?bmin=99) are dropped by parseBedsRange, so a bad
+  // param can't leave the selects blank while the copy still claims a filter.
+  return { maxPrice, ...parseBedsRange(p) };
 }
 
 export function serializeBudget(
@@ -40,7 +33,8 @@ export function serializeBudget(
     else p.set(k, String(v));
   };
   if ('maxPrice' in f) set('max_price', f.maxPrice);
-  if ('beds' in f) set('beds', f.beds);
+  if ('bedsMin' in f || 'bedsMax' in f)
+    serializeBedsRange({ bedsMin: f.bedsMin, bedsMax: f.bedsMax }, p);
   return p;
 }
 

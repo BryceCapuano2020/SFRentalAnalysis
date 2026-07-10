@@ -126,7 +126,7 @@ export function useRentByBeds(
 }
 
 export function useInventory(
-  f: Pick<StatsFilter, 'hood' | 'beds'>,
+  f: Pick<StatsFilter, 'hood' | 'beds_min' | 'beds_max'>,
 ): UseQueryResult<InventoryResponse> {
   return useQuery({
     queryKey: ['inventory', f],

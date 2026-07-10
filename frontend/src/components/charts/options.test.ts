@@ -14,7 +14,8 @@ import type {
 
 const budget = (over: Partial<BudgetResponse> = {}): BudgetResponse => ({
   max_price: 3500,
-  beds: null,
+  beds_min: null,
+  beds_max: null,
   total_active: 100,
   affordable: 40,
   affordable_pct: 0.4,

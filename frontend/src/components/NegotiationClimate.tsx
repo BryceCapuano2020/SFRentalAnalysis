@@ -18,7 +18,11 @@ const MIN_N = 5;
 
 export function NegotiationClimate() {
   const { filters } = useFilters();
-  const neg = useNegotiation({ hood: filters.hood, beds: filters.beds });
+  const neg = useNegotiation({
+    hood: filters.hood,
+    beds_min: filters.bedsMin,
+    beds_max: filters.bedsMax,
+  });
   const d = neg.data;
 
   return (

@@ -3,11 +3,17 @@ import { medianScopeLabel } from './Dashboard';
 
 describe('medianScopeLabel', () => {
   it('flags an unscoped filter as blended across all sizes', () => {
-    expect(medianScopeLabel(undefined)).toBe('all sizes');
+    expect(medianScopeLabel(undefined, undefined)).toBe('all sizes');
   });
 
-  it('names the specific bedroom count when one is selected', () => {
-    expect(medianScopeLabel(0)).toBe('Studio');
-    expect(medianScopeLabel(1)).toBe('1 BR');
+  it('names a single bedroom count when min == max', () => {
+    expect(medianScopeLabel(0, 0)).toBe('Studio');
+    expect(medianScopeLabel(1, 1)).toBe('1 BR');
+  });
+
+  it('describes a true range and open-ended bounds', () => {
+    expect(medianScopeLabel(1, 3)).toBe('1–3 BR');
+    expect(medianScopeLabel(2, undefined)).toBe('2+ BR');
+    expect(medianScopeLabel(2, 5)).toBe('2+ BR');
   });
 });

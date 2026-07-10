@@ -8,8 +8,8 @@ import { Link } from 'react-router-dom';
 import { useListings, useNeighborhoods } from '../api/queries';
 import { AsyncState } from '../components/ui';
 import { InfoTip } from '../components/InfoTip';
+import { BedroomRangeFilter } from '../components/BedroomRangeFilter';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
-import { BED_OPTIONS } from '../state/filters';
 import {
   HOUSING_TYPES,
   STALE_DOM,
@@ -196,23 +196,11 @@ export function Listings() {
             ))}
           </select>
         </div>
-        <div className="field">
-          <label htmlFor="l-beds">Bedrooms</label>
-          <select
-            id="l-beds"
-            value={filters.beds ?? ''}
-            onChange={(e) =>
-              update({ beds: e.target.value ? Number(e.target.value) : undefined })
-            }
-          >
-            <option value="">All</option>
-            {BED_OPTIONS.map((b) => (
-              <option key={b} value={b}>
-                {bedsLabel(b)}
-              </option>
-            ))}
-          </select>
-        </div>
+        <BedroomRangeFilter
+          idPrefix="l-beds"
+          value={{ bedsMin: filters.bedsMin, bedsMax: filters.bedsMax }}
+          onChange={update}
+        />
         <div className="field">
           <label htmlFor="l-htype">Housing type</label>
           <select

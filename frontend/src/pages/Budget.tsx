@@ -15,9 +15,9 @@ import {
   budgetSqftOption,
 } from '../components/charts/options';
 import { useBudget } from '../api/queries';
-import { BED_OPTIONS } from '../state/filters';
+import { BedroomRangeFilter } from '../components/BedroomRangeFilter';
 import { BUDGET_PRESETS, useBudgetState } from '../state/budget';
-import { bedsLabel, fmtInt, fmtPct, fmtUsd } from '../utils/format';
+import { bedsRangeLabel, fmtInt, fmtPct, fmtUsd } from '../utils/format';
 
 export function Budget() {
   const { state, update } = useBudgetState();
@@ -55,7 +55,8 @@ export function Budget() {
 
   const { data, isLoading, isError } = useBudget({
     max_price: state.maxPrice,
-    beds: state.beds,
+    beds_min: state.bedsMin,
+    beds_max: state.bedsMax,
   });
 
   // Bar click → pre-filtered Listings. The chart's y-axis category is the
@@ -70,19 +71,21 @@ export function Budget() {
           hood: String(hood.neighborhood_id),
           max: String(state.maxPrice),
         });
-        if (state.beds !== undefined) qs.set('beds', String(state.beds));
+        if (state.bedsMin !== undefined) qs.set('bmin', String(state.bedsMin));
+        if (state.bedsMax !== undefined) qs.set('bmax', String(state.bedsMax));
         navigate(`/listings?${qs.toString()}`);
       },
     }),
-    [data, state.maxPrice, state.beds, navigate],
+    [data, state.maxPrice, state.bedsMin, state.bedsMax, navigate],
   );
 
   // CTA target: same Listings pre-filter convention as the bar drill-through above.
   const listingsHref = useMemo(() => {
     const qs = new URLSearchParams({ max: String(state.maxPrice) });
-    if (state.beds !== undefined) qs.set('beds', String(state.beds));
+    if (state.bedsMin !== undefined) qs.set('bmin', String(state.bedsMin));
+    if (state.bedsMax !== undefined) qs.set('bmax', String(state.bedsMax));
     return `/listings?${qs.toString()}`;
-  }, [state.maxPrice, state.beds]);
+  }, [state.maxPrice, state.bedsMin, state.bedsMax]);
 
   // Chart.tsx uses notMerge — memoize on data so re-renders (draft typing,
   // preset clicks before the debounce lands) don't force a chart rebuild.
@@ -96,7 +99,10 @@ export function Budget() {
       <p className="page-desc">
         What does your monthly budget get you across San Francisco? Affordability
         is measured over active listings{' '}
-        {state.beds !== undefined ? `· ${bedsLabel(state.beds)}` : '· all beds'}.
+        {state.bedsMin !== undefined || state.bedsMax !== undefined
+          ? `· ${bedsRangeLabel(state.bedsMin, state.bedsMax)}`
+          : '· all beds'}
+        .
       </p>
 
       <div className="filterbar">
@@ -128,25 +134,11 @@ export function Budget() {
             ))}
           </div>
         </div>
-        <div className="field">
-          <label htmlFor="b-beds">Bedrooms</label>
-          <select
-            id="b-beds"
-            value={state.beds ?? ''}
-            onChange={(e) =>
-              update({
-                beds: e.target.value ? Number(e.target.value) : undefined,
-              })
-            }
-          >
-            <option value="">All</option>
-            {BED_OPTIONS.map((b) => (
-              <option key={b} value={b}>
-                {bedsLabel(b)}
-              </option>
-            ))}
-          </select>
-        </div>
+        <BedroomRangeFilter
+          idPrefix="b-beds"
+          value={{ bedsMin: state.bedsMin, bedsMax: state.bedsMax }}
+          onChange={update}
+        />
       </div>
 
       <AsyncState

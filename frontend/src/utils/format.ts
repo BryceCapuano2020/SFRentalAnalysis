@@ -74,6 +74,23 @@ export const bedsLabel = (b: number | null | undefined): string => {
   return b >= 5 ? '5+ BR' : `${b} BR`;
 };
 
+// Human label for a bedroom RANGE (min..max, inclusive; 5 = "5+" open top).
+// Both unset → "all sizes"; equal bounds → the single label; a max of 5 reads
+// as an open top ("2+ BR"). e.g. (1,3)→"1–3 BR", (0,1)→"Studio–1 BR".
+export const bedsRangeLabel = (
+  min: number | null | undefined,
+  max: number | null | undefined,
+): string => {
+  if (min == null && max == null) return 'all sizes';
+  if (min != null && max != null) {
+    if (min === max) return bedsLabel(min);
+    if (max >= 5) return `${min}+ BR`;
+    return `${min === 0 ? 'Studio' : min}–${bedsLabel(max)}`;
+  }
+  if (min != null) return `${min === 0 ? 'Studio' : min}+ BR`;
+  return `up to ${bedsLabel(max)}`;
+};
+
 export function relativeTime(iso: string, now: Date = new Date()): string {
   const diffMs = now.getTime() - new Date(iso).getTime();
   // Floor throughout: elapsed time reads as "≥ N", never rounds up (91 min → 1 hr).

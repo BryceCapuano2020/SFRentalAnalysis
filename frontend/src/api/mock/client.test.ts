@@ -14,15 +14,21 @@ describe('mockClient.listings', () => {
     expect(res.data.every((l) => (l.price ?? 0) >= 4000 && (l.price ?? 0) <= 5000)).toBe(true);
   });
 
-  it('beds=5 matches the "5+" bucket (raw beds 5 and 6), beds=4 matches exactly', async () => {
-    const bucket = await mockClient.listings({ beds: 5, status: 'all' });
+  it('beds_min=5 matches the "5+" bucket (raw beds 5 and 6); an exact 4..4 range matches only 4', async () => {
+    const bucket = await mockClient.listings({ beds_min: 5, beds_max: 5, status: 'all' });
     expect(bucket.total).toBeGreaterThan(0);
     expect(bucket.data.every((l) => (l.beds ?? 0) >= 5)).toBe(true);
     expect(bucket.data.some((l) => l.beds === 6)).toBe(true);
 
-    const exact = await mockClient.listings({ beds: 4, status: 'all' });
+    const exact = await mockClient.listings({ beds_min: 4, beds_max: 4, status: 'all' });
     expect(exact.total).toBeGreaterThan(0);
     expect(exact.data.every((l) => l.beds === 4)).toBe(true);
+  });
+
+  it('filters listings by a beds range (min..max, inclusive)', async () => {
+    const res = await mockClient.listings({ beds_min: 1, beds_max: 2, status: 'all' });
+    expect(res.total).toBeGreaterThan(0);
+    expect(res.data.every((l) => (l.beds ?? -1) >= 1 && (l.beds ?? -1) <= 2)).toBe(true);
   });
 
   it('filters stale listings by min_dom', async () => {
@@ -84,10 +90,15 @@ describe('mockClient.trends', () => {
     }
   });
 
-  it('returns a single series when beds specified', async () => {
-    const res = await mockClient.trends({ beds: 1, window: '90d' });
+  it('returns a single series for a one-bucket range', async () => {
+    const res = await mockClient.trends({ beds_min: 1, beds_max: 1, window: '90d' });
     expect(res.series.length).toBe(1);
     expect(res.series[0].beds).toBe(1);
+  });
+
+  it('returns one series per bucket inside a multi-bucket range', async () => {
+    const res = await mockClient.trends({ beds_min: 1, beds_max: 3, window: '90d' });
+    expect(res.series.map((s) => s.beds)).toEqual([1, 2, 3]);
   });
 });
 
@@ -124,8 +135,8 @@ describe('mockClient.inventory', () => {
     expect(res.median_rent).toBeGreaterThan(0);
   });
 
-  it('narrows counts to the selected bed and keeps a scoped median', async () => {
-    const res = await mockClient.inventory({ hood: 1, beds: 1 });
+  it('narrows counts to the selected beds range and keeps a scoped median', async () => {
+    const res = await mockClient.inventory({ hood: 1, beds_min: 1, beds_max: 1 });
     expect(res.counts.every((c) => c.beds === 1)).toBe(true);
     expect(res.median_rent == null || res.median_rent > 0).toBe(true);
   });
@@ -261,8 +272,8 @@ describe('mockClient.listings visibility (status)', () => {
     expect(res.data.some((l) => l.delisted_at !== null)).toBe(true);
   });
 
-  it('honors hood/beds filters within the archive', async () => {
-    const res = await mockClient.listings({ status: 'delisted', beds: 1 });
+  it('honors hood/beds-range filters within the archive', async () => {
+    const res = await mockClient.listings({ status: 'delisted', beds_min: 1, beds_max: 1 });
     expect(res.total).toBeGreaterThan(0);
     expect(res.data.every((l) => l.beds === 1)).toBe(true);
   });
