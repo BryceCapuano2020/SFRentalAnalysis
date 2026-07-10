@@ -29,15 +29,19 @@ router = APIRouter()
 
 Window = Literal["30d", "90d", "180d", "365d"]
 
-# Shared bounds for the hood/beds pair repeated across these endpoints.
+# Shared bounds for the hood/beds params repeated across these endpoints. beds
+# is a RANGE (beds_min..beds_max, inclusive) over the 0..5 buckets where 5="5+"
+# (open top); either bound omitted = unbounded on that side.
 Hood = Query(None, ge=1, le=1_000_000)
-Beds = Query(None, ge=0, le=100)
+BedsMin = Query(None, ge=0, le=5)
+BedsMax = Query(None, ge=0, le=5)
 
 
 @router.get("/trends", response_model=TrendsResponse)
-def trends(hood: int | None = Hood, beds: int | None = Beds,
+def trends(hood: int | None = Hood, beds_min: int | None = BedsMin,
+           beds_max: int | None = BedsMax,
            window: Window | None = None, conn: psycopg.Connection = Depends(get_conn)):
-    return q.trends(conn, hood, beds, q.since_of(window))
+    return q.trends(conn, hood, beds_min, beds_max, q.since_of(window))
 
 
 @router.get("/neighborhoods", response_model=list[NeighborhoodStat])
@@ -46,9 +50,10 @@ def neighborhood_stats(conn: psycopg.Connection = Depends(get_conn)):
 
 
 @router.get("/velocity", response_model=VelocityResponse)
-def velocity(hood: int | None = Hood, beds: int | None = Beds,
+def velocity(hood: int | None = Hood, beds_min: int | None = BedsMin,
+             beds_max: int | None = BedsMax,
              window: Window | None = None, conn: psycopg.Connection = Depends(get_conn)):
-    return q.velocity(conn, hood, beds, q.since_of(window))
+    return q.velocity(conn, hood, beds_min, beds_max, q.since_of(window))
 
 
 @router.get("/rent-by-beds", response_model=RentByBedsResponse)
@@ -58,15 +63,17 @@ def rent_by_beds(hood: int | None = Hood, window: Window | None = None,
 
 
 @router.get("/inventory", response_model=InventoryResponse)
-def inventory(hood: int | None = Hood, beds: int | None = Beds,
+def inventory(hood: int | None = Hood, beds_min: int | None = BedsMin,
+              beds_max: int | None = BedsMax,
               conn: psycopg.Connection = Depends(get_conn)):
-    return q.inventory(conn, hood, beds)
+    return q.inventory(conn, hood, beds_min, beds_max)
 
 
 @router.get("/budget", response_model=BudgetResponse)
-def budget(max_price: int = Query(..., gt=0, le=100_000_000), beds: int | None = Beds,
+def budget(max_price: int = Query(..., gt=0, le=100_000_000),
+           beds_min: int | None = BedsMin, beds_max: int | None = BedsMax,
            conn: psycopg.Connection = Depends(get_conn)):
-    return q.budget(conn, max_price, beds)
+    return q.budget(conn, max_price, beds_min, beds_max)
 
 
 @router.get("/scam-rate", response_model=ScamRateResponse)
@@ -104,6 +111,7 @@ def market(conn: psycopg.Connection = Depends(get_conn)):
 
 
 @router.get("/negotiation", response_model=NegotiationResponse)
-def negotiation(hood: int | None = Hood, beds: int | None = Beds,
+def negotiation(hood: int | None = Hood, beds_min: int | None = BedsMin,
+                beds_max: int | None = BedsMax,
                 conn: psycopg.Connection = Depends(get_conn)):
-    return q.negotiation(conn, hood, beds)
+    return q.negotiation(conn, hood, beds_min, beds_max)

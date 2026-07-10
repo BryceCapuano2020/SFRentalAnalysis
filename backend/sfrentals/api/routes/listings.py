@@ -15,12 +15,14 @@ router = APIRouter()
 
 @router.get("/listings/geo", response_model=list[GeoListing])
 def listings_geo(
-    beds: int | None = Query(None, ge=0, le=100),
+    beds_min: int | None = Query(None, ge=0, le=5),
+    beds_max: int | None = Query(None, ge=0, le=5),
     min_price: int | None = Query(None, ge=0, le=100_000_000),
     max_price: int | None = Query(None, ge=0, le=100_000_000),
     conn: psycopg.Connection = Depends(get_conn),
 ):
-    return q.listings_geo(conn, beds=beds, min_price=min_price, max_price=max_price)
+    return q.listings_geo(conn, beds_min=beds_min, beds_max=beds_max,
+                          min_price=min_price, max_price=max_price)
 
 Sort = Literal[
     "price", "-price", "beds", "-beds", "sqft", "-sqft",
@@ -36,7 +38,8 @@ HousingType = Literal[
 @router.get("/listings", response_model=ListingsResponse)
 def listings(
     hood: int | None = Query(None, ge=1, le=1_000_000),
-    beds: int | None = Query(None, ge=0, le=100),
+    beds_min: int | None = Query(None, ge=0, le=5),
+    beds_max: int | None = Query(None, ge=0, le=5),
     min_price: int | None = Query(None, ge=0, le=100_000_000),
     max_price: int | None = Query(None, ge=0, le=100_000_000),
     min_sqft: int | None = Query(None, ge=0, le=1_000_000),
@@ -61,7 +64,8 @@ def listings(
     defaults to "active" (default-deny): only live rows unless the caller opts
     into "delisted" (archive) or "all" (both)."""
     return q.listings(
-        conn, hood=hood, beds=beds, min_price=min_price, max_price=max_price,
+        conn, hood=hood, beds_min=beds_min, beds_max=beds_max,
+        min_price=min_price, max_price=max_price,
         min_sqft=min_sqft, has_concession=has_concession,
         has_price_cut=has_price_cut,
         first_seen_hours=first_seen_hours, min_dom=min_dom, reposted=reposted,

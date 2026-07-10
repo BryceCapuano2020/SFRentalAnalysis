@@ -87,7 +87,8 @@ class BudgetNeighborhood(BaseModel):
 
 class BudgetResponse(BaseModel):
     max_price: int
-    beds: int | None
+    beds_min: int | None  # echoed bedroom-range filter (min..max, inclusive)
+    beds_max: int | None
     total_active: int
     affordable: int
     affordable_pct: float

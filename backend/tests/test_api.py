@@ -83,7 +83,8 @@ def test_trends_percentiles_beds_and_window(db):
     ins(db, 30, h, price=3000, beds=1, seen=200)        # outside 90d window
     db.commit()
 
-    r = client.get("/api/stats/trends", params={"beds": 1, "window": "90d"}).json()
+    r = client.get("/api/stats/trends",
+                   params={"beds_min": 1, "beds_max": 1, "window": "90d"}).json()
     assert len(r["series"]) == 1
     s = r["series"][0]
     assert s["beds"] == 1
@@ -102,7 +103,7 @@ def test_trends_collapses_same_day_repost_group_to_one_unit(db):
         ins(db, 80 + i, h, price=price, beds=1, seen=5, repost_group=g)
     ins(db, 90, h, price=5000, beds=1, seen=5)          # distinct, same day
     db.commit()
-    r = client.get("/api/stats/trends", params={"beds": 1}).json()
+    r = client.get("/api/stats/trends", params={"beds_min": 1, "beds_max": 1}).json()
     p = r["series"][0]["points"][0]
     assert p["n"] == 2                                  # not 3
     assert p["median"] == 4000                           # median {3000, 5000}
@@ -154,7 +155,7 @@ def test_trends_buckets_by_pacific_day_not_utc_day(db):
     seen = (datetime.now(timezone.utc) - target_utc).total_seconds() / 86400
     ins(db, 900, h, price=3000, beds=1, seen=seen)
     db.commit()
-    r = client.get("/api/stats/trends", params={"beds": 1}).json()
+    r = client.get("/api/stats/trends", params={"beds_min": 1, "beds_max": 1}).json()
     assert [p["day"] for p in r["series"][0]["points"]] == [expected_day]
 
 
@@ -418,7 +419,7 @@ def test_inventory_collapses_repost_group_to_one_unit(db):
         ins(db, 10 + i, h, beds=1, price=price, seen=1, repost_group=g)
     ins(db, 20, h, beds=1, price=6000, seen=1)          # distinct, ungrouped unit
     db.commit()
-    r = client.get("/api/stats/inventory", params={"beds": 1}).json()
+    r = client.get("/api/stats/inventory", params={"beds_min": 1, "beds_max": 1}).json()
     assert {c["beds"]: c["count"] for c in r["counts"]} == {1: 2}   # not 4
     assert r["median_rent"] == 5000     # median of {4000 (group), 6000}, not {3000,4000,5000,6000}
 
@@ -429,7 +430,7 @@ def test_inventory_beds_filter_and_median(db):
     ins(db, 2, h, beds=1, price=4000, seen=1)
     ins(db, 3, h, beds=2, price=21000, seen=1)   # inflates a naive all-beds mean
     db.commit()
-    r = client.get("/api/stats/inventory", params={"beds": 1}).json()
+    r = client.get("/api/stats/inventory", params={"beds_min": 1, "beds_max": 1}).json()
     assert {c["beds"]: c["count"] for c in r["counts"]} == {1: 2}
     assert r["median_rent"] == 3500              # true median of {3000, 4000}
 
@@ -493,7 +494,7 @@ def test_budget_beds_filter_scopes_universe(db):
     ins(db, 3, a, price=4000, beds=1, seen=1)
     db.commit()
     r = client.get("/api/stats/budget",
-                   params={"max_price": 3500, "beds": 1}).json()
+                   params={"max_price": 3500, "beds_min": 1, "beds_max": 1}).json()
     assert r["total_active"] == 2 and r["affordable"] == 1   # only 1-beds counted
     assert {c["beds"] for c in r["beds_mix"]} == {1}
 
@@ -805,11 +806,30 @@ def test_listings_beds_filter_matches_5_plus_bucket(db):
     ins(db, 4, h, beds=7, price=7000, seen=1)
     db.commit()
 
-    exact = client.get("/api/listings", params={"beds": 4, "status": "all"}).json()
+    exact = client.get(
+        "/api/listings", params={"beds_min": 4, "beds_max": 4, "status": "all"}).json()
     assert {d["cl_post_id"] for d in exact["data"]} == {1}
 
-    bucket = client.get("/api/listings", params={"beds": 5, "status": "all"}).json()
+    # beds_max=5 is the open "5+" top: beds 5/6/7 all bucket to 5.
+    bucket = client.get(
+        "/api/listings", params={"beds_min": 5, "beds_max": 5, "status": "all"}).json()
     assert {d["cl_post_id"] for d in bucket["data"]} == {2, 3, 4}
+
+
+def test_listings_beds_range_filter(db):
+    """A min..max range (inclusive) matches every bucket in between; either
+    bound alone is unbounded on that side, and the 5+ top stays open."""
+    h = hoods(db)[0]
+    for pid, beds in ((1, 0), (2, 1), (3, 2), (4, 3), (5, 6)):
+        ins(db, pid, h, beds=beds, price=3000 + pid, seen=1)
+    db.commit()
+    get = lambda p: {d["cl_post_id"]
+                     for d in client.get("/api/listings",
+                                         params={**p, "status": "all"}).json()["data"]}
+    assert get({"beds_min": 1, "beds_max": 2}) == {2, 3}          # 1BR..2BR
+    assert get({"beds_min": 2}) == {3, 4, 5}                       # 2BR-and-up (incl 5+)
+    assert get({"beds_max": 1}) == {1, 2}                          # studio..1BR
+    assert get({}) == {1, 2, 3, 4, 5}                              # no bound → all
 
 
 def test_listings_first_seen_hours_window(db):
@@ -1161,7 +1181,7 @@ def test_listings_geo_filters(db):
     ins(db, 2, h, price=5000, beds=2, lat=37.77, lng=-122.42)
     db.commit()
     get = lambda p: {r["cl_post_id"] for r in client.get("/api/listings/geo", params=p).json()}
-    assert get({"beds": 1}) == {1}
+    assert get({"beds_min": 1, "beds_max": 1}) == {1}
     assert get({"min_price": 3000}) == {2}
     assert get({"max_price": 3000}) == {1}
 
@@ -1675,8 +1695,8 @@ def test_listings_status_delisted_filters_apply(db):
     ins(db, 3, b, price=3000, beds=1, seen=20, delisted=4)   # hood filtered out
     db.commit()
     r = client.get("/api/listings",
-                   params={"status": "delisted", "hood": a, "beds": 1,
-                           "max_price": 4000}).json()
+                   params={"status": "delisted", "hood": a, "beds_min": 1,
+                           "beds_max": 1, "max_price": 4000}).json()
     assert {d["cl_post_id"] for d in r["data"]} == {1}
     # active-only window ignored for the archive (would else empty it).
     r2 = client.get("/api/listings",
@@ -1694,7 +1714,8 @@ def test_health():
 # unhandled 500). Bounds reject that as an ordinary 422 well before the DB.
 
 def test_listings_numeric_bounds_rejected(db):
-    bad = {"hood": 99_999_999_999}, {"beds": 101}, {"beds": -1}, \
+    bad = {"hood": 99_999_999_999}, {"beds_min": 6}, {"beds_min": -1}, \
+        {"beds_max": 6}, {"beds_max": -1}, \
         {"min_price": -1}, {"max_price": 100_000_001}, \
         {"min_sqft": -1}, {"min_sqft": 1_000_001}, {"page": 1_001}
     for params in bad:
@@ -1702,7 +1723,7 @@ def test_listings_numeric_bounds_rejected(db):
 
 
 def test_listings_geo_numeric_bounds_rejected(db):
-    bad = {"beds": -1}, {"min_price": -1}, {"max_price": 100_000_001}
+    bad = {"beds_min": -1}, {"beds_max": 6}, {"min_price": -1}, {"max_price": 100_000_001}
     for params in bad:
         assert client.get("/api/listings/geo", params=params).status_code == 422, params
 
@@ -1711,7 +1732,7 @@ def test_stats_numeric_bounds_rejected(db):
     assert client.get("/api/stats/trends",
                       params={"hood": 99_999_999_999}).status_code == 422
     assert client.get("/api/stats/velocity",
-                      params={"beds": 101}).status_code == 422
+                      params={"beds_min": 6}).status_code == 422
     assert client.get("/api/stats/budget",
                       params={"max_price": 100_000_001}).status_code == 422
 

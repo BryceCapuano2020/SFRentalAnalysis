@@ -140,12 +140,17 @@ def beds_bucket_label(b: int) -> str:
     return "5+" if b == 5 else str(b)
 
 
-def beds_filter_sql(col: str = "beds") -> str:
-    """WHERE-clause equality predicate for a caller-supplied `beds` filter
-    param: mirrors BEDS_BUCKET_SQL so beds=5 matches the "5+" bucket
-    (col >= 5) while 0-4 match exactly. Callers wrap this with the usual
-    `%(beds)s::int IS NULL OR ...` null-passthrough."""
-    return f"LEAST({col}, 5) = %(beds)s"
+def beds_filter_sql(col: str = "beds", *, min_param: str = "beds_min",
+                    max_param: str = "beds_max") -> str:
+    """WHERE-clause predicate for a caller-supplied bedroom RANGE (min..max,
+    inclusive). Bucketed like BEDS_BUCKET_SQL so the top option 5 reads as "5+"
+    (open-ended): LEAST(col,5) >= min AND <= max. Either bound NULL = unbounded
+    on that side (min NULL = studio-and-up, max NULL/5 = no upper cap). The
+    per-bound `%(param)s::int IS NULL OR ...` null-passthrough is built in, so
+    callers inline it directly (both params must be bound, NULL when unset)."""
+    bucket = f"LEAST({col}, 5)"
+    return (f"(%({min_param})s::int IS NULL OR {bucket} >= %({min_param})s) "
+            f"AND (%({max_param})s::int IS NULL OR {bucket} <= %({max_param})s)")
 
 _SORT_COLS = {
     "price": "l.price",
@@ -193,8 +198,8 @@ def since_of(window: str | None) -> datetime | None:
 
 # --- stats -----------------------------------------------------------------
 
-def trends(conn: psycopg.Connection, hood: int | None, beds: int | None,
-           since: datetime | None) -> dict:
+def trends(conn: psycopg.Connection, hood: int | None, beds_min: int | None,
+           beds_max: int | None, since: datetime | None) -> dict:
     # Day-bucketed history (not an active-only snapshot — reposts legitimately
     # span many days, each a real observation), so collapse only same-day
     # repost-farm duplicates (comps.dedupe_units_sql with day riding through
@@ -204,7 +209,7 @@ def trends(conn: psycopg.Connection, hood: int | None, beds: int | None,
     dedup_sql = comps.dedupe_units_sql(
         f"""price IS NOT NULL AND beds IS NOT NULL AND hidden_at IS NULL
           AND (%(hood)s::int IS NULL OR neighborhood_id = %(hood)s)
-          AND (%(beds)s::int IS NULL OR {beds_filter_sql()})
+          AND ({beds_filter_sql()})
           AND (%(since)s::timestamptz IS NULL OR first_seen >= %(since)s)""",
         extra_select=f"{day_expr} AS day", extra_group=day_expr,
     )
@@ -219,7 +224,7 @@ def trends(conn: psycopg.Connection, hood: int | None, beds: int | None,
         GROUP BY {BEDS_BUCKET_SQL}, day
         ORDER BY {BEDS_BUCKET_SQL}, day
         """,
-        {"hood": hood, "beds": beds, "since": since},
+        {"hood": hood, "beds_min": beds_min, "beds_max": beds_max, "since": since},
     ).fetchall()
     series: dict[int, list[dict]] = {}
     for b, day, p25, median, p75, n in rows:
@@ -309,8 +314,8 @@ def neighborhood_stats(conn: psycopg.Connection) -> list[dict]:
     ]
 
 
-def velocity(conn: psycopg.Connection, hood: int | None, beds: int | None,
-             since: datetime | None) -> dict:
+def velocity(conn: psycopg.Connection, hood: int | None, beds_min: int | None,
+             beds_max: int | None, since: datetime | None) -> dict:
     row = conn.execute(
         f"""
         WITH groups AS (
@@ -325,7 +330,7 @@ def velocity(conn: psycopg.Connection, hood: int | None, beds: int | None,
           WHERE l.delisted_at IS NOT NULL AND l.hidden_at IS NULL
             AND {NOT_OUTAGE_INFLATED_SQL}
             AND (%(hood)s::int IS NULL OR l.neighborhood_id = %(hood)s)
-            AND (%(beds)s::int IS NULL OR {beds_filter_sql('l.beds')})
+            AND ({beds_filter_sql('l.beds')})
             AND (%(since)s::timestamptz IS NULL OR l.delisted_at >= %(since)s)
         )
         SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY dom) AS median_dom,
@@ -338,7 +343,7 @@ def velocity(conn: psycopg.Connection, hood: int | None, beds: int | None,
                count(*) FILTER (WHERE dom > 60)
         FROM d
         """,
-        {"hood": hood, "beds": beds, "since": since},
+        {"hood": hood, "beds_min": beds_min, "beds_max": beds_max, "since": since},
     ).fetchone()
     labels = ["0-3d", "4-7d", "8-14d", "15-30d", "31-60d", "60d+"]
     median = round(row[0]) if row[0] is not None else None
@@ -378,7 +383,8 @@ def rent_by_beds(conn: psycopg.Connection, hood: int | None,
     return {"rows": out, "n": sum(r["count"] for r in out)}
 
 
-def budget(conn: psycopg.Connection, max_price: int, beds: int | None) -> dict:
+def budget(conn: psycopg.Connection, max_price: int, beds_min: int | None,
+           beds_max: int | None) -> dict:
     """"What does $X get me?" over ACTIVE, priced listings (optionally one bed
     count): affordable count + share of market, per-neighborhood affordability,
     beds mix under budget, and median sqft under budget vs the whole market. The
@@ -386,8 +392,8 @@ def budget(conn: psycopg.Connection, max_price: int, beds: int | None) -> dict:
     ONE ROW PER PHYSICAL UNIT (comps.dedupe_units_sql) — a repost farm's dupes
     must not inflate the affordable count/share any more than the gate's own
     median."""
-    p = {"max": max_price, "beds": beds}
-    beds_filter = f"(%(beds)s::int IS NULL OR {beds_filter_sql()})"
+    p = {"max": max_price, "beds_min": beds_min, "beds_max": beds_max}
+    beds_filter = f"({beds_filter_sql()})"
     sqft_sql = ("percentile_cont(0.5) WITHIN GROUP (ORDER BY sqft) "
                 "FILTER (WHERE sqft > 0) AS sqft")
     dedup_sql = comps.dedupe_units_sql(
@@ -436,7 +442,8 @@ def budget(conn: psycopg.Connection, max_price: int, beds: int | None) -> dict:
 
     return {
         "max_price": max_price,
-        "beds": beds,
+        "beds_min": beds_min,
+        "beds_max": beds_max,
         "total_active": total,
         "affordable": affordable,
         "affordable_pct": round(affordable / total, 4) if total else 0.0,
@@ -452,16 +459,16 @@ def budget(conn: psycopg.Connection, max_price: int, beds: int | None) -> dict:
 
 
 def inventory(conn: psycopg.Connection, hood: int | None,
-              beds: int | None) -> dict:
+              beds_min: int | None, beds_max: int | None) -> dict:
     """Active AVAILABLE-UNITS beds mix + the headline median rent under the same
     hood/beds filter, ONE ROW PER PHYSICAL UNIT (comps.dedupe_units_sql) — a
     repost farm's dupes must not manufacture extra "available units" any more
     than extra comps in the gate's own median. median_rent is the true median
     of active prices (null when no priced rows) — the Dashboard KPI, not a mean
     of per-bed medians."""
-    p = {"hood": hood, "beds": beds}
+    p = {"hood": hood, "beds_min": beds_min, "beds_max": beds_max}
     hood_beds_filter = ("(%(hood)s::int IS NULL OR neighborhood_id = %(hood)s) "
-                         f"AND (%(beds)s::int IS NULL OR {beds_filter_sql()})")
+                         f"AND ({beds_filter_sql()})")
     # Beds mix doesn't require a price (an unpriced active listing is still an
     # available unit); the median below does, matching ACTIVE_PRICED_SQL.
     counts_dedup = comps.dedupe_units_sql(
@@ -670,12 +677,12 @@ _NEG_DTD_CTE = f"""
         AND {NOT_OUTAGE_INFLATED_SQL}
         AND l.beds IS NOT NULL
         AND (%(hood)s::int IS NULL OR l.neighborhood_id = %(hood)s)
-        AND (%(beds)s::int IS NULL OR {beds_filter_sql('l.beds')})
+        AND ({beds_filter_sql('l.beds')})
     )
 """
 
 def negotiation(conn: psycopg.Connection, hood: int | None,
-                beds: int | None) -> dict:
+                beds_min: int | None, beds_max: int | None) -> dict:
     """Negotiation-intelligence dashboard, honoring optional hood/beds filters:
     time-to-delist by beds and by hood.
 
@@ -683,7 +690,7 @@ def negotiation(conn: psycopg.Connection, hood: int | None,
     per D2), just grouped differently, so they fold into ONE GROUPING SETS pass
     (mirrors market()): the (beds) set demuxes to by_beds, the (neighborhood_id,
     name) set to by_hood, keyed on which grouping column survived per row."""
-    p = {"hood": hood, "beds": beds}
+    p = {"hood": hood, "beds_min": beds_min, "beds_max": beds_max}
 
     with conn.cursor(row_factory=dict_row) as cur:
         dtd_rows = cur.execute(
@@ -904,7 +911,8 @@ def _detail_row(r: dict) -> dict:
     return {**_row(r), "title": r["title"], "url": r["url"]}
 
 
-def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
+def listings(conn: psycopg.Connection, *, hood: int | None,
+             beds_min: int | None, beds_max: int | None,
              min_price: int | None, max_price: int | None, min_sqft: int | None,
              has_concession: bool | None,
              has_price_cut: bool | None,
@@ -916,11 +924,12 @@ def listings(conn: psycopg.Connection, *, hood: int | None, beds: int | None,
              page: int, page_size: int = 25) -> dict:
     # Hidden = scam-suspect soft-hide; excluded from every status (incl. 'all').
     where = [NOT_HIDDEN_SQL]
-    params = {"comp_min": COMP_MIN_SAMPLE, "city_min": COMP_CITYWIDE_MIN_SAMPLE}
+    params = {"comp_min": COMP_MIN_SAMPLE, "city_min": COMP_CITYWIDE_MIN_SAMPLE,
+              "beds_min": beds_min, "beds_max": beds_max}
     if hood is not None:
         where.append("l.neighborhood_id = %(hood)s"); params["hood"] = hood
-    if beds is not None:
-        where.append(beds_filter_sql("l.beds")); params["beds"] = beds
+    if beds_min is not None or beds_max is not None:
+        where.append(beds_filter_sql("l.beds"))
     if min_price is not None:
         where.append("l.price >= %(min_price)s"); params["min_price"] = min_price
     if max_price is not None:
@@ -1176,13 +1185,14 @@ def _repost_group(conn: psycopg.Connection, gid, beds: int | None,
     }
 
 
-def listings_geo(conn: psycopg.Connection, *, beds: int | None,
-                 min_price: int | None, max_price: int | None) -> list[dict]:
+def listings_geo(conn: psycopg.Connection, *, beds_min: int | None,
+                 beds_max: int | None, min_price: int | None,
+                 max_price: int | None) -> list[dict]:
     """Compact active + geo-coded listings for the map. Null-geo rows skipped."""
     where = [ACTIVE_SQL, NOT_HIDDEN_SQL, "l.geom IS NOT NULL"]
-    params: dict = {}
-    if beds is not None:
-        where.append(beds_filter_sql("l.beds")); params["beds"] = beds
+    params: dict = {"beds_min": beds_min, "beds_max": beds_max}
+    if beds_min is not None or beds_max is not None:
+        where.append(beds_filter_sql("l.beds"))
     if min_price is not None:
         where.append("l.price >= %(min_price)s"); params["min_price"] = min_price
     if max_price is not None:
