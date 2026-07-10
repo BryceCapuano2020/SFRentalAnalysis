@@ -1605,6 +1605,13 @@ a.filter-chip.rss-link:hover {
   font-size: 12px;
   font-weight: 400;
   line-height: 1.5;
+  /* Reset text props inherited from container headers: a `th` sets
+     white-space:nowrap (+ uppercase/letter-spacing), which the bubble
+     inherits via the DOM despite being position:fixed — forcing the copy
+     onto one clipped line. */
+  white-space: normal;
+  text-transform: none;
+  letter-spacing: normal;
   border-radius: var(--radius);
   box-shadow: var(--shadow);
   opacity: 0;
