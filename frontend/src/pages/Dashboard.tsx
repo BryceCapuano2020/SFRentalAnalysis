@@ -85,9 +85,9 @@ export function Dashboard() {
   const domN = velocity.data?.n;
   // Data is a couple days old, so 0d reads as broken; show the first bucket.
   const domLabel =
-    medianDom == null ? '—' : medianDom === 0 ? '< 7d' : `${medianDom}d`;
+    medianDom == null ? '—' : medianDom === 0 ? '0-3d' : `${medianDom}d`;
   const domSub =
-    (medianDom === 0 ? 'newest bucket (< 7d)' : 'median time to delist') +
+    (medianDom === 0 ? 'newest bucket (0-3d)' : 'median time to delist') +
     (domN != null ? ` · n=${domN}` : '');
   const kpiLoading = inventoryKpi.isLoading || velocity.isLoading;
 
