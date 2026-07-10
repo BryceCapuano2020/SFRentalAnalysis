@@ -316,7 +316,7 @@ export function Dashboard() {
                 {medianDom == null
                   ? ''
                   : medianDom === 0
-                    ? 'median < 7d on market'
+                    ? 'median 0-3d on market'
                     : `median ${medianDom}d on market`}
                 <InfoTip label="Why might this run low?" to="/methodology">
                   {DOM_CAVEAT_SHORT}
