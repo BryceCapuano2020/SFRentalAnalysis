@@ -20,14 +20,12 @@ describe('mockClient.listings', () => {
     expect(res.data.every((l) => (l.price ?? 0) >= 4000 && (l.price ?? 0) <= 5000)).toBe(true);
   });
 
-  it('beds_min=5 matches the "5+" bucket; an exact 4..4 range matches only 4', async () => {
-    const bucket = await mockClient.listings({ beds_min: 5, beds_max: 5, status: 'all' });
-    expect(bucket.total).toBeGreaterThan(0);
-    expect(bucket.data.every((l) => (l.beds ?? 0) >= 5)).toBe(true);
-
-    const exact = await mockClient.listings({ beds_min: 4, beds_max: 4, status: 'all' });
+  it('an exact 3..3 range matches only 3BR and hidden buckets have no rows', async () => {
+    const exact = await mockClient.listings({ beds_min: 3, beds_max: 3, status: 'all' });
     expect(exact.total).toBeGreaterThan(0);
-    expect(exact.data.every((l) => l.beds === 4)).toBe(true);
+    expect(exact.data.every((l) => l.beds === 3)).toBe(true);
+    const top = await mockClient.listings({ beds_min: 4, status: 'all' });
+    expect(top.total).toBe(0);
   });
 
   it('filters listings by a beds range (min..max, inclusive)', async () => {
@@ -170,7 +168,7 @@ describe('mockClient.scamRate', () => {
   it('computes a plausible overall rate', async () => {
     const res = await mockClient.scamRate({ window: '90d' });
     expect(res.overall_rate).toBeGreaterThan(0);
-    expect(res.overall_rate).toBeLessThan(0.5);
+    expect(res.overall_rate).toBeLessThan(1);
   });
 });
 

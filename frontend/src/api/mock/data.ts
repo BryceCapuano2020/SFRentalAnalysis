@@ -48,15 +48,47 @@ export const HOOD_SHAPES = hoodShapes as unknown as FeatureCollection<
   { id: number; name: string }
 >;
 
+export const bucketOf = (beds: number): number => Math.min(beds, 5);
+
+const MIN_BUCKET_ROWS = 5;
+const rowsPerBucket = new Map<number, number>();
+for (const r of SNAPSHOT.rows.filter((row) => row.gone === null))
+  rowsPerBucket.set(bucketOf(r.b), (rowsPerBucket.get(bucketOf(r.b)) ?? 0) + 1);
+
+export const BEDS = [0, 1, 2, 3, 4, 5].filter(
+  (b) => (rowsPerBucket.get(b) ?? 0) >= MIN_BUCKET_ROWS,
+);
+
+export const ROWS = SNAPSHOT.rows.filter((r) => BEDS.includes(bucketOf(r.b)));
+
+export const MIN_HOOD_ACTIVE = 5;
 const MIN_HOOD_ROWS = 30;
 const rowsPerHood = new Map<number, number>();
-for (const r of SNAPSHOT.rows) rowsPerHood.set(r.h, (rowsPerHood.get(r.h) ?? 0) + 1);
+for (const r of ROWS) rowsPerHood.set(r.h, (rowsPerHood.get(r.h) ?? 0) + 1);
 
 export const NEIGHBORHOODS: Neighborhood[] = HOOD_SHAPES.features
   .filter((f) => (rowsPerHood.get(f.properties.id) ?? 0) >= MIN_HOOD_ROWS)
   .map((f) => ({ id: f.properties.id, name: f.properties.name }));
 
-export const BEDS = [0, 1, 2, 3, 4, 5];
+export const MARKET_MIX: Record<number, number> = { 0: 0.09, 1: 0.33, 2: 0.4, 3: 0.16, 4: 0.02 };
+
+const mixGroup = (beds: number): number => Math.min(beds, 4);
+
+export function weightedMedian(items: { price: number; beds: number }[]): number | null {
+  if (!items.length) return null;
+  const perGroup = new Map<number, number>();
+  for (const i of items) perGroup.set(mixGroup(i.beds), (perGroup.get(mixGroup(i.beds)) ?? 0) + 1);
+  const weighted = items
+    .map((i) => ({ price: i.price, w: MARKET_MIX[mixGroup(i.beds)] / perGroup.get(mixGroup(i.beds))! }))
+    .sort((a, b) => a.price - b.price);
+  const half = weighted.reduce((t, i) => t + i.w, 0) / 2;
+  let acc = 0;
+  for (const i of weighted) {
+    acc += i.w;
+    if (acc >= half) return i.price;
+  }
+  return null;
+}
 
 export const DAY_MS = 86400000;
 export const AS_OF = new Date(SNAPSHOT.asOf);

@@ -35,7 +35,10 @@ import {
   DAY_MS,
   HOOD_SHAPES,
   NEIGHBORHOODS,
+  MIN_HOOD_ACTIVE,
+  ROWS,
   SNAPSHOT,
+  weightedMedian,
   isoDay,
   matchesBeds,
   median,
@@ -59,6 +62,8 @@ function mockRunState(): MockRunState {
 }
 
 const bucket = (b: number) => Math.min(b, 5);
+const mixMedian = (rows: Listing[]) =>
+  weightedMedian(rows.map((l) => ({ price: l.price!, beds: l.beds! })));
 
 function activeOn(dayAgo: number, hood: number | undefined, beds: number): number[] {
   const end = AS_OF.getTime() - dayAgo * DAY_MS;
@@ -115,7 +120,7 @@ export const mockClient: ApiClient = {
       });
     const stats: NeighborhoodStat[] = NEIGHBORHOODS.flatMap((n) => {
       const rows = buildListings().filter((l) => hoodId(l.neighborhood) === n.id);
-      if (!rows.length) return [];
+      if (rows.length < MIN_HOOD_ACTIVE) return [];
       const ppsf = median(
         rows.filter((l) => l.sqft).map((l) => Math.round((l.price! / l.sqft!) * 100)),
       );
@@ -128,7 +133,7 @@ export const mockClient: ApiClient = {
         {
           neighborhood_id: n.id,
           name: n.name,
-          median_rent: median(rows.map((l) => l.price)),
+          median_rent: mixMedian(rows),
           median_ppsf: ppsf == null ? null : ppsf / 100,
           inventory: rows.length,
           wow_change: thin || !a || !b ? null : +((a - b) / b).toFixed(4),
@@ -197,7 +202,7 @@ export const mockClient: ApiClient = {
         (f.beds_max === undefined || b <= f.beds_max),
     ).map((beds) => ({ beds, count: inHood.filter((l) => bucket(l.beds!) === beds).length }));
     const scoped = inHood.filter((l) => matchesBeds(l.beds, f.beds_min, f.beds_max));
-    return delay({ counts, median_rent: median(scoped.map((l) => l.price)) });
+    return delay({ counts, median_rent: mixMedian(scoped) });
   },
 
   async market(): Promise<MarketResponse> {
@@ -602,7 +607,7 @@ const withTime = (iso: string) => iso.replace('Z', ':00Z');
 function buildAll(): DetailListing[] {
   const asOf = AS_OF.getTime();
   const rows: DetailListing[] = [];
-  for (const r of SNAPSHOT.rows) {
+  for (const r of ROWS) {
     if (!hoodName.has(r.h)) continue;
     const end = r.gone ? Date.parse(r.gone) : asOf;
     const dom = Math.max(0, Math.round((end - Date.parse(r.post)) / DAY_MS));
