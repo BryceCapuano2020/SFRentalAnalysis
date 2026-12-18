@@ -3,6 +3,7 @@
 // and works for active AND delisted listings (we're the record once the
 // Craigslist post dies).
 
+import { appNow } from '../api';
 import { useMemo } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import type { EChartsOption } from 'echarts';
@@ -63,19 +64,6 @@ export function ListingDetail() {
   const notFound = (
     <NotFound
       title="Listing not found"
-      message={
-        <>
-          {id ? (
-            <>
-              No tracked listing for <span className="mono">{id}</span>.
-            </>
-          ) : (
-            'No listing id given.'
-          )}{' '}
-          It may have been rejected as spam at ingest, or never existed. Only clean,
-          tracked listings have an intelligence page.
-        </>
-      }
       backTo="/listings"
       backLabel="← All listings"
     />
@@ -123,19 +111,16 @@ function Header({ d }: { d: Detail }) {
         <span className={`ld-status ${delisted ? 'off' : 'on'}`}>
           {delisted ? 'Delisted' : 'Active'}
         </span>
-        {' · CL '}
+        {l.url ? ' · CL ' : ' · #'}
         <span className="mono">{l.cl_post_id}</span>
       </div>
       <h1 className="ld-title">{l.title}</h1>
       {/* Legal/attribution (REVIEW.md #18): the title above is quoted verbatim
           from the poster, not our copy — flag its source right under it. */}
-      <a className="ld-cllink" href={l.url} target="_blank" rel="noreferrer">
-        Title from the original Craigslist post ↗
-      </a>
-      {delisted && (
-        <div className="ld-clnote">
-          Delisted Craigslist links are dead — this page is the surviving record.
-        </div>
+      {l.url && (
+        <a className="ld-cllink" href={l.url} target="_blank" rel="noreferrer">
+          Craigslist post ↗
+        </a>
       )}
       {/* Sans (not mono): IBM Plex Mono's comma garbles at display size — align
           digits with tabular-nums instead (see .ld-price). */}
@@ -161,7 +146,7 @@ function PostMortemBanner({ pm, d }: { pm: PostMortem; d: Detail }) {
     <div className="ld-postmortem">
       <span className="eyebrow">Post-mortem</span>
       <div className="ld-pm-line">
-        Delisted after <span className="ld-num">{daysLabel}</span> — final ask{' '}
+        Delisted after <span className="ld-num">{daysLabel}</span>, final ask{' '}
         <span className="ld-num">{fmtUsd(pm.final_price)}</span>, {cut}.
       </div>
     </div>
@@ -180,9 +165,8 @@ function Timeline({ points, days }: { points: PricePoint[]; days: number | null 
       <div className="eyebrow">Price timeline</div>
       {single ? (
         <div className="ld-flat">
-          No price changes observed
-          {days != null ? ` over ${days}d tracked` : ''}
-          {points[0] ? ` — ${fmtUsd(points[0].price)} throughout.` : '.'}
+          No price changes{days != null ? `, ${days}d` : ''}
+          {points[0] ? `, ${fmtUsd(points[0].price)}` : ''}
         </div>
       ) : (
         <Chart
@@ -251,7 +235,7 @@ function MarketPosition({ comps, d }: { comps: CompStats; d: Detail }) {
         <CitywideReadout comps={comps} price={price!} beds={d.listing.beds} />
       ) : (
         <div className="ld-flat dim">
-          n={comps.n} — too few comparable listings to place this price (need 4+).
+          n={comps.n}, too few comps
         </div>
       )}
     </section>
@@ -277,7 +261,7 @@ function CitywideReadout({
     <div className="ld-flat">
       <span className="mono">{fmtSignedPct(pct)}</span> {dir} the{' '}
       <span className="mono">{fmtUsd(median)}</span> median of {comps.n} SF-wide{' '}
-      {bedsLabel(beds)} listings — no neighborhood read yet.
+      {bedsLabel(beds)} listings
     </div>
   );
 }
@@ -329,8 +313,8 @@ function MarketBand({
       <div className="ld-band-caption">
         {pct != null ? (
           <>
-            <span className="mono">p{pct}</span> of {comps.n} active {bedsLabel(beds)}{' '}
-            comps — median <span className="mono">{fmtUsd(median)}</span>
+            <span className="mono">p{pct}</span> of {comps.n} {bedsLabel(beds)}{' '}
+            comps, median <span className="mono">{fmtUsd(median)}</span>
             {degenerate ? (
               <>
                 {' '}
@@ -367,19 +351,13 @@ export function chainSpan(m: RepostGroup['members'][number]): string {
 }
 
 function RepostChain({ group }: { group: RepostGroup }) {
-  const total = daysSince(group.group_first_seen);
+  const total = daysSince(group.group_first_seen, appNow());
   const members = sortChainMembers(group.members);
-  const varies = repostPriceVaries(members.map((m) => m.price));
   return (
     <section className="ld-panel">
       <div className="ld-panel-head">
         <div>
           <div className="eyebrow">Repost chain</div>
-          <div className="ld-panel-sub">
-            {varies
-              ? 'Related listings from one poster — price varies; may span multiple units.'
-              : 'Same unit relisted — a persistence signal, not fresh supply.'}
-          </div>
         </div>
         <div className="ld-chain-total mono">
           {group.total_listings} listings · {total}d

@@ -1,9 +1,98 @@
-// Deterministic mock dataset — realistic SF rental figures. Seeded PRNG so
-// output is stable across reloads (important for verification screenshots).
-
+import type { FeatureCollection, MultiPolygon } from 'geojson';
 import type { Neighborhood } from '../types';
+import hoodShapes from './sf-hoods.json';
+import snapshot from './snapshot.json';
 
-// Mulberry32 seeded PRNG.
+export interface SnapshotRow {
+  id: number;
+  h: number;
+  b: number;
+  ba: number | null;
+  sq: number | null;
+  p: number;
+  p0: number;
+  cut: string | null;
+  post: string;
+  seen: string;
+  gone: string | null;
+  rep: number;
+  rep0: string | null;
+  con: string[];
+  lau: string | null;
+  par: string | null;
+  ht: string | null;
+  cat: boolean;
+  dog: boolean;
+  ns: boolean;
+}
+
+export interface SnapshotRejection {
+  day: string;
+  stage: string;
+  code: string;
+  n: number;
+}
+
+export const SNAPSHOT = snapshot as unknown as {
+  asOf: string;
+  rows: SnapshotRow[];
+  rejected: SnapshotRejection[];
+  run: Record<string, number>;
+  hiddenTotal: number;
+  acceptedTotal: number;
+  exonerated: number;
+};
+
+export const HOOD_SHAPES = hoodShapes as unknown as FeatureCollection<
+  MultiPolygon,
+  { id: number; name: string }
+>;
+
+export const bucketOf = (beds: number): number => Math.min(beds, 5);
+
+const MIN_BUCKET_ROWS = 5;
+const rowsPerBucket = new Map<number, number>();
+for (const r of SNAPSHOT.rows.filter((row) => row.gone === null))
+  rowsPerBucket.set(bucketOf(r.b), (rowsPerBucket.get(bucketOf(r.b)) ?? 0) + 1);
+
+export const BEDS = [0, 1, 2, 3, 4, 5].filter(
+  (b) => (rowsPerBucket.get(b) ?? 0) >= MIN_BUCKET_ROWS,
+);
+
+export const ROWS = SNAPSHOT.rows.filter((r) => BEDS.includes(bucketOf(r.b)));
+
+export const MIN_HOOD_ACTIVE = 5;
+const MIN_HOOD_ROWS = 30;
+const rowsPerHood = new Map<number, number>();
+for (const r of ROWS) rowsPerHood.set(r.h, (rowsPerHood.get(r.h) ?? 0) + 1);
+
+export const NEIGHBORHOODS: Neighborhood[] = HOOD_SHAPES.features
+  .filter((f) => (rowsPerHood.get(f.properties.id) ?? 0) >= MIN_HOOD_ROWS)
+  .map((f) => ({ id: f.properties.id, name: f.properties.name }));
+
+export const MARKET_MIX: Record<number, number> = { 0: 0.09, 1: 0.33, 2: 0.4, 3: 0.16, 4: 0.02 };
+
+const mixGroup = (beds: number): number => Math.min(beds, 4);
+
+export function weightedMedian(items: { price: number; beds: number }[]): number | null {
+  if (!items.length) return null;
+  const perGroup = new Map<number, number>();
+  for (const i of items) perGroup.set(mixGroup(i.beds), (perGroup.get(mixGroup(i.beds)) ?? 0) + 1);
+  const weighted = items
+    .map((i) => ({ price: i.price, w: MARKET_MIX[mixGroup(i.beds)] / perGroup.get(mixGroup(i.beds))! }))
+    .sort((a, b) => a.price - b.price);
+  const half = weighted.reduce((t, i) => t + i.w, 0) / 2;
+  let acc = 0;
+  for (const i of weighted) {
+    acc += i.w;
+    if (acc >= half) return i.price;
+  }
+  return null;
+}
+
+export const DAY_MS = 86400000;
+export const AS_OF = new Date(SNAPSHOT.asOf);
+
 export function rng(seed: number): () => number {
   let a = seed >>> 0;
   return () => {
@@ -15,53 +104,6 @@ export function rng(seed: number): () => number {
   };
 }
 
-// name → baseline 1BR median rent ($/mo); other beds scale off this.
-const HOODS: [string, number][] = [
-  ['Mission District', 3400],
-  ['SoMa', 3600],
-  ['Marina', 4200],
-  ['Nob Hill', 3500],
-  ['Hayes Valley', 3900],
-  ['Noe Valley', 4100],
-  ['Pacific Heights', 4500],
-  ['Richmond District', 2900],
-  ['Sunset District', 2700],
-  ['Bernal Heights', 3200],
-  ['Castro', 3700],
-  ['Russian Hill', 3800],
-  ['Tenderloin', 2400],
-  ['Financial District', 3900],
-  ['Potrero Hill', 3500],
-  ['Dogpatch', 3600],
-];
-
-export const NEIGHBORHOODS: Neighborhood[] = HOODS.map(([name], i) => ({
-  id: i + 1,
-  name,
-}));
-
-export const HOOD_BASE: Record<number, number> = Object.fromEntries(
-  HOODS.map(([, base], i) => [i + 1, base]),
-);
-
-// bed multiplier off the 1BR baseline.
-export const BED_MULT: Record<number, number> = {
-  0: 0.72, // studio
-  1: 1.0,
-  2: 1.42,
-  3: 1.9,
-  4: 2.45,
-  5: 2.9, // "5+" bucket price level
-};
-
-// Raw beds for synthetic listings — includes 5 and 6 (unbucketed) so mock
-// aggregations exercise the backend's LEAST(beds,5) → "5+" collapse.
-export const BEDS = [0, 1, 2, 3, 4, 5, 6];
-
-// Mirrors the backend's beds_filter_sql RANGE predicate over the LEAST(beds,5)
-// bucket: a listing matches when its bucket is within [min..max] (inclusive).
-// Either bound undefined = unbounded on that side; both undefined = all. A max
-// of 5 is the open "5+" top (beds >= 5 all bucket to 5).
 export function matchesBeds(
   listingBeds: number | null | undefined,
   min: number | undefined,
@@ -87,18 +129,20 @@ export function windowDays(w?: string): number {
 }
 
 export function isoDay(daysAgo: number): string {
-  const d = new Date('2026-07-01T00:00:00Z');
-  d.setUTCDate(d.getUTCDate() - daysAgo);
-  return d.toISOString().slice(0, 10);
+  return new Date(AS_OF.getTime() - daysAgo * DAY_MS).toISOString().slice(0, 10);
 }
 
-// median rent for a hood/bed with mild seasonal drift.
-export function medianRent(
-  hoodId: number,
-  beds: number,
-  dayOffset: number,
-): number {
-  const base = (HOOD_BASE[hoodId] ?? 3300) * (BED_MULT[beds] ?? 1);
-  const drift = 1 + Math.sin(dayOffset / 45) * 0.02 - dayOffset * 0.00012;
-  return Math.round(base * drift);
+export function median(vals: (number | null)[]): number | null {
+  const xs = vals.filter((v): v is number => v != null).sort((a, b) => a - b);
+  if (!xs.length) return null;
+  const m = Math.floor(xs.length / 2);
+  return Math.round(xs.length % 2 ? xs[m] : (xs[m - 1] + xs[m]) / 2);
+}
+
+export function pctl(sorted: number[], q: number): number {
+  if (!sorted.length) return 0;
+  const idx = (sorted.length - 1) * q;
+  const lo = Math.floor(idx);
+  const hi = Math.ceil(idx);
+  return Math.round(sorted[lo] + (sorted[hi] - sorted[lo]) * (idx - lo));
 }

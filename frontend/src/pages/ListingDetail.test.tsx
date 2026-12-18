@@ -99,7 +99,7 @@ describe('ListingDetail delisted / post-mortem', () => {
 });
 
 describe('ListingDetail title attribution', () => {
-  it('frames the quoted title as sourced from the original Craigslist post', () => {
+  it('links the quoted title to the Craigslist post', () => {
     useListingDetail.mockReturnValue({ data: detail, isLoading: false, isError: false });
     render(
       <MemoryRouter initialEntries={['/listing/777']}>
@@ -110,7 +110,7 @@ describe('ListingDetail title attribution', () => {
     );
     expect(screen.getByText(listing.title)).toBeTruthy();
     const attribution = screen.getByRole('link', {
-      name: /title from the original craigslist post/i,
+      name: /craigslist post/i,
     });
     expect(attribution.getAttribute('href')).toBe(listing.url);
     expect(attribution.getAttribute('target')).toBe('_blank');
@@ -139,8 +139,7 @@ describe('ListingDetail market position — citywide fallback', () => {
     // read the whole panel's flattened text rather than matching one node.
     const panel = screen.getByText('Market position').closest('section');
     expect(panel?.textContent).toContain('+11% above the $3,800 median of 12 SF-wide 1 BR listings');
-    expect(panel?.textContent).toContain('no neighborhood read yet');
-    expect(screen.queryByText(/too few comparable listings/)).toBeNull();
+    expect(screen.queryByText(/too few comps/)).toBeNull();
   });
 
   it('still shows the honest "too few" caveat when even citywide is thin', () => {
@@ -152,6 +151,6 @@ describe('ListingDetail market position — citywide fallback', () => {
         </Routes>
       </MemoryRouter>,
     );
-    expect(screen.getByText(/too few comparable listings/)).toBeTruthy();
+    expect(screen.getByText(/too few comps/)).toBeTruthy();
   });
 });

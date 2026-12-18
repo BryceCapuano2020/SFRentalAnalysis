@@ -1,6 +1,5 @@
-// Market Pulse — "the SF rental market at a glance". A renter-facing section:
-// a rent ladder by size (the anchor), 14-day supply flow, deal/flag tiles, and
-// beds-standardized amenity premiums. Thin-data states are surfaced honestly.
+// Market Pulse: a rent ladder by size, 14-day supply flow, share tiles, and
+// beds-standardized amenity premiums.
 
 import { useMemo } from 'react';
 import { Chart } from './Chart';
@@ -8,13 +7,8 @@ import { AsyncState, Card } from './ui';
 import { supplyOption } from './charts/options';
 import { useMarketStats } from '../api/queries';
 import type { MarketAmenity, MarketBedsBucket, MarketCoverage } from '../api/types';
-import { SINCE_LAUNCH } from '../utils/copy';
 import { ladderScale, premiumScale, sizeLabel, visiblePremiums } from '../utils/market';
 import { fmtInt, fmtPct, fmtSignedUsd, fmtUsd, fmtUsdK } from '../utils/format';
-
-// Below this disclosure share a coverage field is called out as still accruing
-// (laundry/parking/housing_type have no backfill — they fill in as churn lands).
-const COVERAGE_FLOOR = 0.5;
 
 const shareOf = (amenities: MarketAmenity[], key: string): number | null =>
   amenities.find((a) => a.key === key)?.share ?? null;
@@ -29,14 +23,13 @@ export function MarketPulse() {
   return (
     <section className="pulse">
       <div className="pulse-head">
-        <div className="eyebrow">Market Pulse</div>
-        <h2 className="pulse-title">The SF rental market at a glance</h2>
+        <h2 className="pulse-title">Market pulse</h2>
       </div>
 
       <div className="grid">
         <Card
-          title="What's normal for your size"
-          sub="price percentiles · p10–p90 band, p25·median·p75 marks · SF-wide"
+          title="Rent by size"
+          sub="p10 to p90"
           span={8}
         >
           <AsyncState
@@ -50,12 +43,11 @@ export function MarketPulse() {
           </AsyncState>
         </Card>
 
-        <Card title="Supply flow" sub="new vs delisted · last 14 days · SF-wide" span={4}>
+        <Card title="Supply flow" sub="14 days" span={4}>
           <AsyncState
             isLoading={market.isLoading}
             isError={market.isError}
             isEmpty={!d?.supply.some((p) => p.new_count || p.delisted_count)}
-            emptyMessage={`${SINCE_LAUNCH} — new vs. delisted volume fills in day by day. Check back soon.`}
             skeleton="chart"
             skeletonProps={{ height: 300 }}
           >
@@ -89,7 +81,7 @@ export function MarketPulse() {
       <div className="grid">
         <Card
           title="Amenity premiums"
-          sub="median price · with vs without, beds-standardized · SF-wide"
+          sub="with vs without"
           span={12}
         >
           <AsyncState
@@ -158,7 +150,7 @@ function DealsFlags({
   const furnished = shareOf(amenities, 'furnished');
   return (
     <div className="pulse-strip">
-      <Tile label="Reposted" value={fmtPct(reposted)} sub="relisted units" />
+      <Tile label="Reposted" value={fmtPct(reposted)} sub="of listings" />
       <Tile
         label="Pets OK"
         value={pets == null ? '—' : fmtPct(pets)}
@@ -183,14 +175,13 @@ function Tile({ label, value, sub }: { label: string; value: string; sub: string
   );
 }
 
-// Disclosure coverage line — honest about churned-in fields still accruing.
+// Disclosure coverage line.
 function Coverage({ coverage }: { coverage: MarketCoverage }) {
   const fields: [string, number][] = [
     ['laundry', coverage.laundry],
     ['parking', coverage.parking],
     ['housing type', coverage.housing_type],
   ];
-  const accruing = fields.some(([, v]) => v < COVERAGE_FLOOR);
   return (
     <div className="pulse-coverage">
       <span className="eyebrow">Disclosure</span>
@@ -199,26 +190,17 @@ function Coverage({ coverage }: { coverage: MarketCoverage }) {
           {name} <span className="mono">{fmtPct(v)}</span>
         </span>
       ))}
-      <span className="cov-note">
-        {accruing
-          ? `${SINCE_LAUNCH.toLowerCase()} — coverage grows as inventory churns`
-          : `over ${fmtInt(coverage.active_total)} active listings`}
-      </span>
+      <span className="cov-note">{fmtInt(coverage.active_total)} listings</span>
     </div>
   );
 }
 
-// Amenity premiums — diverging signed bars off a shared center axis. A header
-// row spells out the axis (−max · 0 · +max) and column meanings so the bars
-// read as dollars, not just relative lengths; keys below the coverage floor
-// are hidden rather than shown as noise.
+// Amenity premiums: diverging signed bars off a shared center axis.
 function AmenityPremiums({ amenities }: { amenities: MarketAmenity[] }) {
   const rows = visiblePremiums(amenities);
   if (!rows.length) {
     return (
-      <div className="state">
-        {SINCE_LAUNCH} — premiums fill in as amenity coverage grows
-      </div>
+      <div className="state">No data yet</div>
     );
   }
   const maxAbs = premiumScale(rows);

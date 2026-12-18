@@ -141,20 +141,7 @@ export function Gone() {
 
   return (
     <div>
-      <div className="eyebrow">Archive · Recently delisted</div>
-      <h1 className="page-title">Gone — recently delisted</h1>
-      <p className="page-desc">
-        The closest public signal to what actually rents: asking prices the
-        moment listings disappeared. Caveat — delisting isn’t a confirmed rental;
-        some expire or get pulled.{' '}
-        {/* Suppress the count when empty — "0 listings gone" reads as a broken
-            archive rather than an empty filter result. Pluralize honestly. */}
-        {data != null && data.total > 0 && (
-          <>
-            {fmtInt(data.total)} listing{data.total === 1 ? '' : 's'} gone.
-          </>
-        )}
-      </p>
+      <h1 className="page-title">Gone</h1>
 
       <div className="filterbar">
         <div className="field">
@@ -186,21 +173,19 @@ export function Gone() {
           <div className="metric">
             <div className="metric-label">Median final ask</div>
             <div className="metric-value">{fmtUsd(summary.medianAsk)}</div>
-            <div className="metric-sub">· this page</div>
           </div>
           <div className="metric">
             <div className="metric-label">Median DOM</div>
             <div className="metric-value">
               {summary.medianDom == null ? '—' : `${summary.medianDom}d`}
             </div>
-            <div className="metric-sub">excl. same-cycle · this page</div>
+
           </div>
           <div className="metric">
             <div className="metric-label">Share with a cut</div>
             <div className="metric-value">
               {(summary.cutShare * 100).toFixed(0)}%
             </div>
-            <div className="metric-sub">· this page</div>
           </div>
         </div>
       )}
@@ -209,7 +194,7 @@ export function Gone() {
         isLoading={isLoading}
         isError={isError}
         isEmpty={data?.data.length === 0}
-        emptyMessage="No delisted listings for this selection"
+        emptyMessage="No listings"
         skeleton="table"
         skeletonProps={{ rows: PAGE_SIZE }}
       >

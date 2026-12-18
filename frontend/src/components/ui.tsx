@@ -66,7 +66,7 @@ export function AsyncState<S extends SkeletonShape = 'block'>({
   isLoading,
   isError,
   isEmpty,
-  emptyMessage = 'No data for this selection',
+  emptyMessage = 'No data',
   skeleton,
   skeletonProps,
   children,

@@ -12,6 +12,7 @@ import type {
 } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type { FeatureCollection } from 'geojson';
+import { USE_MOCK } from '../api';
 import { useListingsGeo, useNeighborhoodsGeo } from '../api/queries';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { BedroomRangeFilter } from '../components/BedroomRangeFilter';
@@ -28,7 +29,7 @@ const EMPTY_FC: FeatureCollection = { type: 'FeatureCollection', features: [] };
 // No `glyphs` endpoint: that's only needed for symbol-layer text, and text
 // labels would require a third-party (or self-hosted) font server. Cluster
 // density is conveyed by circle size/color instead (see `clusters` layer).
-const BASEMAP: StyleSpecification = {
+const CARTO_BASEMAP: StyleSpecification = {
   version: 8,
   sources: {
     carto: {
@@ -41,6 +42,13 @@ const BASEMAP: StyleSpecification = {
   },
   layers: [{ id: 'carto', type: 'raster', source: 'carto' }],
 };
+
+const PLAIN_BASEMAP: StyleSpecification = {
+  version: 8,
+  sources: {},
+  layers: [{ id: 'paper', type: 'background', paint: { 'background-color': '#eef1ee' } }],
+};
+const BASEMAP = USE_MOCK ? PLAIN_BASEMAP : CARTO_BASEMAP;
 
 const NO_DATA = 'rgba(23,96,74,0.05)';
 const escapeHtml = (s: string) =>
@@ -400,10 +408,6 @@ export function MapView() {
   return (
     <div>
       <h1 className="page-title">Map</h1>
-      <p className="page-desc">
-        Active listings and neighborhood median rents. Click a dot for details;
-        hover a neighborhood for its median.
-      </p>
 
       <div className="filterbar">
         <BedroomRangeFilter

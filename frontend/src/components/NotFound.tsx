@@ -9,7 +9,7 @@ interface NotFoundProps {
 
 export function NotFound({
   title = 'Page not found',
-  message = "The page you're looking for doesn't exist.",
+  message,
   backTo = '/',
   backLabel = '← Go home',
 }: NotFoundProps) {
@@ -20,7 +20,7 @@ export function NotFound({
       </Link>
       <div className="ld-notfound">
         <h1 className="page-title">{title}</h1>
-        <p className="page-desc">{message}</p>
+        {message && <p className="page-desc">{message}</p>}
       </div>
     </div>
   );

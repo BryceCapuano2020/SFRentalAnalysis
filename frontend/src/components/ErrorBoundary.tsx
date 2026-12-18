@@ -38,9 +38,6 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
       <div className="ld">
         <div className="ld-notfound">
           <h1 className="page-title">Something went wrong</h1>
-          <p className="page-desc">
-            This page hit an unexpected error. Reloading usually fixes it.
-          </p>
           <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
             <button
               onClick={() => window.location.reload()}

@@ -2191,3 +2191,8 @@ select:focus-visible {
     color: var(--faint);
   }
 }
+
+.definitions { margin: 0; }
+.definition { display: flex; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.definition dt { width: 140px; flex: none; font-weight: 600; }
+.definition dd { margin: 0; color: var(--ink-2, var(--ink)); }

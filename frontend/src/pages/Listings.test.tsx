@@ -152,7 +152,7 @@ describe('Listings VS MKT citywide fallback label', () => {
       </MemoryRouter>,
     );
     const cell = screen.getByTitle(
-      '−10% below the median of 12 SF-wide 2 BR listings — no neighborhood read yet',
+      '−10% below median of 12 SF-wide 2 BR listings',
     );
     expect(cell.textContent).toBe('−10%');
   });
@@ -165,7 +165,7 @@ describe('Listings VS MKT citywide fallback label', () => {
         <Listings />
       </MemoryRouter>,
     );
-    const cell = screen.getByTitle('Not enough comparable listings yet, even citywide');
+    const cell = screen.getByTitle('Too few comps');
     expect(cell.textContent).toBe('—');
   });
 });

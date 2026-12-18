@@ -1,15 +1,11 @@
-// Negotiation Climate — market movement. How fast listings clear (time-to-
-// delist), by beds and by neighborhood. Metrics are honestly sparse on a
-// young tracker: thin buckets dim and are called out rather than dropped.
+// Negotiation Climate: time-to-delist by beds and by neighborhood.
 
 import { useMemo } from 'react';
 import type { EChartsOption } from 'echarts';
 import { Chart } from './Chart';
-import { InfoTip } from './InfoTip';
 import { AsyncState, Card } from './ui';
 import { useNegotiation } from '../api/queries';
 import { useFilters } from '../state/filters';
-import { DOM_CAVEAT, DOM_CAVEAT_SHORT, SINCE_LAUNCH } from '../utils/copy';
 import type { NegotiationBedsBucket, NegotiationHoodBucket } from '../api/types';
 import { bedsLabel } from '../utils/format';
 
@@ -28,31 +24,19 @@ export function NegotiationClimate() {
   return (
     <section className="pulse neg">
       <div className="pulse-head">
-        <div className="eyebrow">Negotiation Climate</div>
         <h2 className="pulse-title">Market movement</h2>
-        <p className="pulse-desc">
-          How fast listings leave the market.
-        </p>
       </div>
 
       <div className="grid">
         <Card
           title="Time to delist · by beds"
-          sub={
-            <>
-              median days before delisting · bar length √-scaled
-              <InfoTip label="Why might this run low?" to="/methodology">
-                {DOM_CAVEAT}
-              </InfoTip>
-            </>
-          }
+          sub="median days"
           span={4}
         >
           <AsyncState
             isLoading={neg.isLoading}
             isError={neg.isError}
             isEmpty={!d?.time_to_delist.by_beds.length}
-            emptyMessage={`${SINCE_LAUNCH} — time-to-delist fills in as listings leave the market. Check back soon.`}
             skeleton="chart"
             skeletonProps={{ height: 244 }}
           >
@@ -62,21 +46,13 @@ export function NegotiationClimate() {
 
         <Card
           title="Time to delist · by neighborhood"
-          sub={
-            <>
-              top areas by sample · median days · bar length √-scaled
-              <InfoTip label="Why might this run low?" to="/methodology">
-                {DOM_CAVEAT_SHORT}
-              </InfoTip>
-            </>
-          }
+          sub="median days"
           span={8}
         >
           <AsyncState
             isLoading={neg.isLoading}
             isError={neg.isError}
             isEmpty={!d?.time_to_delist.by_hood.length}
-            emptyMessage={`${SINCE_LAUNCH} — time-to-delist fills in as listings leave the market. Check back soon.`}
             skeleton="chart"
             skeletonProps={{ height: 340 }}
           >
@@ -127,17 +103,11 @@ function DelistByBeds({ rows }: { rows: NegotiationBedsBucket[] }) {
     [rows],
   );
   return (
-    <>
-      <Chart
-        option={option}
-        height={244}
-        ariaLabel="Median time to delist by bedroom count"
-      />
-      <p className="neg-caveat">
-        Delisting ≠ confirmed rented; medians reflect the days of tracking so far.
-        Grey bars are thin samples (n&nbsp;&lt;&nbsp;{MIN_N}).
-      </p>
-    </>
+    <Chart
+      option={option}
+      height={244}
+      ariaLabel="Median time to delist by bedroom count"
+    />
   );
 }
 
@@ -148,7 +118,6 @@ function DelistByHood({ rows }: { rows: NegotiationHoodBucket[] }) {
   // √-scaled widths keep short data-rich buckets visible next to outliers; the
   // real median rides the meta label so truth stays in the numbers.
   const maxRoot = Math.sqrt(Math.max(...top.map((r) => r.median_days), 1));
-  const thin = top.filter((r) => r.n < MIN_N).length;
   return (
     <div className="neg-bars">
       {top.map((r) => (
@@ -170,12 +139,6 @@ function DelistByHood({ rows }: { rows: NegotiationHoodBucket[] }) {
           </div>
         </div>
       ))}
-      {thin > 0 && (
-        <p className="neg-caveat">
-          {thin} area{thin > 1 ? 's' : ''} dimmed for thin samples
-          (n&nbsp;&lt;&nbsp;{MIN_N}).
-        </p>
-      )}
     </div>
   );
 }
