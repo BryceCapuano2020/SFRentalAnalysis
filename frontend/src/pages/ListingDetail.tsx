@@ -313,7 +313,7 @@ function MarketBand({
       <div className="ld-band-caption">
         {pct != null ? (
           <>
-            <span className="mono">p{pct}</span> of {comps.n} active {bedsLabel(beds)}{' '}
+            <span className="mono">p{pct}</span> of {comps.n} {bedsLabel(beds)}{' '}
             comps, median <span className="mono">{fmtUsd(median)}</span>
             {degenerate ? (
               <>

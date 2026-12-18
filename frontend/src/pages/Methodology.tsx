@@ -1,6 +1,6 @@
 const DEFINITIONS: [string, string][] = [
   ['Source', 'Craigslist listings only.'],
-  ['Median rent', 'Middle asking price of active listings.'],
+  ['Median rent', 'Middle asking price of all units.'],
   ['p25 to p75', 'Middle half of asking prices.'],
   ['Days on market', 'First seen to delisted.'],
   ['Delisted', 'Gone for several scrapes.'],
