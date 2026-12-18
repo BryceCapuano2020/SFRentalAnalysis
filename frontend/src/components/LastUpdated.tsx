@@ -18,9 +18,9 @@ const LABEL: Record<RunStatus, string> = {
 
 // Shared between the ok/error render paths below so the wording can't drift.
 const STALE_TITLE =
-  'Last scrape run is more than 2x the usual interval old — data may be stale';
+  'Data may be stale';
 const SNAPSHOT_STALE_TITLE =
-  "The scrape completed, but refreshing the dashboard's aggregated stats afterward failed — neighborhood snapshot and trend charts may show the previous cycle's numbers";
+  'Showing previous snapshot';
 // Plain-language accessible name for the re-gate chip — the visible "N
 // re-gated" label and its title stay terse/technical, but touch users (no
 // hover) need the explanation reachable without scraper-ops jargon.
@@ -68,14 +68,14 @@ export function LastUpdated() {
           <span
             className="chip"
             style={{ color: 'var(--warn)' }}
-            title="Periodic re-gate sweep hid listings that previously passed the scam gate but no longer meet it"
+            title="Hidden after re-check"
             aria-label={regateAriaLabel(data.rejected_regate)}
           >
             <span className="dot" style={{ background: 'var(--warn)' }} />
             {data.rejected_regate} re-gated
           </span>
         )}
-        <span className="chip error" aria-label="Status: Unreachable — could not reach the server">
+        <span className="chip error" aria-label="Status: Unreachable">
           <span className="dot" />
           Unreachable
         </span>
@@ -118,7 +118,7 @@ export function LastUpdated() {
         <span
           className="chip"
           style={{ color: 'var(--warn)' }}
-          title="Periodic re-gate sweep hid listings that previously passed the scam gate but no longer meet it"
+          title="Hidden after re-check"
           aria-label={regateAriaLabel(data.rejected_regate)}
         >
           <span className="dot" style={{ background: 'var(--warn)' }} />

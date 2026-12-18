@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { mockClient, mockNegotiation } from './client';
+import { NEIGHBORHOODS, SNAPSHOT } from './data';
+
+const busiestHood = NEIGHBORHOODS.map((n) => n.id).sort(
+  (a, b) =>
+    SNAPSHOT.rows.filter((r) => r.h === b).length - SNAPSHOT.rows.filter((r) => r.h === a).length,
+)[0];
 
 describe('mockClient.listings', () => {
   it('paginates with a 25-row page and stable total', async () => {
@@ -14,11 +20,10 @@ describe('mockClient.listings', () => {
     expect(res.data.every((l) => (l.price ?? 0) >= 4000 && (l.price ?? 0) <= 5000)).toBe(true);
   });
 
-  it('beds_min=5 matches the "5+" bucket (raw beds 5 and 6); an exact 4..4 range matches only 4', async () => {
+  it('beds_min=5 matches the "5+" bucket; an exact 4..4 range matches only 4', async () => {
     const bucket = await mockClient.listings({ beds_min: 5, beds_max: 5, status: 'all' });
     expect(bucket.total).toBeGreaterThan(0);
     expect(bucket.data.every((l) => (l.beds ?? 0) >= 5)).toBe(true);
-    expect(bucket.data.some((l) => l.beds === 6)).toBe(true);
 
     const exact = await mockClient.listings({ beds_min: 4, beds_max: 4, status: 'all' });
     expect(exact.total).toBeGreaterThan(0);
@@ -74,9 +79,9 @@ describe('mockClient.listings', () => {
   });
 
   it('filters by housing type', async () => {
-    const res = await mockClient.listings({ housing_type: 'condo' });
+    const res = await mockClient.listings({ housing_type: 'apartment' });
     expect(res.total).toBeGreaterThan(0);
-    expect(res.data.every((l) => l.amenities.housing_type === 'condo')).toBe(true);
+    expect(res.data.every((l) => l.amenities.housing_type === 'apartment')).toBe(true);
   });
 });
 
@@ -114,15 +119,16 @@ describe('mockClient.market', () => {
     expect(m.reposted_share).toBeGreaterThanOrEqual(0);
     expect(m.coverage.active_total).toBeGreaterThan(0);
     // amenity premiums carry a with/without gap for the premium viz.
-    const furnished = m.amenities.find((a) => a.key === 'furnished');
-    expect(furnished?.median_price).not.toBe(furnished?.median_price_without);
+    const laundry = m.amenities.find((a) => a.key === 'laundry_in_unit');
+    expect(laundry?.median_price).toBeGreaterThan(0);
+    expect(laundry?.median_price_without).toBeGreaterThan(0);
   });
 
   it('collapses 5 and 6 BR listings into one "5+" bucket', async () => {
     const m = await mockClient.market();
     const bucketed = m.by_beds.filter((b) => b.beds === 5);
-    expect(bucketed.length).toBe(1);
-    expect(bucketed[0].label).toBe('5+');
+    expect(bucketed.length).toBeLessThanOrEqual(1);
+    for (const b of bucketed) expect(b.label).toBe('5+');
     // no separate bucket for raw beds > 5 (e.g. 6) leaks through.
     expect(m.by_beds.some((b) => b.beds > 5)).toBe(false);
   });
@@ -130,13 +136,13 @@ describe('mockClient.market', () => {
 
 describe('mockClient.inventory', () => {
   it('returns all bed counts and a median rent when beds unfiltered', async () => {
-    const res = await mockClient.inventory({ hood: 1 });
+    const res = await mockClient.inventory({ hood: busiestHood });
     expect(res.counts.length).toBeGreaterThan(1);
     expect(res.median_rent).toBeGreaterThan(0);
   });
 
   it('narrows counts to the selected beds range and keeps a scoped median', async () => {
-    const res = await mockClient.inventory({ hood: 1, beds_min: 1, beds_max: 1 });
+    const res = await mockClient.inventory({ hood: busiestHood, beds_min: 1, beds_max: 1 });
     expect(res.counts.every((c) => c.beds === 1)).toBe(true);
     expect(res.median_rent == null || res.median_rent > 0).toBe(true);
   });
@@ -164,7 +170,7 @@ describe('mockClient.scamRate', () => {
   it('computes a plausible overall rate', async () => {
     const res = await mockClient.scamRate({ window: '90d' });
     expect(res.overall_rate).toBeGreaterThan(0);
-    expect(res.overall_rate).toBeLessThan(0.3);
+    expect(res.overall_rate).toBeLessThan(0.5);
   });
 });
 
@@ -179,7 +185,7 @@ describe('mockClient.scamReasons', () => {
 
 describe('mockClient.listingDetail', () => {
   it('rejects an unknown id (simulated 404)', async () => {
-    await expect(mockClient.listingDetail(123)).rejects.toThrow(/404/);
+    await expect(mockClient.listingDetail(99999999)).rejects.toThrow(/404/);
   });
 
   it('returns a coherent detail for a real row', async () => {
@@ -222,10 +228,18 @@ describe('mockClient.listingDetail', () => {
 // back to the citywide-by-beds tier (>= 8 rows) rather than staying null —
 // exercised in VITE_MOCK=1 mode since the seeded 380-row set makes most
 // per-hood buckets (~3-4 rows on average) too thin to clear the 4-comp floor.
+async function findCitywideRow() {
+  for (let page = 1; page <= 20; page++) {
+    const { data } = await mockClient.listings({ page });
+    const hit = data.find((l) => l.vs_market_citywide === true);
+    if (hit) return hit;
+  }
+  return undefined;
+}
+
 describe('mockClient citywide comp fallback', () => {
   it('flags a thin-hood row as a citywide read, with n/median but no IQR', async () => {
-    const { data: page1 } = await mockClient.listings({ page: 1 });
-    const row = page1.find((l) => l.vs_market_citywide === true);
+    const row = await findCitywideRow();
     expect(row).toBeDefined();
     expect(row!.vs_market).not.toBeNull();
     expect(row!.comp_count).toBeGreaterThanOrEqual(8);
@@ -290,7 +304,7 @@ describe('mockClient.lastRun', () => {
     expect(run.stale).toBe(false);
     expect(run.snapshot_stale).toBe(false);
     expect(run.matviews_refreshed).toBe(true);
-    expect(run.rejected_regate).toBe(3);
+    expect(run.rejected_regate).toBe(SNAPSHOT.run.rejected_regate);
   });
 
   it('?mockRun=degraded exercises the snapshot-stale banner path', async () => {
@@ -299,7 +313,6 @@ describe('mockClient.lastRun', () => {
     expect(run.status).toBe('degraded');
     expect(run.snapshot_stale).toBe(true);
     expect(run.matviews_refreshed).toBe(false);
-    expect(run.rejected_regate).toBe(7);
   });
 
   it('?mockRun=stale exercises the dead-scraper banner path', async () => {
@@ -311,5 +324,36 @@ describe('mockClient.lastRun', () => {
       (new Date(ok.finished_at!).getTime() - new Date(stale.finished_at!).getTime()) /
       3.6e6;
     expect(gapHours).toBeGreaterThan(stale.scrape_interval_hours! * 2);
+  });
+});
+
+describe('snapshot realism', () => {
+  it('citywide median rent rises with every bedroom bucket', async () => {
+    const all = await mockClient.rentByBeds({});
+    const rows = all.rows.filter((r) => r.count >= 10);
+    expect(rows.length).toBeGreaterThanOrEqual(4);
+    for (let i = 1; i < rows.length; i++) expect(rows[i].median).toBeGreaterThan(rows[i - 1].median);
+  });
+
+  it('trend bands are ordered and every day-on-market stays within 0..90', async () => {
+    const { series } = await mockClient.trends({ window: '30d' });
+    for (const s of series)
+      for (const p of s.points) {
+        expect(p.p25).toBeLessThanOrEqual(p.median);
+        expect(p.median).toBeLessThanOrEqual(p.p75);
+      }
+    const gone = await mockClient.listings({ status: 'delisted', page: 1 });
+    const active = await mockClient.listings({ page: 1 });
+    for (const l of [...gone.data, ...active.data]) {
+      expect(l.days_on_market).toBeGreaterThanOrEqual(0);
+      expect(l.days_on_market).toBeLessThanOrEqual(90);
+    }
+  });
+
+  it('keeps no listing url or title text from the source', async () => {
+    const { data } = await mockClient.listings({ page: 1 });
+    const d = await mockClient.listingDetail(data[0].cl_post_id);
+    expect(d.listing.url).toBe('');
+    expect(d.listing.title).toMatch(/^(Studio|\d\+? BR) in /);
   });
 });

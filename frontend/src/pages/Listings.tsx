@@ -3,6 +3,7 @@
 // filter state lives in the URL (see state/listingsFilters) so reloads and deep
 // links restore every chip/dropdown/price/sort/page.
 
+import { appNow } from '../api';
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useListings, useNeighborhoods } from '../api/queries';
@@ -32,8 +33,8 @@ import {
 } from '../utils/format';
 import type { HousingType, Listing } from '../api/types';
 
-const DOM_TIP = 'Days on market — days since first tracked, to delisting or now';
-const VS_MKT_TIP = 'Price vs. the market median for the same neighborhood & bed count';
+const DOM_TIP = 'Days on market';
+const VS_MKT_TIP = 'Price vs median';
 
 const HEADERS: { label: string; key?: SortKey; num?: boolean; tip?: string }[] = [
   { label: 'Title' },
@@ -82,25 +83,26 @@ const rowLabel = (l: Listing): string => `Listing #${l.cl_post_id}`;
 // bucket was too thin) — labeled SF-wide so it's never mistaken for a
 // neighborhood comparison.
 const vsTitle = (l: Listing): string => {
-  if (l.vs_market == null) return 'Not enough comparable listings yet, even citywide';
+  if (l.vs_market == null) return 'Too few comps';
   const dir = l.vs_market < 0 ? 'below' : l.vs_market > 0 ? 'above' : 'at';
   const n = l.comp_count ?? 0;
   const scope = l.vs_market_citywide
-    ? `${n} SF-wide ${bedsLabel(l.beds)} listings — no neighborhood read yet`
-    : `${n} same-bed ${l.neighborhood ?? 'neighborhood'} listings`;
-  return `${fmtVsMarket(l.vs_market)} ${dir} the median of ${scope}`;
+    ? `${n} SF-wide ${bedsLabel(l.beds)} listings`
+    : `${n} ${l.neighborhood ?? 'neighborhood'} listings`;
+  return `${fmtVsMarket(l.vs_market)} ${dir} median of ${scope}`;
 };
 
 // Title/tooltip for the price-drop cell.
 const cutTitle = (l: Listing): string =>
   l.price_cut == null
-    ? 'No price drop on the latest change'
+    ? 'No price drop'
     : `Dropped ${fmtPriceCut(l.price_cut)} on ${fmtDate(l.price_cut.since)}`;
 
 // Tooltip for the reposted badge: true time on market from the group's earliest post.
 const repostTitle = (l: Listing): string =>
-  `first posted ${fmtDate(l.group_first_seen)} — total time on market ${daysSince(
+  `first posted ${fmtDate(l.group_first_seen)}, ${daysSince(
     l.group_first_seen,
+    appNow(),
   )}d`;
 
 const PAGE_SIZE = 25;
@@ -154,9 +156,9 @@ export function Listings() {
 
   // Honest, filter-specific copy for the zero-result state (undefined = default).
   const emptyMessage = filters.drops
-    ? 'No price cuts recorded yet'
+    ? 'No price cuts'
     : filters.stale
-    ? 'No listings tracked 30+ days yet'
+    ? 'No listings'
     : undefined;
 
   const totalPages = data ? Math.max(1, Math.ceil(data.total / PAGE_SIZE)) : 1;
@@ -173,10 +175,6 @@ export function Listings() {
   return (
     <div>
       <h1 className="page-title">Listings</h1>
-      <p className="page-desc">
-        Clean listings only — scams are gated at ingest. Open a listing for
-        the original Craigslist post.
-      </p>
 
       <div className="filterbar">
         <div className="field">
@@ -254,8 +252,8 @@ export function Listings() {
       {guard ? (
         <div className="state warn">
           {guard === 'exclusive'
-            ? 'These filters are mutually exclusive — New 24h and 30+ days can’t both match a listing.'
-            : 'Min price is above max price — widen the range to see listings.'}
+            ? 'New 24h and 30+ days exclude each other'
+            : 'Min price is above max price'}
         </div>
       ) : (
         <AsyncState

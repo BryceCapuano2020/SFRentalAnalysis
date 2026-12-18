@@ -17,7 +17,7 @@ import {
 import { useBudget } from '../api/queries';
 import { BedroomRangeFilter } from '../components/BedroomRangeFilter';
 import { BUDGET_PRESETS, useBudgetState } from '../state/budget';
-import { bedsRangeLabel, fmtInt, fmtPct, fmtUsd } from '../utils/format';
+import { fmtInt, fmtPct, fmtUsd } from '../utils/format';
 
 export function Budget() {
   const { state, update } = useBudgetState();
@@ -96,14 +96,6 @@ export function Budget() {
   return (
     <div>
       <h1 className="page-title">Budget Explorer</h1>
-      <p className="page-desc">
-        What does your monthly budget get you across San Francisco? Affordability
-        is measured over active listings{' '}
-        {state.bedsMin !== undefined || state.bedsMax !== undefined
-          ? `· ${bedsRangeLabel(state.bedsMin, state.bedsMax)}`
-          : '· all beds'}
-        .
-      </p>
 
       <div className="filterbar">
         <div className="field">
@@ -156,7 +148,7 @@ export function Budget() {
                 active listings fit {fmtUsd(state.maxPrice)}/mo
               </span>
               <span className="hero">{fmtPct(data.affordable_pct)}</span>
-              <span className="muted">of the market</span>
+              <span className="muted">of listings</span>
             </div>
 
             <Link to={listingsHref} className="budget-cta">
@@ -166,7 +158,7 @@ export function Budget() {
             <div className="grid">
               <Card
                 title="Affordable by neighborhood"
-                sub="share of listings within budget"
+                sub="share within budget"
                 span={8}
               >
                 <AsyncState
@@ -187,7 +179,7 @@ export function Budget() {
                 className="col-4"
                 style={{ display: 'flex', flexDirection: 'column', gap: 16 }}
               >
-                <Card title="Beds under budget" sub="affordable mix" span={12}>
+                <Card title="Beds under budget" span={12}>
                   <AsyncState
                     isLoading={false}
                     isError={false}

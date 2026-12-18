@@ -29,12 +29,8 @@ const COLS: { key: Key; label: string; num: boolean; title?: string; tip?: React
   { key: 'inventory', label: 'Inventory', num: true },
   {
     key: 'wow_change', label: 'Weekly change', num: true,
-    // Deliberately NOT "change in the median rent at left": that's the
-    // standing active-inventory median, while WoW tracks a narrower,
-    // different population (this week's vs last week's newly-listed asking
-    // prices) — see api/types.ts NeighborhoodStat.wow_change.
-    title: 'Week-over-week change in the median asking price of newly-listed units',
-    tip: 'Change from last week in the typical asking price of newly-listed units here. It tracks new listings only, so it can move differently from the Median rent column, which reflects all active listings.',
+    title: 'Week over week, new listings',
+    tip: 'New listings, week over week',
   },
 ];
 

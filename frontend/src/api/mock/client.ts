@@ -1,5 +1,3 @@
-// Mock ApiClient — implements the same interface as httpClient with generated
-// data so the whole UI runs standalone (VITE_MOCK=1). Small latency simulated.
 
 import type {
   ApiClient,
@@ -32,12 +30,16 @@ import type {
   VelocityResponse,
 } from '../types';
 import {
+  AS_OF,
   BEDS,
-  BED_MULT,
+  DAY_MS,
+  HOOD_SHAPES,
   NEIGHBORHOODS,
+  SNAPSHOT,
   isoDay,
   matchesBeds,
-  medianRent,
+  median,
+  pctl,
   rng,
   windowDays,
 } from './data';
@@ -56,20 +58,38 @@ function mockRunState(): MockRunState {
   return v === 'degraded' || v === 'stale' ? v : 'ok';
 }
 
-function trendSeries(hoodId: number, beds: number, days: number): TrendPoint[] {
-  const rand = rng(hoodId * 1000 + beds * 97 + days);
-  const pts: TrendPoint[] = [];
-  // weekly buckets to keep charts readable across long windows.
+const bucket = (b: number) => Math.min(b, 5);
+
+function activeOn(dayAgo: number, hood: number | undefined, beds: number): number[] {
+  const end = AS_OF.getTime() - dayAgo * DAY_MS;
+  return ALL.filter(
+    (l) =>
+      (hood === undefined || hoodId(l.neighborhood) === hood) &&
+      bucket(l.beds!) === beds &&
+      Date.parse(l.first_seen) <= end &&
+      (l.delisted_at === null || Date.parse(l.delisted_at) > end),
+  )
+    .map((l) => l.price!)
+    .sort((a, b) => a - b);
+}
+
+const MIN_TREND_SAMPLE = 5;
+const TOP_REASONS = 8;
+const DATA_HYGIENE_CODES = ['implausible_price', 'below_price_floor'];
+const SCAM_REJECTIONS = SNAPSHOT.rejected.filter((r) => !DATA_HYGIENE_CODES.includes(r.code));
+
+function trendSeries(hood: number | undefined, beds: number, days: number): TrendPoint[] {
   const step = days > 120 ? 7 : days > 45 ? 3 : 1;
+  const pts: TrendPoint[] = [];
   for (let d = days; d >= 0; d -= step) {
-    const median = medianRent(hoodId, beds, d);
-    const spread = median * (0.14 + rand() * 0.05);
+    const prices = activeOn(d, hood, beds);
+    if (prices.length < MIN_TREND_SAMPLE) continue;
     pts.push({
       day: isoDay(d),
-      p25: Math.round(median - spread * (0.9 + rand() * 0.3)),
-      median,
-      p75: Math.round(median + spread * (0.9 + rand() * 0.3)),
-      n: Math.round(6 + rand() * 30),
+      p25: pctl(prices, 0.25),
+      median: pctl(prices, 0.5),
+      p75: pctl(prices, 0.75),
+      n: prices.length,
     });
   }
   return pts;
@@ -78,99 +98,89 @@ function trendSeries(hoodId: number, beds: number, days: number): TrendPoint[] {
 export const mockClient: ApiClient = {
   async trends(f: StatsFilter): Promise<TrendsResponse> {
     const days = windowDays(f.window);
-    const hoodIds = f.hood ? [f.hood] : NEIGHBORHOODS.map((n) => n.id);
-    // Backend buckets beds via LEAST(beds,5) ("5+"); collapse + dedup so an
-    // unfiltered request doesn't emit separate raw-6 and bucketed-5 series,
-    // then keep only the buckets inside the requested [min..max] range.
     const min = f.beds_min ?? 0;
     const max = f.beds_max ?? 5;
-    const bedList = [...new Set(BEDS.map((b) => Math.min(b, 5)))].filter(
-      (b) => b >= min && b <= max,
-    );
-    // aggregate across hoods when "all" selected → one series per bed.
-    const series = bedList.map((beds) => {
-      const base = trendSeries(hoodIds[0], beds, days);
-      if (hoodIds.length === 1) return { beds, points: base };
-      const points = base.map((p, i) => {
-        let p25 = 0;
-        let median = 0;
-        let p75 = 0;
-        let n = 0;
-        for (const h of hoodIds) {
-          const s = trendSeries(h, beds, days)[i];
-          p25 += s.p25;
-          median += s.median;
-          p75 += s.p75;
-          n += s.n;
-        }
-        const k = hoodIds.length;
-        return {
-          day: p.day,
-          p25: Math.round(p25 / k),
-          median: Math.round(median / k),
-          p75: Math.round(p75 / k),
-          n,
-        };
-      });
-      return { beds, points };
-    });
+    const series = BEDS.filter((b) => b >= min && b <= max)
+      .map((beds) => ({ beds, points: trendSeries(f.hood, beds, days) }))
+      .filter((s) => s.points.length > 0);
     return delay({ series });
   },
 
   async neighborhoodStats(): Promise<NeighborhoodStatsResponse> {
-    // WOW_MIN_SAMPLE mirrors the backend gate (queries.NEIGHBORHOOD_WOW_MIN_
-    // SAMPLE): below it in EITHER weekly bucket, wow_change is suppressed.
-    // The first neighborhood is forced thin so both the shown and suppressed
-    // states are exercised regardless of the rng draw.
     const WOW_MIN_SAMPLE = 3;
-    const stats: NeighborhoodStat[] = NEIGHBORHOODS.map((n, i) => {
-      const rand = rng(n.id * 31);
-      const median = medianRent(n.id, 1, 0);
-      const ppsf = +(median / (720 + rand() * 260)).toFixed(2);
-      const nThisWeek = i === 0 ? 1 : Math.round(2 + rand() * 8);
-      const nLastWeek = i === 0 ? 1 : Math.round(2 + rand() * 8);
-      const thin = nThisWeek < WOW_MIN_SAMPLE || nLastWeek < WOW_MIN_SAMPLE;
-      return {
-        neighborhood_id: n.id,
-        name: n.name,
-        median_rent: median,
-        median_ppsf: ppsf,
-        inventory: Math.round(8 + rand() * 60),
-        wow_change: thin ? null : +((rand() - 0.5) * 0.08).toFixed(4),
-        n_this_week: nThisWeek,
-        n_last_week: nLastWeek,
-      };
+    const newIn = (hood: number, fromDay: number, toDay: number) =>
+      ALL.filter((r) => {
+        const age = (AS_OF.getTime() - Date.parse(r.first_seen)) / DAY_MS;
+        return hoodId(r.neighborhood) === hood && age >= fromDay && age < toDay;
+      });
+    const stats: NeighborhoodStat[] = NEIGHBORHOODS.flatMap((n) => {
+      const rows = buildListings().filter((l) => hoodId(l.neighborhood) === n.id);
+      if (!rows.length) return [];
+      const ppsf = median(
+        rows.filter((l) => l.sqft).map((l) => Math.round((l.price! / l.sqft!) * 100)),
+      );
+      const thisWeek = newIn(n.id, 0, 7);
+      const lastWeek = newIn(n.id, 7, 14);
+      const thin = thisWeek.length < WOW_MIN_SAMPLE || lastWeek.length < WOW_MIN_SAMPLE;
+      const a = median(thisWeek.map((l) => l.price));
+      const b = median(lastWeek.map((l) => l.price));
+      return [
+        {
+          neighborhood_id: n.id,
+          name: n.name,
+          median_rent: median(rows.map((l) => l.price)),
+          median_ppsf: ppsf == null ? null : ppsf / 100,
+          inventory: rows.length,
+          wow_change: thin || !a || !b ? null : +((a - b) / b).toFixed(4),
+          n_this_week: thisWeek.length,
+          n_last_week: lastWeek.length,
+        },
+      ];
     });
     return delay(stats);
   },
 
   async velocity(f: StatsFilter): Promise<VelocityResponse> {
-    const rand = rng((f.hood ?? 0) * 7 + (f.beds_min ?? 9) * 13 + (f.beds_max ?? 9) * 17 + 5);
+    const gone = buildDelisted().filter(
+      (l) =>
+        (f.hood === undefined || hoodId(l.neighborhood) === f.hood) &&
+        matchesBeds(l.beds, f.beds_min, f.beds_max),
+    );
+    const edges = [3, 7, 14, 30, 60];
     const labels = ['0-3d', '4-7d', '8-14d', '15-30d', '31-60d', '60d+'];
-    const weights = [0.16, 0.18, 0.24, 0.22, 0.14, 0.06];
-    const total = 220 + Math.round(rand() * 140);
-    const distribution = labels.map((label, i) => ({
-      label,
-      count: Math.round(total * weights[i] * (0.85 + rand() * 0.3)),
-    }));
-    return delay({ median_dom: 16 + Math.round(rand() * 10), distribution });
+    const counts = labels.map(() => 0);
+    for (const l of gone) {
+      const dom = l.days_on_market ?? 0;
+      const i = edges.findIndex((e) => dom <= e);
+      counts[i === -1 ? edges.length : i]++;
+    }
+    return delay({
+      median_dom: median(gone.map((l) => l.days_on_market)),
+      distribution: labels.map((label, i) => ({ label, count: counts[i] })),
+      n: gone.length,
+    });
   },
 
-  // All bed counts always shown (hood + window only, no beds filter) — median
-  // rent per bucket with a p25<median<p75 range, ascending studio→5+.
   async rentByBeds(f: StatsFilter): Promise<RentByBedsResponse> {
-    const rows = [0, 1, 2, 3, 4, 5].map((beds) => {
-      const rand = rng((f.hood ?? 0) * 23 + beds * 31 + 7);
-      const median = medianRent(f.hood ?? 1, beds, 0);
-      const spread = median * (0.12 + rand() * 0.06);
-      return {
-        beds,
-        label: beds >= 5 ? '5+' : String(beds),
-        median,
-        p25: Math.round(median - spread),
-        p75: Math.round(median + spread * (1 + rand() * 0.4)),
-        count: Math.round(30 + rand() * 90),
-      };
+    const active = buildListings().filter(
+      (l) => f.hood === undefined || hoodId(l.neighborhood) === f.hood,
+    );
+    const rows = BEDS.flatMap((beds) => {
+      const prices = active
+        .filter((l) => bucket(l.beds!) === beds)
+        .map((l) => l.price!)
+        .sort((a, b) => a - b);
+      if (!prices.length) return [];
+      return [
+        {
+          beds,
+          label: beds >= 5 ? '5+' : String(beds),
+          median: pctl(prices, 0.5),
+          p25: pctl(prices, 0.25),
+          p75: pctl(prices, 0.75),
+          count: prices.length,
+        },
+      ];
     });
     return delay({ rows, n: rows.reduce((s, r) => s + r.count, 0) });
   },
@@ -178,31 +188,16 @@ export const mockClient: ApiClient = {
   async inventory(
     f: Pick<StatsFilter, 'hood' | 'beds_min' | 'beds_max'>,
   ): Promise<InventoryResponse> {
-    const rand = rng((f.hood ?? 0) * 19 + 2);
-    const counts = Object.keys(BED_MULT)
-      .map((b) => {
-        const beds = Number(b);
-        const scale = f.hood ? 1 : NEIGHBORHOODS.length;
-        const per = [40, 55, 45, 22, 8][beds] ?? 10;
-        return {
-          beds,
-          count: Math.round((per * scale * (0.7 + rand() * 0.6)) / 8),
-        };
-      })
-      .filter(
-        (c) =>
-          (f.beds_min === undefined || c.beds >= f.beds_min) &&
-          (f.beds_max === undefined || c.beds <= f.beds_max),
-      );
-    // true median of active listing prices under the hood/beds filter.
-    const active = buildListings().filter(
-      (l) =>
-        l.price != null &&
-        (l.days_on_market ?? 0) <= 90 &&
-        (f.hood === undefined || hoodId(l.neighborhood) === f.hood) &&
-        matchesBeds(l.beds, f.beds_min, f.beds_max),
+    const inHood = buildListings().filter(
+      (l) => f.hood === undefined || hoodId(l.neighborhood) === f.hood,
     );
-    return delay({ counts, median_rent: median(active.map((l) => l.price)) });
+    const counts = BEDS.filter(
+      (b) =>
+        (f.beds_min === undefined || b >= f.beds_min) &&
+        (f.beds_max === undefined || b <= f.beds_max),
+    ).map((beds) => ({ beds, count: inHood.filter((l) => bucket(l.beds!) === beds).length }));
+    const scoped = inHood.filter((l) => matchesBeds(l.beds, f.beds_min, f.beds_max));
+    return delay({ counts, median_rent: median(scoped.map((l) => l.price)) });
   },
 
   async market(): Promise<MarketResponse> {
@@ -276,74 +271,73 @@ export const mockClient: ApiClient = {
 
   async reposts(f: Pick<StatsFilter, 'window'>): Promise<RepostsResponse> {
     const days = windowDays(f.window);
-    const rand = rng(days + 41);
-    const step = days > 120 ? 7 : 3;
+    const perDay = new Map<string, number>();
+    for (const l of ALL) {
+      const day = l.first_seen.slice(0, 10);
+      if (l.repost_count > 1) perDay.set(day, (perDay.get(day) ?? 0) + 1);
+    }
     const events = [];
-    for (let d = days; d >= 0; d -= step) {
-      events.push({ day: isoDay(d), reposts: Math.round(2 + rand() * 8) });
+    for (let d = days; d >= 0; d--) {
+      const day = isoDay(d);
+      if (perDay.has(day)) events.push({ day, reposts: perDay.get(day)! });
     }
     return delay({ events });
   },
 
   async scamRate(f: Pick<StatsFilter, 'window'>): Promise<ScamRateResponse> {
     const days = windowDays(f.window);
-    const rand = rng(days + 71);
-    const step = days > 120 ? 7 : 3;
+    const accepted = countBy(ALL.map((l) => l.first_seen.slice(0, 10)));
     const points = [];
-    let sumRate = 0;
-    let k = 0;
-    for (let d = days; d >= 0; d -= step) {
-      const accepted = Math.round(80 + rand() * 120);
-      const rejected_rule = Math.round(4 + rand() * 14);
-      const rejected_llm = Math.round(2 + rand() * 8);
+    let totalRejected = 0;
+    let totalAccepted = 0;
+    for (let d = days; d >= 0; d--) {
+      const day = isoDay(d);
+      const retro = SCAM_REJECTIONS.filter((r) => r.day === day && r.stage === 'retro').reduce((t, r) => t + r.n, 0);
+      const acc = (accepted.get(day) ?? 0) + retro;
+      const rejected_llm = SCAM_REJECTIONS
+        .filter((r) => r.day === day && r.stage === 'llm')
+        .reduce((s, r) => s + r.n, 0);
+      const rejected_rule = SCAM_REJECTIONS
+        .filter((r) => r.day === day && r.stage !== 'llm')
+        .reduce((s, r) => s + r.n, 0);
       const rejected = rejected_rule + rejected_llm;
-      const scam_rate = +(rejected / (rejected + accepted)).toFixed(4);
-      sumRate += scam_rate;
-      k++;
+      if (!acc && !rejected) continue;
+      totalRejected += rejected;
+      totalAccepted += acc;
       points.push({
-        day: isoDay(d),
+        day,
         rejected_rule,
         rejected_llm,
-        accepted,
-        scam_rate,
+        accepted: acc,
+        scam_rate: +(rejected / (rejected + acc)).toFixed(4),
       });
     }
-    return delay({ points, overall_rate: +(sumRate / k).toFixed(4) });
+    return delay({
+      points,
+      overall_rate: +(totalRejected / ((totalRejected + totalAccepted) || 1)).toFixed(4),
+    });
   },
 
-  // Content-free reason-code vocabulary — mirrors the backend's demo seed
-  // (seed_demo.py REASON_CODES) plus the two rule-stage codes.
   async scamReasons(): Promise<ScamReasonsResponse> {
-    const rand = rng(53);
-    const codes = [
-      'below_market_scam',
-      'wire_fraud',
-      'duplicate_body',
-      'no_showing',
-      'price_too_low',
-      'above_price_cap',
-    ];
-    const reasons = codes
-      .map((reason_code) => ({ reason_code, count: Math.round(3 + rand() * 40) }))
-      .sort((a, b) => b.count - a.count);
+    const byCode = new Map<string, number>();
+    for (const r of SCAM_REJECTIONS) byCode.set(r.code, (byCode.get(r.code) ?? 0) + r.n);
+    const reasons = [...byCode.entries()]
+      .map(([reason_code, count]) => ({ reason_code, count }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, TOP_REASONS);
     return delay({ reasons });
   },
 
   async gateAccuracy(): Promise<GateAccuracyResponse> {
-    const days = 30;
-    const rand = rng(days + 97);
-    const m1_accepted = Math.round(2200 + rand() * 900);
-    const m1_flagged_after_accept = Math.round(m1_accepted * (0.06 + rand() * 0.04));
-    const m2_hidden_non_flagged = Math.round(120 + rand() * 60);
-    const m2_proven_legit = Math.round(m2_hidden_non_flagged * (0.03 + rand() * 0.05));
+    const { acceptedTotal, hiddenTotal, exonerated } = SNAPSHOT;
     return delay({
-      days,
-      m1_escape_rate: +(m1_flagged_after_accept / m1_accepted).toFixed(4),
-      m1_flagged_after_accept,
-      m1_accepted,
-      m2_wrongful_hide_rate: +(m2_proven_legit / m2_hidden_non_flagged).toFixed(4),
-      m2_proven_legit,
-      m2_hidden_non_flagged,
+      days: 30,
+      m1_escape_rate: +(hiddenTotal / acceptedTotal).toFixed(4),
+      m1_flagged_after_accept: hiddenTotal,
+      m1_accepted: acceptedTotal,
+      m2_wrongful_hide_rate: +(exonerated / hiddenTotal).toFixed(4),
+      m2_proven_legit: exonerated,
+      m2_hidden_non_flagged: hiddenTotal,
     });
   },
 
@@ -392,66 +386,48 @@ export const mockClient: ApiClient = {
   },
 
   async neighborhoodsGeo(): Promise<HoodCollection> {
-    // Neighborhoods laid out on a grid over the SF bbox — enough to exercise the
-    // choropleth + hover in mock mode (real polygons come from PostGIS).
-    const cols = 4;
-    const rowsN = Math.ceil(NEIGHBORHOODS.length / cols);
-    const cw = (SF.lngMax - SF.lngMin) / cols;
-    const ch = (SF.latMax - SF.latMin) / rowsN;
-    const features = NEIGHBORHOODS.map((n, i) => {
-      const cx = i % cols;
-      const cy = Math.floor(i / cols);
-      const x0 = SF.lngMin + cx * cw;
-      const y0 = SF.latMin + cy * ch;
-      const x1 = x0 + cw;
-      const y1 = y0 + ch;
-      const rand = rng(n.id * 31);
-      return {
-        type: 'Feature' as const,
-        id: n.id,
-        geometry: {
-          type: 'Polygon' as const,
-          coordinates: [[[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]],
-        },
-        properties: {
-          id: n.id,
-          name: n.name,
-          median_rent: medianRent(n.id, 1, 0),
-          inventory: Math.round(8 + rand() * 60),
-        },
-      };
-    });
+    const stats = await mockClient.neighborhoodStats();
+    const byId = new Map(stats.map((st) => [st.neighborhood_id, st]));
+    const features = HOOD_SHAPES.features.map((f) => ({
+      type: 'Feature' as const,
+      id: f.properties.id,
+      geometry: f.geometry,
+      properties: {
+        id: f.properties.id,
+        name: f.properties.name,
+        median_rent: byId.get(f.properties.id)?.median_rent ?? null,
+        inventory: byId.get(f.properties.id)?.inventory ?? 0,
+      },
+    }));
     return delay({ type: 'FeatureCollection', features });
   },
 
   async lastRun(): Promise<LastRun> {
     const state = mockRunState();
     const intervalHours = 2;
-    const now = new Date('2026-07-01T14:30:00Z');
-    // stale: last run finished well past 2x the scrape interval — dead scraper.
+    const now = new Date(AS_OF.getTime() + 150 * 60 * 1000);
     const finished =
       state === 'stale'
         ? new Date(now.getTime() - (intervalHours * 2 + 1) * 60 * 60 * 1000)
         : new Date(now.getTime() - 4 * 60 * 1000);
     const started = new Date(finished.getTime() - 7 * 60 * 1000);
+    const run = SNAPSHOT.run;
     return delay({
-      id: 4821,
+      id: 1,
       started_at: started.toISOString(),
       finished_at: finished.toISOString(),
       status: state === 'degraded' ? 'degraded' : 'ok',
-      pages_fetched: 6,
-      new_count: 142,
-      delisted_count: 61,
-      rejected_rule: 11,
-      rejected_regate: state === 'degraded' ? 7 : 3,
-      rejected_llm: 5,
-      parse_errors: state === 'degraded' ? 9 : 2,
-      llm_failopen: state === 'degraded' ? 3 : 0,
+      pages_fetched: run.pages_fetched,
+      new_count: run.new_count,
+      delisted_count: run.delisted_count,
+      rejected_rule: run.rejected_rule,
+      rejected_regate: run.rejected_regate,
+      rejected_llm: run.rejected_llm,
+      parse_errors: run.parse_errors,
+      llm_failopen: 0,
       error: null,
       scrape_interval_hours: intervalHours,
       stale: state === 'stale',
-      // degraded: scrape itself succeeded but its post-write matview refresh
-      // failed — dashboard stats lag behind the fresh run.
       matviews_refreshed: state === 'degraded' ? false : true,
       snapshot_stale: state === 'degraded',
     });
@@ -473,25 +449,6 @@ function hoodId(name: string | null): number | null {
   return n ? n.id : null;
 }
 
-function median(vals: (number | null)[]): number | null {
-  const xs = vals.filter((v): v is number => v != null).sort((a, b) => a - b);
-  if (!xs.length) return null;
-  const m = Math.floor(xs.length / 2);
-  return Math.round(xs.length % 2 ? xs[m] : (xs[m - 1] + xs[m]) / 2);
-}
-
-// percentile_cont over a pre-sorted ascending array (linear interpolation).
-function pctl(sorted: number[], q: number): number {
-  if (!sorted.length) return 0;
-  const idx = (sorted.length - 1) * q;
-  const lo = Math.floor(idx);
-  const hi = Math.ceil(idx);
-  return Math.round(sorted[lo] + (sorted[hi] - sorted[lo]) * (idx - lo));
-}
-
-// Realistic market payload derived from the mock listing set — shares/coverage
-// are honest counts; amenity price gaps carry a fixed realistic premium so the
-// premium viz reads clearly in mock mode. Beds bucket collapses 5+.
 function computeMarket(): MarketResponse {
   const active = buildListings().filter((l) => l.price != null && l.beds != null);
   const price = (l: Listing) => l.price as number;
@@ -517,15 +474,13 @@ function computeMarket(): MarketResponse {
       };
     });
 
-  // 14-day supply — short-history shape: older days sparse, recent days busier.
-  const rand = rng(20260701);
   const supply = [];
   for (let d = 13; d >= 0; d--) {
-    const recency = (13 - d) / 13;
+    const day = isoDay(d);
     supply.push({
-      day: isoDay(d),
-      new_count: Math.round((6 + recency * 22) * (0.7 + rand() * 0.6)),
-      delisted_count: Math.round((3 + recency * 12) * (0.7 + rand() * 0.6)),
+      day,
+      new_count: ALL.filter((l) => l.first_seen.startsWith(day)).length,
+      delisted_count: ALL.filter((l) => l.delisted_at?.startsWith(day)).length,
     });
   }
 
@@ -538,17 +493,13 @@ function computeMarket(): MarketResponse {
     furnished: (l) => l.amenities.furnished,
     no_smoking: (l) => l.amenities.no_smoking,
   };
-  const premium: Record<string, number> = {
-    pets_any: -70, cat: -60, dog: -50,
-    laundry_in_unit: 240, parking: 190, furnished: 520, no_smoking: 60,
-  };
   const amenities = Object.keys(has).map((key) => {
-    const medWithout = median(active.filter((l) => !has[key](l)).map(price));
+    const withFlag = active.filter(has[key]);
     return {
       key,
-      share: +(active.filter(has[key]).length / active.length).toFixed(4),
-      median_price: medWithout == null ? null : medWithout + premium[key],
-      median_price_without: medWithout,
+      share: +(withFlag.length / active.length).toFixed(4),
+      median_price: median(withFlag.map(price)),
+      median_price_without: median(active.filter((l) => !has[key](l)).map(price)),
     };
   });
 
@@ -595,123 +546,109 @@ function sortListings(rows: Listing[], sort?: string): Listing[] {
   return [...rows].sort((a, b) => (desc ? val(b) - val(a) : val(a) - val(b)));
 }
 
-// SF bounding box for scattering mock coordinates.
-const SF = { latMin: 37.71, latMax: 37.81, lngMin: -122.51, lngMax: -122.38 };
+const countBy = (keys: string[]) => {
+  const m = new Map<string, number>();
+  for (const k of keys) m.set(k, (m.get(k) ?? 0) + 1);
+  return m;
+};
+
+type Ring = number[][];
+const insideRing = (x: number, y: number, ring: Ring): boolean => {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i];
+    const [xj, yj] = ring[j];
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+};
+
+function pointInHood(hood: number, rand: () => number): [number, number] {
+  const shape = HOOD_SHAPES.features.find((f) => f.properties.id === hood)!;
+  const rings = shape.geometry.coordinates.map((p) => p[0]);
+  const all = rings.flat();
+  const xs = all.map((c) => c[0]);
+  const ys = all.map((c) => c[1]);
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  for (let i = 0; i < 200; i++) {
+    const x = x0 + rand() * (x1 - x0);
+    const y = y0 + rand() * (y1 - y0);
+    if (rings.some((r) => insideRing(x, y, r))) return [x, y];
+  }
+  return [(x0 + x1) / 2, (y0 + y1) / 2];
+}
 
 let geoCache: GeoListing[] | null = null;
 function buildGeoListings(): GeoListing[] {
   if (geoCache) return geoCache;
   const rand = rng(4242);
-  geoCache = buildListings().map((l) => ({
-    cl_post_id: l.cl_post_id,
-    lat: +(SF.latMin + rand() * (SF.latMax - SF.latMin)).toFixed(6),
-    lng: +(SF.lngMin + rand() * (SF.lngMax - SF.lngMin)).toFixed(6),
-    price: l.price,
-    beds: l.beds,
-  }));
+  geoCache = buildListings().map((l) => {
+    const [lng, lat] = pointInHood(hoodId(l.neighborhood)!, rand);
+    return {
+      cl_post_id: l.cl_post_id,
+      lat: +lat.toFixed(6),
+      lng: +lng.toFixed(6),
+      price: l.price,
+      beds: l.beds,
+    };
+  });
   return geoCache;
 }
 
-let cache: DetailListing[] | null = null;
-function buildListings(): DetailListing[] {
-  if (cache) return cache;
-  const rand = rng(9001);
-  const titles = [
-    'Sunny remodeled flat with hardwood floors',
-    'Bright top-floor unit near transit',
-    'Spacious apartment, in-unit laundry',
-    'Charming Victorian with bay windows',
-    'Modern condo, parking included',
-    'Cozy studio steps from the park',
-    'Renovated kitchen, pet friendly',
-    'Light-filled corner unit, great views',
-  ];
-  const CONCESSIONS = ['month_free', 'no_deposit', 'reduced_deposit', 'dollars_off'];
+const hoodName = new Map(NEIGHBORHOODS.map((n) => [n.id, n.name]));
+const bedsLabel = (b: number) => (b === 0 ? 'Studio' : b >= 5 ? '5+ BR' : `${b} BR`);
+const withTime = (iso: string) => iso.replace('Z', ':00Z');
+
+function buildAll(): DetailListing[] {
+  const asOf = AS_OF.getTime();
   const rows: DetailListing[] = [];
-  for (let i = 0; i < 380; i++) {
-    const hood = NEIGHBORHOODS[Math.floor(rand() * NEIGHBORHOODS.length)];
-    const beds = BEDS[Math.floor(rand() * BEDS.length)];
-    const median = medianRent(hood.id, beds, 0);
-    const price = Math.round(median * (0.85 + rand() * 0.35));
-    const sqft = Math.round((350 + beds * 220) * (0.85 + rand() * 0.4));
-    const dom = Math.round(rand() * 120);
-    const postedDaysAgo = dom + Math.round(rand() * 5);
-    // ~20% carry a concession — a realistic soft-market share.
-    const concessions =
-      rand() < 0.2 ? [CONCESSIONS[Math.floor(rand() * CONCESSIONS.length)]] : [];
-    // ~18% have a recent price drop (motivated landlord); 2–10% off.
-    const drop = rand() < 0.18 ? Math.round(price * (0.02 + rand() * 0.08)) : 0;
-    const price_cut = drop
-      ? {
-          amount: -drop,
-          pct: +(-drop / price).toFixed(4),
-          since: isoDay(Math.round(rand() * (dom + 1))) + 'T12:00:00Z',
-        }
-      : null;
-    const first_seen = isoDay(postedDaysAgo) + 'T12:30:00Z';
-    // ~74% disclose pets (matches prod coverage); laundry/parking/housing_type
-    // populate on ~55% (churned-in fields, so partial coverage in mock too).
-    const pick = <T,>(opts: T[]): T | null =>
-      rand() < 0.55 ? opts[Math.floor(rand() * opts.length)] : null;
-    const amenities = {
-      pets_cat: rand() < 0.74,
-      pets_dog: rand() < 0.68,
-      furnished: rand() < 0.1,
-      no_smoking: rand() < 0.7,
-      laundry: pick(['in_unit', 'hookups', 'on_site', 'none']),
-      parking: pick(['garage', 'off_street', 'carport', 'street', 'none']),
-      housing_type: pick([
-        'apartment',
-        'condo',
-        'house',
-        'townhouse',
-        'flat',
-      ]),
-    };
+  for (const r of SNAPSHOT.rows) {
+    if (!hoodName.has(r.h)) continue;
+    const end = r.gone ? Date.parse(r.gone) : asOf;
+    const dom = Math.max(0, Math.round((end - Date.parse(r.post)) / DAY_MS));
+    if (dom > 90) continue;
+    const cutPct = r.p < r.p0 ? +((r.p - r.p0) / r.p0).toFixed(4) : null;
+    const first_seen = withTime(r.seen);
     rows.push({
-      cl_post_id: 7700000000 + i,
-      title: titles[Math.floor(rand() * titles.length)],
-      price,
-      beds,
-      baths: beds === 0 ? 1 : Math.max(1, Math.round(beds * 0.7)),
-      sqft,
-      neighborhood: hood.name,
-      posted_at: isoDay(postedDaysAgo) + 'T12:00:00Z',
+      cl_post_id: r.id,
+      title: `${bedsLabel(r.b)} in ${hoodName.get(r.h)}`,
+      price: r.p,
+      beds: r.b,
+      baths: r.ba,
+      sqft: r.sq,
+      neighborhood: hoodName.get(r.h)!,
+      posted_at: withTime(r.post),
       first_seen,
       days_on_market: dom,
-      url: `https://sfbay.craigslist.org/sfc/apa/d/listing/${7700000000 + i}.html`,
-      concessions,
+      url: '',
+      concessions: r.con,
       vs_market: null,
       comp_count: null,
-      price_cut,
-      repost_count: 1,
-      group_first_seen: first_seen,
-      amenities,
-      delisted_at: null,
-      final_price: null,
-      total_cut_pct: null,
+      price_cut:
+        cutPct != null
+          ? { amount: r.p - r.p0, pct: cutPct, since: withTime(r.cut!) }
+          : null,
+      repost_count: r.rep,
+      group_first_seen: r.rep0 ? withTime(r.rep0) : first_seen,
+      amenities: {
+        pets_cat: r.cat,
+        pets_dog: r.dog,
+        furnished: false,
+        no_smoking: r.ns,
+        laundry: r.lau,
+        parking: r.par,
+        housing_type: r.ht,
+      },
+      delisted_at: r.gone ? withTime(r.gone) : null,
+      final_price: r.gone ? r.p : null,
+      total_cut_pct: r.gone ? cutPct : null,
     });
   }
-  // Repost chains: ~8% of rows cluster into a group of 2-3 relists (problem unit
-  // / bait pricing) so the REPOSTED badge + chip have data in mock mode. Each
-  // member carries the group size and the group's earliest first_seen.
-  for (let i = 0; i + 1 < rows.length; ) {
-    if (rand() < 0.08) {
-      const size = rand() < 0.4 ? 3 : 2;
-      const members = rows.slice(i, Math.min(i + size, rows.length));
-      const gfs = members.reduce(
-        (a, b) => (a < b.first_seen ? a : b.first_seen),
-        members[0].first_seen,
-      );
-      for (const m of members) {
-        m.repost_count = members.length;
-        m.group_first_seen = gfs;
-      }
-      i += members.length;
-    } else {
-      i += 1;
-    }
-  }
+  const comps = addComps(rows);
+  return comps;
+}
+
+function addComps(rows: DetailListing[]): DetailListing[] {
   // Fair-price gauge: price vs the median of same hood×beds comps (>= 4 rows),
   // mirroring the backend. V1 comp fallback ladder: a thin hood×beds bucket
   // falls back to the citywide-by-beds tier (>= 8 rows, comps.
@@ -750,9 +687,15 @@ function buildListings(): DetailListing[] {
     l.comp_count = city.n;
     l.vs_market_citywide = true;
   }
-  cache = rows;
   return rows;
 }
+
+const ALL = buildAll();
+
+function buildListings(): DetailListing[] {
+  return ALL.filter((l) => l.delisted_at === null);
+}
+
 
 // --- per-listing detail generator (mock parity with GET /listings/{id}) -----
 // Derives a full ListingDetail from an existing mock row so the detail page runs
@@ -866,7 +809,7 @@ function buildGroup(
 }
 
 function daysSinceIso(iso: string): number {
-  const now = new Date('2026-07-01T00:00:00Z').getTime();
+  const now = AS_OF.getTime();
   return Math.max(0, Math.round((now - new Date(iso).getTime()) / 86400000));
 }
 
@@ -876,25 +819,10 @@ function daysSinceIso(iso: string): number {
 // archive, 'all' merges both. Wrapped rather than editing the object literal
 // above so this stays a pure append.
 
-let delistedCache: DelistedListing[] | null = null;
 function buildDelisted(): DelistedListing[] {
-  if (delistedCache) return delistedCache;
-  const rand = rng(5150);
-  delistedCache = buildListings()
-    .filter(() => rand() < 0.45) // ~170 of 380 rows disappear
-    .map((l) => {
-      const daysAgo = Math.floor(rand() * 30); // delisted within the last 30d
-      // ~half carry a lifetime cut (>=2 price obs); rest null (single obs).
-      const cut = rand() < 0.5 ? +-(0.02 + rand() * 0.1).toFixed(4) : null;
-      return {
-        ...l,
-        delisted_at: isoDay(daysAgo) + 'T09:00:00Z',
-        final_price: l.price,
-        total_cut_pct: cut,
-      };
-    })
+  return ALL.filter((l) => l.delisted_at !== null)
+    .map((l) => l as DelistedListing)
     .sort((a, b) => b.delisted_at.localeCompare(a.delisted_at));
-  return delistedCache;
 }
 
 const activeListings = mockClient.listings;
@@ -924,9 +852,8 @@ import type { NegotiationFilter, NegotiationResponse } from '../types';
 export function mockNegotiation(
   f: NegotiationFilter,
 ): Promise<NegotiationResponse> {
-  const active = buildListings().filter(
+  const active = buildDelisted().filter(
     (l) =>
-      (l.days_on_market ?? 0) <= 90 &&
       (f.hood === undefined || hoodId(l.neighborhood) === f.hood) &&
       matchesBeds(l.beds, f.beds_min, f.beds_max),
   );

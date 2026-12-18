@@ -1,7 +1,3 @@
-// Cold-start reframe (Finding V5): a young tracker legitimately has thin/empty
-// supply, coverage, and amenity data. These render confident "tracking since
-// launch" copy instead of a bare "no data" / raw "accruing" fragment.
-
 import { render, screen } from '@testing-library/react';
 import { vi } from 'vitest';
 import { MarketPulse } from './MarketPulse';
@@ -20,28 +16,20 @@ const base: MarketResponse = {
   coverage: { active_total: 20, laundry: 0.1, parking: 0.1, housing_type: 0.1 },
 };
 
-describe('MarketPulse cold-start framing', () => {
-  it('reframes an empty supply flow as tracking-since-launch, not a bare empty state', () => {
+describe('MarketPulse', () => {
+  it('shows a plain empty state for an empty supply flow', () => {
     useMarketStats.mockReturnValue({ data: base, isLoading: false, isError: false });
     render(<MarketPulse />);
-    expect(
-      screen.getByText(/tracking since launch — new vs\. delisted volume fills in day by day/i),
-    ).toBeTruthy();
+    expect(screen.getAllByText('No data').length).toBeGreaterThan(0);
   });
 
-  it('reframes thin disclosure coverage with the same confident phrasing', () => {
+  it('shows the amenity empty state below the coverage floor', () => {
     useMarketStats.mockReturnValue({ data: base, isLoading: false, isError: false });
     render(<MarketPulse />);
-    expect(screen.getByText(/tracking since launch — coverage grows as inventory churns/i)).toBeTruthy();
+    expect(screen.getByText('No data yet')).toBeTruthy();
   });
 
-  it('reframes the amenity-premiums empty state below the coverage floor', () => {
-    useMarketStats.mockReturnValue({ data: base, isLoading: false, isError: false });
-    render(<MarketPulse />);
-    expect(screen.getByText(/premiums fill in as amenity coverage grows/i)).toBeTruthy();
-  });
-
-  it('drops the cold-start copy once real coverage/supply/amenity data lands', () => {
+  it('shows the listing count once real data lands', () => {
     const full: MarketResponse = {
       ...base,
       supply: [{ day: '2026-07-01', new_count: 4, delisted_count: 2 }],
@@ -52,7 +40,7 @@ describe('MarketPulse cold-start framing', () => {
     };
     useMarketStats.mockReturnValue({ data: full, isLoading: false, isError: false });
     render(<MarketPulse />);
-    expect(screen.queryByText(/tracking since launch/i)).toBeNull();
-    expect(screen.getByText(/500 active listings/)).toBeTruthy();
+    expect(screen.queryByText('No data yet')).toBeNull();
+    expect(screen.getByText('500 listings')).toBeTruthy();
   });
 });

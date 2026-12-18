@@ -6,6 +6,9 @@ import type { ApiClient } from './types';
 
 export const USE_MOCK = import.meta.env.VITE_MOCK === '1';
 
+export const appNow = (): Date =>
+  USE_MOCK ? new Date('2026-08-30T12:00:00Z') : new Date();
+
 // Dynamic import (not a static one) so the mock client — and its bundled
 // mock/data.ts — is dead-code-eliminated from production builds.
 export const api: ApiClient = USE_MOCK ? (await import('./mock/client')).mockClient : httpClient;

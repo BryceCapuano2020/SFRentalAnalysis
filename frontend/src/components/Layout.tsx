@@ -137,8 +137,8 @@ export function Layout() {
         </nav>
         <div className="topbar-right">
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            {USE_MOCK && <span className="mock-banner">MOCK DATA</span>}
-            <LastUpdated />
+            {USE_MOCK && <span className="mock-banner">AUGUST 2026 SNAPSHOT</span>}
+            {!USE_MOCK && <LastUpdated />}
           </div>
         </div>
         <button
@@ -170,14 +170,16 @@ export function Layout() {
           <span className="footer-dot">·</span>
           <NavLink to="/privacy">Privacy</NavLink>
           <span className="footer-dot">·</span>
-          <span>data refreshed every {scrapeIntervalHours}h</span>
-          <span className="footer-dot">·</span>
-          <span>listings from Craigslist, analysis ours</span>
+          {!USE_MOCK && (
+            <>
+              <span>refreshed every {scrapeIntervalHours}h</span>
+              <span className="footer-dot">·</span>
+            </>
+          )}
+          <span>Source: Craigslist</span>
         </div>
         <div className="footer-legal">
-          Unofficial tool — not affiliated with, endorsed by, or sponsored by
-          Craigslist. Informational only, not professional or financial
-          advice — accuracy not guaranteed. Removal requests:{' '}
+          Unofficial. Not affiliated with Craigslist. Removal requests:{' '}
           <a href="mailto:bryce.capuano@gmail.com">bryce.capuano@gmail.com</a>
         </div>
       </footer>

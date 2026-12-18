@@ -46,7 +46,7 @@ describe('AsyncState', () => {
         <div>content</div>
       </AsyncState>,
     );
-    expect(screen.getByText('No data for this selection')).toBeTruthy();
+    expect(screen.getByText('No data')).toBeTruthy();
   });
 
   it('renders contextual copy when emptyMessage is provided', () => {
