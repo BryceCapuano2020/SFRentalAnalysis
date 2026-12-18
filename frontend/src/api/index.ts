@@ -13,4 +13,6 @@ export const appNow = (): Date =>
 // mock/data.ts — is dead-code-eliminated from production builds.
 export const api: ApiClient = USE_MOCK ? (await import('./mock/client')).mockClient : httpClient;
 
+export const availableBeds: number[] | null = USE_MOCK ? (await import('./mock/data')).BEDS : null;
+
 export * from './types';

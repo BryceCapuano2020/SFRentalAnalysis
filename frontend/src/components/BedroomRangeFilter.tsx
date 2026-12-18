@@ -5,6 +5,7 @@
 // each change (both keys always present) and self-corrects an inverted pick so
 // the range can never invert.
 
+import { availableBeds } from '../api';
 import { BED_OPTIONS, type BedsRange } from '../state/filters';
 import { bedsLabel } from '../utils/format';
 
@@ -40,7 +41,7 @@ export function BedroomRangeFilter({ value, onChange, idPrefix = 'beds' }: Props
           }}
         >
           <option value="">Any</option>
-          {BED_OPTIONS.map((b) => (
+          {(availableBeds ?? BED_OPTIONS).map((b) => (
             <option key={b} value={b}>
               {bedsLabel(b)}
             </option>
@@ -63,7 +64,7 @@ export function BedroomRangeFilter({ value, onChange, idPrefix = 'beds' }: Props
           }}
         >
           <option value="">Any</option>
-          {BED_OPTIONS.map((b) => (
+          {(availableBeds ?? BED_OPTIONS).map((b) => (
             <option key={b} value={b}>
               {bedsLabel(b)}
             </option>

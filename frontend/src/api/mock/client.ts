@@ -65,14 +65,20 @@ const bucket = (b: number) => Math.min(b, 5);
 const mixMedian = (rows: Listing[]) =>
   weightedMedian(rows.map((l) => ({ price: l.price!, beds: l.beds! })));
 
-function activeOn(dayAgo: number, hood: number | undefined, beds: number): number[] {
+const TREND_WINDOW_DAYS = 14;
+
+const unitsSince = (days: number): DetailListing[] =>
+  ALL.filter((l) => Date.parse(l.first_seen) >= AS_OF.getTime() - days * DAY_MS);
+
+function onMarketAround(dayAgo: number, hood: number | undefined, beds: number): number[] {
   const end = AS_OF.getTime() - dayAgo * DAY_MS;
+  const start = end - TREND_WINDOW_DAYS * DAY_MS;
   return ALL.filter(
     (l) =>
       (hood === undefined || hoodId(l.neighborhood) === hood) &&
       bucket(l.beds!) === beds &&
       Date.parse(l.first_seen) <= end &&
-      (l.delisted_at === null || Date.parse(l.delisted_at) > end),
+      (l.delisted_at === null || Date.parse(l.delisted_at) >= start),
   )
     .map((l) => l.price!)
     .sort((a, b) => a - b);
@@ -87,7 +93,7 @@ function trendSeries(hood: number | undefined, beds: number, days: number): Tren
   const step = days > 120 ? 7 : days > 45 ? 3 : 1;
   const pts: TrendPoint[] = [];
   for (let d = days; d >= 0; d -= step) {
-    const prices = activeOn(d, hood, beds);
+    const prices = onMarketAround(d, hood, beds);
     if (prices.length < MIN_TREND_SAMPLE) continue;
     pts.push({
       day: isoDay(d),
@@ -121,8 +127,9 @@ export const mockClient: ApiClient = {
     const stats: NeighborhoodStat[] = NEIGHBORHOODS.flatMap((n) => {
       const rows = buildListings().filter((l) => hoodId(l.neighborhood) === n.id);
       if (rows.length < MIN_HOOD_ACTIVE) return [];
+      const units = unitsSince(windowDays()).filter((l) => hoodId(l.neighborhood) === n.id);
       const ppsf = median(
-        rows.filter((l) => l.sqft).map((l) => Math.round((l.price! / l.sqft!) * 100)),
+        units.filter((l) => l.sqft).map((l) => Math.round((l.price! / l.sqft!) * 100)),
       );
       const thisWeek = newIn(n.id, 0, 7);
       const lastWeek = newIn(n.id, 7, 14);
@@ -133,7 +140,7 @@ export const mockClient: ApiClient = {
         {
           neighborhood_id: n.id,
           name: n.name,
-          median_rent: mixMedian(rows),
+          median_rent: mixMedian(units),
           median_ppsf: ppsf == null ? null : ppsf / 100,
           inventory: rows.length,
           wow_change: thin || !a || !b ? null : +((a - b) / b).toFixed(4),
@@ -167,11 +174,11 @@ export const mockClient: ApiClient = {
   },
 
   async rentByBeds(f: StatsFilter): Promise<RentByBedsResponse> {
-    const active = buildListings().filter(
+    const units = unitsSince(windowDays(f.window)).filter(
       (l) => f.hood === undefined || hoodId(l.neighborhood) === f.hood,
     );
     const rows = BEDS.flatMap((beds) => {
-      const prices = active
+      const prices = units
         .filter((l) => bucket(l.beds!) === beds)
         .map((l) => l.price!)
         .sort((a, b) => a - b);
@@ -201,7 +208,11 @@ export const mockClient: ApiClient = {
         (f.beds_min === undefined || b >= f.beds_min) &&
         (f.beds_max === undefined || b <= f.beds_max),
     ).map((beds) => ({ beds, count: inHood.filter((l) => bucket(l.beds!) === beds).length }));
-    const scoped = inHood.filter((l) => matchesBeds(l.beds, f.beds_min, f.beds_max));
+    const scoped = unitsSince(windowDays()).filter(
+      (l) =>
+        (f.hood === undefined || hoodId(l.neighborhood) === f.hood) &&
+        matchesBeds(l.beds, f.beds_min, f.beds_max),
+    );
     return delay({ counts, median_rent: mixMedian(scoped) });
   },
 

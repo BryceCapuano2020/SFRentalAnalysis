@@ -355,3 +355,12 @@ describe('snapshot realism', () => {
     expect(d.listing.title).toMatch(/^(Studio|\d\+? BR) in /);
   });
 });
+
+describe('rent medians use every unit in the window', () => {
+  it('rent by size counts delisted units as well as active ones', async () => {
+    const { rows } = await mockClient.rentByBeds({});
+    const inv = await mockClient.inventory({});
+    const active = inv.counts.reduce((t, c) => t + c.count, 0);
+    expect(rows.reduce((t, r) => t + r.count, 0)).toBeGreaterThan(active);
+  });
+});
